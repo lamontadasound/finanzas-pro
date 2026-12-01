@@ -45,7 +45,7 @@ describe('contrato de eventos y bodas', () => {
       const c7 = clausulasContrato(c).find((x) => x.titulo.startsWith('7.'))!.parrafos.join(' ');
       expect(c7).not.toContain('250,00 €');
       expect(c7).toContain('no incluye horas adicionales');
-      expect(anexoContrato(c).flatMap((b) => b.lineas).join(' ')).toContain('Hora adicional, IVA incluido: no se contempla');
+      expect(anexoContrato(c).flatMap((b) => b.lineas).join(' ')).toContain('Hora adicional: no se contempla');
     }
   });
 

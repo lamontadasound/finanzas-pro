@@ -188,7 +188,7 @@ export function clausulasContrato(c: ContratoEventos): { titulo: string; parrafo
       'Los retrasos atribuibles al Cliente, al recinto o a otros proveedores no ampliarán automáticamente la hora de finalización acordada. Cualquier ampliación deberá aceptarse expresamente. Los retrasos atribuibles a La Montada no se facturarán como horas extra.',
       '(B) Horas extra',
       ...(hayHoraExtra(c) ? [
-        `Cada hora adicional de servicio tendrá un precio de ${euros(hora)}, IVA incluido${mismoDia > 0 && mismoDia !== hora ? `, si se contrata antes del día del evento. Si se solicita el mismo día del evento, el precio será de ${euros(mismoDia)} por hora adicional, IVA incluido.` : ', tanto si se contrata antes como el mismo día del evento.'} ${textoIncluyeHora(c)} El pago se realizará al confirmar la ampliación, salvo acuerdo escrito distinto.`,
+        `Cada hora adicional de servicio tendrá un precio de ${conIva(hora)}${mismoDia > 0 && mismoDia !== hora ? `, si se contrata antes del día del evento. Si se solicita el mismo día del evento, el precio será de ${conIva(mismoDia)} por hora adicional.` : ', tanto si se contrata antes como el mismo día del evento.'} ${textoIncluyeHora(c)} El pago se realizará al confirmar la ampliación, salvo acuerdo escrito distinto.`,
         'Las horas extra estarán sujetas a la disponibilidad del personal y los equipos, a las condiciones del recinto y a las restricciones de horario y ruido. Las solicitudes de asistentes no autorizados no supondrán una contratación válida.',
       ] : ['Este contrato no incluye horas adicionales de servicio. Cualquier ampliación del horario requerirá un nuevo acuerdo por escrito, con su precio.']),
       '(C) Modificaciones',
@@ -248,7 +248,7 @@ export function anexoContrato(c: ContratoEventos): { titulo?: string; lineas: st
       `Recinto, dirección completa y espacio de instalación: ${v(c.recinto)}.`,
       `Responsable del recinto, teléfono y correo: ${v(c.responsableRecinto)}.`,
       `Acceso y montaje: ${v(c.montaje)}. Pruebas: ${v(c.pruebas)}. Inicio y fin del servicio al público: ${v(c.servicio)}. Desmontaje y retirada: ${v(c.desmontaje)}.`,
-      `Duración contratada del servicio al público: ${v(c.duracion)}. Hora adicional, IVA incluido: ${hayHoraExtra(c) ? euros(hora) : 'no se contempla'}${hayHoraExtra(c) && c.horaExtraMismoDia !== undefined && c.horaExtraMismoDia > 0 && c.horaExtraMismoDia !== hora ? ` (${euros(c.horaExtraMismoDia)} si se solicita el mismo día)` : ''}. Número de técnicos y DJs incluidos: ${v(c.tecnicosDjs)}.`,
+      `Duración contratada del servicio al público: ${v(c.duracion)}. Hora adicional: ${hayHoraExtra(c) ? conIva(hora) : 'no se contempla'}${hayHoraExtra(c) && c.horaExtraMismoDia !== undefined && c.horaExtraMismoDia > 0 && c.horaExtraMismoDia !== hora ? `; si se solicita el mismo día, ${conIva(c.horaExtraMismoDia)}` : ''}. Número de técnicos y DJs incluidos: ${v(c.tecnicosDjs)}.`,
       `${c.interlocutor.trim() ? `Interlocutor del Cliente durante el evento: ${c.interlocutor.trim()}. ` : ''}Persona autorizada para aceptar modificaciones y extras: ${c.autorizado.trim() || 'no se designa; solo el Cliente'}.`,
     ] },
     { titulo: 'SERVICIOS Y EQUIPO CONTRATADO', lineas: [

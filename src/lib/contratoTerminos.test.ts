@@ -36,7 +36,7 @@ describe('hora extra de eventos', () => {
   const b = () => ({ ...E.nuevoContratoEventos(), precioBase: 1000, precioTotal: 1210 });
   const c7 = (c: E.ContratoEventos) => E.clausulasContrato(c).find((x) => x.titulo.startsWith('7.'))!.parrafos.join(' ');
   it('precio del mismo día propio, o el mismo si se deja vacío', () => {
-    expect(c7({ ...b(), horaExtra: 200, horaExtraMismoDia: 220 })).toContain('220,00 € por hora adicional');
+    expect(c7({ ...b(), horaExtra: 200, horaExtraMismoDia: 220 })).toContain('220,00 € IVA incluido (181,82 € sin IVA) por hora adicional');
     const igual = c7({ ...b(), horaExtra: 200, horaExtraMismoDia: 0 });
     expect(igual).toContain('tanto si se contrata antes como el mismo día');
     expect(igual).not.toContain('350');
@@ -52,4 +52,9 @@ describe('hora extra de eventos', () => {
   it('avisa si el primer pago supera el total', () => {
     expect(E.validarContratoEventos({ ...b(), cliente: 'A', nif: 'B', fechaEvento: '2027-01-01', servicios: 'x', primerPago: 5000 })).toMatch(/primer pago/);
   });
+});
+
+it('la hora extra sale con y sin IVA también en el anexo', () => {
+  const a = E.anexoContrato({ ...E.nuevoContratoEventos(), horaExtra: 242, horaExtraMismoDia: 302.5 }).flatMap((b) => b.lineas).join(' ');
+  expect(a).toContain('Hora adicional: 242,00 € IVA incluido (200,00 € sin IVA); si se solicita el mismo día, 302,50 € IVA incluido (250,00 € sin IVA).');
 });

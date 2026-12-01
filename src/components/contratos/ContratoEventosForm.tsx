@@ -5,6 +5,8 @@ import { INCLUYE_HORA, TERMINOS_EVENTOS, importesContrato, textoIncluyeHora, eur
 
 type Props = { value: ContratoEventos; onChange: (v: ContratoEventos) => void; disabled?: boolean };
 
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 /** Ficha con los puntos clave del contrato de eventos y bodas. */
 export function ContratoEventosForm({ value: c, onChange, disabled }: Props) {
   const set = <K extends keyof ContratoEventos>(k: K, val: ContratoEventos[K]) => onChange({ ...c, [k]: val });
@@ -77,11 +79,11 @@ export function ContratoEventosForm({ value: c, onChange, disabled }: Props) {
             options={[{ value: 'si', label: 'Sí' }, { value: 'no', label: 'No' }]} />
         </div>
         {c.hayHoraExtra !== false && <>
-          <Field label="Hora extra, con IVA (€)" hint={c.horaExtra > 0 ? `Sin IVA: ${euros(Math.round(c.horaExtra / 1.21 * 100) / 100)}` : 'Vacío o 0 = sin hora extra'}>
-            <NumInput value={c.horaExtra || undefined} onChange={(n) => set('horaExtra', n ?? 0)} />
+          <Field label="Hora extra, sin IVA (€)" hint={c.horaExtra > 0 ? `Con IVA: ${euros(c.horaExtra)}` : 'Vacío o 0 = sin hora extra'}>
+            <NumInput value={c.horaExtra ? r2(c.horaExtra / 1.21) : undefined} onChange={(n) => set('horaExtra', r2((n ?? 0) * 1.21))} />
           </Field>
-          <Field label="Hora extra pedida el mismo día, con IVA (€)" hint={Number(c.horaExtraMismoDia) > 0 && c.horaExtraMismoDia !== c.horaExtra ? `Sin IVA: ${euros(Math.round(Number(c.horaExtraMismoDia) / 1.21 * 100) / 100)}` : 'Vacío = el mismo precio que antes'}>
-            <NumInput value={c.horaExtraMismoDia || undefined} onChange={(n) => set('horaExtraMismoDia', n ?? 0)} />
+          <Field label="Hora extra pedida el mismo día, sin IVA (€)" hint={Number(c.horaExtraMismoDia) > 0 && c.horaExtraMismoDia !== c.horaExtra ? `Con IVA: ${euros(Number(c.horaExtraMismoDia))}` : 'Vacío = el mismo precio que antes'}>
+            <NumInput value={c.horaExtraMismoDia ? r2(c.horaExtraMismoDia / 1.21) : undefined} onChange={(n) => set('horaExtraMismoDia', r2((n ?? 0) * 1.21))} />
           </Field>
           <div className="field field-wide">
             <span className="field-label">Qué incluye la hora extra (toca para marcar o quitar)</span>
