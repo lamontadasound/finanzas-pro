@@ -1,12 +1,12 @@
 // Sublíneas de La Montada. Cada tipo de evento pertenece a una:
-// Casino → casino · Instalación → instalaciones · el resto → principal.
+// Casino → casino · Instalación → instalaciones · el resto → principal (se muestra como «Audiovisual»).
 // Los gastos de evento van con su evento; los gastos generales no tienen
 // sublínea y se reparten en proporción a los ingresos sin IVA de cada una.
 import type { Gasto, GastoEvento, Ingreso } from '../types';
 import { gastoEventoSinIVA } from './ingresoRentabilidad';
 
 export const SUBLINEAS = [
-  { id: 'principal', label: 'Principal', color: '#d99a00' },
+  { id: 'principal', label: 'Audiovisual', color: '#d99a00' },
   { id: 'casino', label: 'Casino', color: '#7a2e4a' },
   { id: 'instalaciones', label: 'Instalaciones', color: '#2f6f8f' },
 ] as const;

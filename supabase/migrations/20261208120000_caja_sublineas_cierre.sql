@@ -118,3 +118,7 @@ begin
 end $$;
 
 commit;
+
+-- 2026-12-08 (después): Julia pide quitar Revolut; la cuenta de banco de La Montada es CaixaBank.
+-- update public.cuentas_caja set nombre = 'CaixaBank' where linea = 'montada_sound' and nombre = 'Revolut'
+--   and not exists (select 1 from public.saldos_caja s where s.cuenta_id = cuentas_caja.id);
