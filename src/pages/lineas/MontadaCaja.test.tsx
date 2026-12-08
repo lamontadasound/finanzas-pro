@@ -1,54 +1,61 @@
 vi.mock('@number-flow/react', () => ({ default: ({ value, locales, format }: { value: number; locales?: string; format?: Intl.NumberFormatOptions }) => <span>{new Intl.NumberFormat(locales, format).format(value)}</span> }));
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MontadaCaja } from './MontadaCaja';
 
-vi.mock('../../store/useAuthStore', () => ({ useAuthStore: (s: (st: unknown) => unknown) => s({ canEditLinea: () => true }) }));
+const mocks = vi.hoisted(() => ({
+  insert: vi.fn(),
+  cuentas: [
+    { id: 'r', nombre: 'Revolut', tipo: 'banco', iban: null, activa: true, orden: 1 },
+    { id: 'b', nombre: 'BBVA', tipo: 'banco', iban: null, activa: true, orden: 2 },
+    { id: 'e', nombre: 'Efectivo', tipo: 'efectivo', iban: null, activa: true, orden: 3 },
+  ],
+  saldos: [
+    { id: 's1', cuenta_id: 'r', fecha: '2026-12-07', importe: '1500.50', nota: null, created_by: 'u1', created_at: '2026-12-07T10:00' },
+    { id: 's2', cuenta_id: 'b', fecha: '2026-11-20', importe: '3000.00', nota: 'tras la boda', created_by: null, created_at: '2026-11-20T10:00' },
+  ],
+}));
+vi.mock('../../lib/supabase', () => ({ supabase: { from: (t: string) => ({
+  select: () => ({ eq: () => ({ order: async () => ({ data: mocks.cuentas, error: null }) }), order: async () => ({ data: t === 'saldos_caja' ? mocks.saldos : [], error: null }) }),
+  insert: (fila: Record<string, unknown>) => { mocks.insert(t, fila); return { select: () => ({ single: async () => ({ data: { id: 'nuevo', created_by: 'u1', created_at: '2026-12-08T12:00', ...fila }, error: null }) }) }; },
+}) } }));
+vi.mock('../../store/useAuthStore', () => ({ useAuthStore: (s: (st: unknown) => unknown) => s({ canCreateLinea: () => true, canEditLinea: () => true, canDeleteLinea: () => true }) }));
+vi.mock('../../store/useStore', () => ({ useStore: (s: (st: unknown) => unknown) => s({ usuarios: [{ id: 'u1', nombre: 'Julia' }] }) }));
 vi.mock('../../store/useConfirmStore', () => ({ useConfirmStore: (s: (st: unknown) => unknown) => s({ show: (_m: string, fn: () => void) => fn() }) }));
 vi.mock('../../components/ui/Modal', () => ({ Modal: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div>{children}</div> : null) }));
 vi.mock('framer-motion', async (orig) => ({ ...(await orig<object>()), motion: new Proxy({}, { get: (_t, tag: string) => ({ children, initial: _i, animate: _a, whileHover: _w, transition: _tr, ...p }: Record<string, unknown> & { children?: React.ReactNode }) => { const T = tag as 'div'; return <T {...(p as object)}>{children}</T>; } }) }));
-beforeEach(() => localStorage.clear());
-afterEach(() => cleanup());
-
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-08T12:00:00Z')); });
+afterAll(() => vi.useRealTimers());
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const texto = () => document.body.textContent!.replace(/[\s  ]+/g, ' ');
-const campo = (label: RegExp) => screen.getByText(label).closest('label')!.querySelector('input, select') as HTMLInputElement;
-const escribe = (label: RegExp, v: string) => fireEvent.change(campo(label), { target: { value: v } });
 
-describe('Caja de La Montada', () => {
-  it('pone el dinero, apunta un gasto y calcula lo que queda; y se guarda', () => {
+describe('Caja en la base de datos', () => {
+  it('muestra el último saldo de cada cuenta, el total y avisa de las que llevan más de 7 días', async () => {
     render(<MontadaCaja />);
-    expect(texto()).toContain('Todavía no has puesto el dinero que hay');
-    fireEvent.click(screen.getByRole('button', { name: 'Poner dinero que hay' }));
-    escribe(/^La Montada \(€\)/, '6000'); escribe(/efectivo \(€\)/, '800'); escribe(/^Casino \(€\)/, '1500'); escribe(/^Instalaciones \(€\)/, '2500');
-    expect(texto()).toContain('Total: 10.800,00 €');
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apuntar gasto' }));
-    escribe(/En qué se ha gastado/, 'Gasolina'); escribe(/Importe/, '60.5'); escribe(/Sale de/, 'montadaEfectivo');
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-    expect(texto()).toMatch(/Queda en caja ?10\.739,50 €/);
-    expect(texto()).toContain('había 800,00 € − gastado 60,50 €');
-    expect(texto()).toContain('La Montada en total (banco + efectivo): 6.739,50 €');
-    cleanup(); render(<MontadaCaja />); // al volver a entrar sigue ahí
-    expect(texto()).toContain('Gasolina');
+    await screen.findAllByText('Revolut');
+    expect(texto()).toMatch(/Total en caja ?4\.500,50 €/);
+    expect(texto()).toContain('último apunte el 7 dic 2026');
+    expect(texto()).toContain('en más de 7 días: BBVA, Efectivo');
+    expect(texto()).toContain('apuntado por Julia');
   });
-
-  it('no guarda un gasto sin concepto o sin importe', () => {
+  it('apunta un saldo en la cuenta elegida', async () => {
     render(<MontadaCaja />);
-    fireEvent.click(screen.getByRole('button', { name: 'Apuntar gasto' }));
+    await screen.findAllByText('Revolut');
+    fireEvent.click(screen.getByRole('button', { name: 'Apuntar saldo' }));
+    const campo = (t: RegExp) => screen.getByText(t).closest('label')!.querySelector('input, select') as HTMLInputElement;
+    fireEvent.change(campo(/^Cuenta$/), { target: { value: 'e' } });
+    fireEvent.change(campo(/^Saldo/), { target: { value: '320.4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-    expect(screen.getByRole('alert').textContent).toMatch(/en qué/);
-    escribe(/En qué se ha gastado/, 'Cables');
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-    expect(screen.getByRole('alert').textContent).toMatch(/mayor que 0/);
-    expect(localStorage.getItem('finanzas:caja-montada:v1')).toBeNull();
+    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith('saldos_caja', { cuenta_id: 'e', fecha: '2026-12-08', importe: 320.4, nota: null }));
+    await waitFor(() => expect(texto()).toMatch(/Total en caja ?4\.820,90 €/));
+    expect(texto()).toContain('en más de 7 días: BBVA.');
   });
-
-  it('borra un gasto', () => {
-    localStorage.setItem('finanzas:caja-montada:v1', JSON.stringify({ fechaSaldos: '2026-12-01', saldos: { montada: 100, montadaEfectivo: 0, casino: 0, instalaciones: 0 }, gastos: [{ id: 'g', fecha: '2026-12-02', concepto: 'Cables', cuenta: 'montada', importe: 40 }] }));
+  it('no guarda sin importe', async () => {
     render(<MontadaCaja />);
-    expect(texto()).toMatch(/Queda en caja ?60,00 €/);
-    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Borrar' }));
-    expect(texto()).toMatch(/Queda en caja ?100,00 €/);
+    await screen.findAllByText('Revolut');
+    fireEvent.click(screen.getByRole('button', { name: 'Apuntar saldo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/importe/);
+    expect(mocks.insert).not.toHaveBeenCalled();
   });
 });

@@ -15,3 +15,23 @@ export function soundResults(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEven
  receivable:sum(income,pendienteDe),payable:sum(general.filter(g=>g.estadoPago!=='pagado'),g=>g.total)+sum(event.filter(g=>g.estadoPago!=='pagado'),gastoEventoConIVA),
  pending:event.filter(g=>g.baseImponible==null&&g.importeIVA==null).length};
 }
+
+import {resultadosPorSublinea,sublineaDeIngreso,type FiltroSublinea} from './sublineas';
+/** Ingresos, gastos y beneficio de cada sublínea, con los mismos criterios que soundResults. */
+export function soundResultsPorSublinea(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],year:string){
+ const all=ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound');const ids=new Set(all.map(i=>i.id));
+ const inYear=(d:string)=>year==='todos'||d?.slice(0,4)===year;
+ const income=all.filter(i=>i.estadoPago!=='cancelado'&&i.estadoPago!=='presupuesto'&&inYear(i.fechaEvento));
+ const general=gastos.filter(g=>lineaDeGasto(g)==='montada_sound'&&inYear(g.fecha));
+ const event=eventos.filter(g=>ids.has(g.ingresoId)&&inYear(g.fecha));
+ return resultadosPorSublinea(income,general,event);
+}
+/** Resultados de una sola sublínea: sus eventos y su parte de los gastos generales. */
+export function soundResultsDeSublinea(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],year:string,sub:FiltroSublinea){
+ if(sub==='todas')return soundResults(ingresos,gastos,eventos,year);
+ const por=soundResultsPorSublinea(ingresos,gastos,eventos,year);
+ const totalGen=gastos.filter(g=>lineaDeGasto(g)==='montada_sound'&&(year==='todos'||g.fecha?.slice(0,4)===year)).reduce((n,g)=>n+(g.baseImponible||0),0);
+ const ratio=totalGen>0?por.find(s=>s.id===sub)!.generales/totalGen:0;
+ const parte=gastos.map(g=>({...g,baseImponible:g.baseImponible*ratio,importeIVA:g.importeIVA*ratio,total:g.total*ratio}));
+ return soundResults(ingresos.filter(i=>sublineaDeIngreso(i)===sub),parte,eventos,year);
+}

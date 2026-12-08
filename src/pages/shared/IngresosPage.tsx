@@ -13,6 +13,8 @@ import { ReservaFields } from '../../components/forms/ReservaFields';
 import { pendienteDe, totalReservasDe } from '../../lib/contabilidad';
 import { EventosSwitch } from '../../components/kit/EventosSwitch';
 import { PageHeader, Metric, Btn, FormGroup, Field, Chips, ToggleCard } from '../../components/kit';
+import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
+import { resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 import { YearGrid, MonthGrid, IngresoRows } from '../../components/ingresos/IngresosViews';
 import { MESES_FULL, ESTADO_LABEL } from '../../components/ingresos/estado';
 import { useStore } from '../../store/useStore';
@@ -78,10 +80,18 @@ const calcularEstado = (total: number, cobrado: number): PaymentStatus => {
 export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const allIngresos  = useStore((s) => s.ingresos);
   const isRealMadrid = filterLinea === 'real_madrid';
-  const ingresos     = useMemo(
+  const ingresosLinea = useMemo(
     () => allIngresos.filter((i) => i.area === area && (!filterLinea || resolveLinea({ id: i.id, area: i.area, tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === filterLinea)),
     [allIngresos, area, filterLinea],
   );
+  // Sublíneas de La Montada (Principal / Casino / Instalaciones).
+  const conSublineas = area === 'montada' && !filterLinea;
+  const [sub, setSub] = useState<FiltroSublinea>('todas');
+  const ingresos = useMemo(
+    () => (!conSublineas || sub === 'todas' ? ingresosLinea : ingresosLinea.filter((i) => sublineaDeIngreso(i) === sub)),
+    [ingresosLinea, conSublineas, sub],
+  );
+  const allGastosGenerales = useStore((s) => s.gastos);
   const allGastosEvento = useStore((s) => s.gastosEvento);
   const addGastoEvento = useStore((s) => s.addGastoEvento);
   const allSuplidos = useStore((s) => s.suplidos);
@@ -211,6 +221,13 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     [ingresos, selectedYear],
   );
   const totalAnioConIva = delAnio.reduce((a, i) => a + i.total, 0);
+  const porSublinea = useMemo(() => {
+    if (!conSublineas || selectedYear == null) return [];
+    const ing = ingresosLinea.filter((i) => new Date(i.fechaEvento).getFullYear() === selectedYear && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
+    const ids = new Set(ing.map((i) => i.id));
+    const gen = allGastosGenerales.filter((g) => g.area === 'montada' && new Date(g.fecha).getFullYear() === selectedYear);
+    return resultadosPorSublinea(ing, gen, allGastosEvento.filter((g) => ids.has(g.ingresoId)));
+  }, [conSublineas, selectedYear, ingresosLinea, allGastosGenerales, allGastosEvento]);
   const pendienteAnio = delAnio.reduce((a, i) => a + pendienteDe(i), 0);
   const countAnio = delAnio.length;
   const resumenMeses = useMemo(() => {
@@ -367,6 +384,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
         )}
       </PageHeader>
 
+      {conSublineas && <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>}
+
       {selectedYear != null && (
         <nav className="crumbs" aria-label="Ruta">
           <button onClick={() => { setSelectedYear(null); setSelectedMonth(null); }}>Años</button>
@@ -396,6 +415,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
             <Metric label="Eventos" value={countAnio} kind="count" delay={0.09} />
           </div>
           <MonthGrid year={selectedYear} months={resumenMeses} onOpen={setSelectedMonth} emptyLabel={esEventos ? 'Sin eventos' : undefined} />
+          {porSublinea.length > 0 && <div className="mt-4"><DesgloseSublineas filas={porSublinea} marcada={sub} /></div>}
         </>
       )}
 
@@ -439,7 +459,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                 options={TIPOS_EVENTO_REAL_MADRID.map((t) => ({ value: t, label: TIPO_EVENTO_RM_LABEL[t] }))} />
             ) : (
               <Chips label="Tipo de evento" value={String(form.tipoEvento ?? TIPOS_EVENTO_FORM[0])} onChange={(v) => setField('tipoEvento', v)}
-                options={[...TIPOS_EVENTO_FORM, ...(area === 'montada' ? ['Instalación'] : []), ...(form.tipoEvento && !TIPOS_EVENTO_FORM.includes(form.tipoEvento) && form.tipoEvento !== 'Instalación' ? [form.tipoEvento] : [])].map((t) => ({ value: t, label: t }))} />
+                options={[...TIPOS_EVENTO_FORM, ...(area === 'montada' ? ['Casino', 'Instalación'] : []), ...(form.tipoEvento && !TIPOS_EVENTO_FORM.includes(form.tipoEvento) && form.tipoEvento !== 'Instalación' && form.tipoEvento !== 'Casino' ? [form.tipoEvento] : [])].map((t) => ({ value: t, label: t }))} />
             )}
           </div>
           <Field label="Línea de negocio">

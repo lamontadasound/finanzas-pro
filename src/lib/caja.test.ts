@@ -1,47 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { cajaVacia, resumenCaja, validarGasto, leerCaja, ordenarGastos, type Caja } from './caja';
+import { estadoCaja, diasEntre, validarSaldo, ordenarSaldos, mapSaldo, toDbSaldo, type CuentaCaja, type SaldoCaja } from './caja';
 
-const caja = (): Caja => ({
-  fechaSaldos: '2026-12-01',
-  saldos: { montada: 6000, montadaEfectivo: 800, casino: 1500, instalaciones: 2500 },
-  gastos: [
-    { id: '1', fecha: '2026-12-02', concepto: 'Gasolina', cuenta: 'montadaEfectivo', importe: 60.5 },
-    { id: '2', fecha: '2026-12-03', concepto: 'Cartas casino', cuenta: 'casino', importe: 120 },
-    { id: '3', fecha: '2026-11-20', concepto: 'Ya contado en el saldo', cuenta: 'montada', importe: 999 },
-  ],
-});
+const cuentas: CuentaCaja[] = [
+  { id: 'r', nombre: 'Revolut', tipo: 'banco', activa: true, orden: 1 },
+  { id: 'b', nombre: 'BBVA', tipo: 'banco', activa: true, orden: 2 },
+  { id: 'e', nombre: 'Efectivo', tipo: 'efectivo', activa: true, orden: 3 },
+  { id: 'x', nombre: 'Vieja', tipo: 'banco', activa: false, orden: 4 },
+];
+const s = (id: string, cuentaId: string, fecha: string, importe: number, createdAt = `${fecha}T10:00`): SaldoCaja => ({ id, cuentaId, fecha, importe, createdAt });
 
-describe('caja', () => {
-  it('queda = lo que había − los gastos desde la fecha del saldo', () => {
-    const r = resumenCaja(caja());
-    expect(r.cuentas.map((c) => [c.id, c.queda])).toEqual([['montada', 6000], ['montadaEfectivo', 739.5], ['casino', 1380], ['instalaciones', 2500]]);
-    expect([r.habia, r.gastado, r.queda, r.montadaQueda]).toEqual([10800, 180.5, 10619.5, 6739.5]);
+describe('caja en cuentas', () => {
+  it('usa el último saldo de cada cuenta y avisa de las que llevan más de 7 días', () => {
+    const r = estadoCaja(cuentas, [
+      s('1', 'r', '2026-12-01', 1000), s('2', 'r', '2026-12-07', 1500.5),
+      s('3', 'b', '2026-11-28', 3000), s('4', 'x', '2026-12-08', 99999),
+    ], '2026-12-08');
+    expect(r.filas.map((f) => [f.cuenta.nombre, f.ultimo?.importe ?? null, f.dias])).toEqual([['Revolut', 1500.5, 1], ['BBVA', 3000, 10], ['Efectivo', null, null]]);
+    expect([r.total, r.banco, r.efectivo, r.ultimoApunte]).toEqual([4500.5, 4500.5, 0, '2026-12-07']);
+    expect(r.avisos).toEqual(['BBVA', 'Efectivo']);
   });
-  it('un gasto del mismo día del saldo sí descuenta', () => {
-    const c = caja(); c.gastos = [{ id: 'x', fecha: '2026-12-01', concepto: 'Hoy', cuenta: 'montada', importe: 100 }];
-    expect(resumenCaja(c).cuentas[0].queda).toBe(5900);
+  it('justo 7 días no avisa; 8 sí', () => {
+    expect(estadoCaja(cuentas.slice(0, 1), [s('1', 'r', '2026-12-01', 1)], '2026-12-08').avisos).toEqual([]);
+    expect(estadoCaja(cuentas.slice(0, 1), [s('1', 'r', '2026-12-01', 1)], '2026-12-09').avisos).toEqual(['Revolut']);
   });
-  it('céntimos sin errores', () => {
-    const c = cajaVacia('2026-12-01'); c.saldos.casino = 0.3;
-    c.gastos = [{ id: 'a', fecha: '2026-12-01', concepto: 'a', cuenta: 'casino', importe: 0.1 }, { id: 'b', fecha: '2026-12-01', concepto: 'b', cuenta: 'casino', importe: 0.2 }];
-    expect(Object.is(resumenCaja(c).cuentas[2].queda, 0)).toBe(true);
+  it('dos apuntes el mismo día: vale el último que se apuntó', () => {
+    expect(ordenarSaldos([s('a', 'r', '2026-12-01', 1, '2026-12-01T09:00'), s('b', 'r', '2026-12-01', 2, '2026-12-01T18:00')])[0].id).toBe('b');
   });
-  it('valida el gasto', () => {
-    const g = { id: 'g', fecha: '2026-12-01', concepto: 'x', cuenta: 'casino' as const, importe: 10 };
-    expect(validarGasto(g)).toBeNull();
-    expect(validarGasto({ ...g, concepto: ' ' })).toMatch(/en qué/);
-    expect(validarGasto({ ...g, importe: 0 })).toMatch(/mayor que 0/);
-    expect(validarGasto({ ...g, fecha: '' })).toMatch(/fecha/);
+  it('días entre fechas sin problemas de horario', () => {
+    expect(diasEntre('2026-03-28', '2026-03-30')).toBe(2);
+    expect(diasEntre('2026-10-24', '2026-10-26')).toBe(2);
   });
-  it('lee lo guardado aunque esté roto o incompleto', () => {
-    expect(leerCaja(null, '2026-12-01')).toEqual(cajaVacia('2026-12-01'));
-    expect(leerCaja('{roto', '2026-12-01')).toEqual(cajaVacia('2026-12-01'));
-    const c = leerCaja(JSON.stringify({ fechaSaldos: '2026-11-01', saldos: { casino: '15.5' }, gastos: [{ id: 'a', fecha: '2026-11-02', concepto: 'x', cuenta: 'casino', importe: 5 }, { basura: 1 }] }), '2026-12-01');
-    expect(c.saldos).toEqual({ montada: 0, montadaEfectivo: 0, casino: 15.5, instalaciones: 0 });
-    expect(c.gastos).toHaveLength(1);
-    expect(leerCaja(JSON.stringify(caja()), '2026-12-09')).toEqual(caja());
+  it('valida el apunte', () => {
+    const e = { cuentaId: 'r', fecha: '2026-12-08', importe: 10, nota: '' };
+    expect(validarSaldo(e, cuentas, '2026-12-08')).toBeNull();
+    expect(validarSaldo({ ...e, cuentaId: '?' }, cuentas, '2026-12-08')).toMatch(/cuenta/);
+    expect(validarSaldo({ ...e, fecha: '2026-12-09' }, cuentas, '2026-12-08')).toMatch(/futura/);
+    expect(validarSaldo({ ...e, importe: undefined }, cuentas, '2026-12-08')).toMatch(/importe/);
+    expect(validarSaldo({ ...e, importe: -50 }, cuentas, '2026-12-08')).toBeNull(); // una cuenta puede estar en negativo
   });
-  it('gastos más recientes primero', () => {
-    expect(ordenarGastos(caja().gastos).map((g) => g.id)).toEqual(['2', '1', '3']);
+  it('ida y vuelta con la base de datos', () => {
+    expect(toDbSaldo({ cuentaId: 'r', fecha: '2026-12-08', importe: 10.005, nota: '  ' })).toEqual({ cuenta_id: 'r', fecha: '2026-12-08', importe: 10.01, nota: null });
+    expect(mapSaldo({ id: '1', cuenta_id: 'r', fecha: '2026-12-08', importe: '1500.50', nota: null, created_by: null, created_at: 'x' }).importe).toBe(1500.5);
   });
 });

@@ -8,6 +8,8 @@ import { GlowCard, DotMatrix, StripedBars, TickGauge } from '../../components/ki
 import { dashListas } from '../../components/kit/dashData';
 import { DateGlyph } from '../../components/ingresos/IngresosViews';
 import { defaultYear } from '../../components/kit/utils';
+import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
+import { resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 
 const yearOf = (d?: string) => (d ? new Date(d).getFullYear() : NaN);
 const monthOf = (d?: string) => (d ? new Date(d).getMonth() : -1);
@@ -24,21 +26,28 @@ export const MontadaSoundResumen = () => {
 
   const years = useMemo(() => getAvailableYears([...ingresos, ...gastos]), [ingresos, gastos]);
   const [year, setYear] = useState(() => defaultYear(years));
+  const [sub, setSub] = useState<FiltroSublinea>('todas');
 
   const m = useMemo(() => {
-    const ing = ingresos.filter((i) => yearOf(i.fechaEvento) === year);
+    const ingAnio = ingresos.filter((i) => yearOf(i.fechaEvento) === year);
     const gas = gastos.filter((g) => yearOf(g.fecha) === year);
+    const idsAnio = new Set(ingAnio.map((i) => i.id));
+    const porSublinea = resultadosPorSublinea(ingAnio, gas, gastosEvento.filter((g) => idsAnio.has(g.ingresoId)));
+    const ing = sub === 'todas' ? ingAnio : ingAnio.filter((i) => sublineaDeIngreso(i) === sub);
     const ids = new Set(ing.map((i) => i.id));
     const gev = gastosEvento.filter((g) => ids.has(g.ingresoId));
 
     const sinIva = ing.reduce((s, i) => s + i.baseImponible, 0);
     const conIva = ing.reduce((s, i) => s + i.total, 0);
-    const generales = gas.reduce((s, g) => s + g.baseImponible, 0);
+    // Con una sublínea elegida, solo su parte de los gastos generales.
+    const generales = sub === 'todas' ? gas.reduce((s, g) => s + g.baseImponible, 0) : porSublinea.find((x) => x.id === sub)!.generales;
     const costeEventos = gev.reduce((s, g) => s + gastoEventoSinIVA(g), 0);
     const beneficio = sinIva - generales - costeEventos;
     const cobrado = ing.reduce((s, i) => s + cobradoDe(i), 0);
     const pendiente = ing.reduce((s, i) => s + pendienteDe(i), 0);
-    const ivaRecuperado = gas.reduce((s, g) => s + (g.importeIVA ?? 0), 0) + gev.reduce((s, g) => s + (g.importeIVA ?? 0), 0);
+    const totalGen = gas.reduce((s, g) => s + g.baseImponible, 0);
+    const cuotaGen = sub === 'todas' ? 1 : totalGen > 0 ? generales / totalGen : 0;
+    const ivaRecuperado = gas.reduce((s, g) => s + (g.importeIVA ?? 0), 0) * cuotaGen + gev.reduce((s, g) => s + (g.importeIVA ?? 0), 0);
 
     const meses = Array.from({ length: 12 }, () => ({ cobrado: 0, pendiente: 0 }));
     for (const i of ing) {
@@ -51,19 +60,20 @@ export const MontadaSoundResumen = () => {
     const { categorias, proximos, porCobrar } = dashListas(ingresos, ing, gas, gev);
 
     return {
-      categorias, proximos, porCobrar,
+      categorias, proximos, porCobrar, porSublinea,
       sinIva, conIva, generales, costeEventos, beneficio, cobrado, pendiente, ivaRecuperado, meses,
       eventos: ing.length,
       margen: sinIva > 0 ? Math.round((beneficio / sinIva) * 100) : 0,
       ticket: ing.length ? sinIva / ing.length : 0,
     };
-  }, [ingresos, gastos, gastosEvento, year]);
+  }, [ingresos, gastos, gastosEvento, year, sub]);
 
   return (
     <div>
       <PageHeader title="Resumen">
         <YearStepper year={year} years={years} onChange={setYear} />
       </PageHeader>
+      <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
 
       <div className="dash-wrap"><div className="dash">
         <Widget className="d-6" title="Gastos por categoría" delay={0.02}>
@@ -102,6 +112,8 @@ export const MontadaSoundResumen = () => {
         <Metric className="d-half" label="Coste de eventos" value={m.costeEventos} delay={0.16} />
         <Metric className="d-half" label="Eventos" value={m.eventos} kind="count" delay={0.18} foot={m.eventos ? <>Ticket medio <Money value={m.ticket} /></> : null} />
         <Metric className="d-half" label="IVA recuperado" value={m.ivaRecuperado} delay={0.2} />
+
+        <DesgloseSublineas className="d-6" filas={m.porSublinea} marcada={sub} delay={0.21} />
 
         <Widget className="d-6" title="Próximos eventos" delay={0.22}>
           {m.proximos.length === 0 ? <p className="text-ink-3 text-[14px]">Sin eventos próximos.</p> : m.proximos.map((i) => (
