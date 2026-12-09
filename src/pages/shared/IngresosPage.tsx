@@ -1,4 +1,5 @@
 import {BUSINESS_LINES} from '../../config/businessLines';
+import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {lineaDeIngreso} from '../../lib/contabilidad';
 import {useNavigate} from 'react-router-dom';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
@@ -122,7 +123,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [showSuplidoFormModal, setShowSuplidoFormModal] = useState(false);
   const [editingSuplidoForm, setEditingSuplidoForm] = useState<Suplido | null>(null);
   const [suplidoFormData, setSuplidoFormData] = useState<Partial<Suplido>>({});
-  const [gastoForm, setGastoForm] = useState<{ concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
+  const [gastoForm, setGastoForm] = useState<{ socioId?: string; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
   const showConfirm = useConfirmStore((s) => s.show);
 
   // ── Suplidos por cobrar (solo DJs) ────────────────────────────────────────
@@ -347,6 +348,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
       estadoPago: gastoForm.estadoPago,
       metodoPago: gastoForm.metodoPago,
       pagadoPor: gastoForm.pagadoPor,
+      socioId: gastoForm.socioId,
       importe: gastoForm.importe,
       numeroFactura: gastoForm.numeroFactura,
       baseImponible: gastoForm.baseImponible,
@@ -657,6 +659,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                   {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </div>
+              {area === 'montada' && <SocioTrabajoField className="col-span-2" value={gastoForm.socioId} onChange={(v) => setGastoForm((f) => ({ ...f, socioId: v }))} texto={gastoForm.concepto} />}
             </div>
             <p className="text-xs text-gray-400">
               Este gasto quedará vinculado a este ingreso y aparecerá automáticamente en {area === 'montada' ? '"Gastos de eventos"' : '"Gastos de actuación"'} y en el cálculo de beneficio de este ingreso.

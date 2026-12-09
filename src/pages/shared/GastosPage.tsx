@@ -1,4 +1,5 @@
 import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
+import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {useExpenseCategories,categoryColor} from '../../lib/expenseCategoryConfig';
 import { resolveLinea } from '../../config/resolveLinea';
 import { useState, useMemo } from 'react';
@@ -313,6 +314,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
                 {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
+            {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setField('socioId', v)} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             {area === 'dj' && (
               <div>
                 <label className="label-form">Línea de negocio</label>

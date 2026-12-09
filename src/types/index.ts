@@ -183,6 +183,10 @@ export interface Ingreso {
   lineaNegocio?: 'La Montada Sound' | 'DJs' | 'Real Madrid' | 'La Montada Installations' | 'montada_sound' | 'dj' | 'real_madrid' | 'montada_installations';
   // DJ relacionado con la actuación
   djRelacionado?: string;
+  // Cuenta de caja de cada cobro (cuentas_caja.id)
+  cuentaReserva?: string; cuentaReserva2?: string; cuentaPago?: string;
+  // Cierre del evento
+  estadoCierre?: 'abierto' | 'cerrado'; cerradoEn?: string; motivoSinFactura?: string;
 }
 
 export interface Gasto {
@@ -217,6 +221,10 @@ export interface Gasto {
   proximaFechaPago?: string;
   renovacionAutomatica?: boolean;
   recurrenciaId?: string;
+  /** Socio al que se le paga por su trabajo (socios.id). */
+  socioId?: string;
+  /** Cuenta de caja desde la que se pagó (cuentas_caja.id). */
+  cuentaId?: string;
   // Línea de negocio del gasto general — para separar la rentabilidad de
   // inversiones entre La Montada Sound y DJ Personal (Real Madrid)
   lineaNegocio?: 'La Montada Sound' | 'DJs' | 'Real Madrid' | 'La Montada Installations' | 'montada_sound' | 'dj' | 'real_madrid' | 'montada_installations';
@@ -416,6 +424,10 @@ export interface GastoEvento {
   proveedor?: string;
   tipo?: GastoTipo;
   pagadoPor?: PagadoPor;
+  /** Socio al que se le paga por su trabajo (socios.id). */
+  socioId?: string;
+  /** Cuenta de caja desde la que se pagó (cuentas_caja.id). */
+  cuentaId?: string;
 }
 
 export interface PagoEvento {
@@ -492,6 +504,7 @@ export interface MovimientoSocio {
   cantidad: number;
   concepto: string;
   cuenta?: string;
+  cuentaId?: string;
   documentoId?: string;
   observaciones?: string;
   createdAt: string;

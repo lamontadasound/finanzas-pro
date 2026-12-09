@@ -9,6 +9,7 @@ import { resolveLinea } from '../../config/resolveLinea';
 import { uid } from '../../utils/helpers';
 import { SUBLINEAS, labelSublinea, type SublineaId } from '../../lib/sublineas';
 import { estadoCaja, mapCuenta, mapSaldo, type RawCuenta, type RawSaldo } from '../../lib/caja';
+import { CobradoPorTrabajo, MarcarGastosSocios } from './TrabajoSocios';
 import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro, type PorcentajeSublinea, type RawPorcentaje } from '../../lib/repartoTrimestre';
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -162,6 +163,9 @@ export function RepartoTrimestre() {
             </table>
           </div>
         </Widget>
+
+        <div className="col-span-full"><CobradoPorTrabajo year={year} q={q} /></div>
+        <div className="col-span-full"><MarcarGastosSocios /></div>
 
         <Widget title="Porcentajes por sublínea">
           <div className="grid sm:grid-cols-3 gap-4">

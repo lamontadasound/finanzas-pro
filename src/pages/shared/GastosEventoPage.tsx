@@ -1,4 +1,5 @@
 import {useSearchParams} from 'react-router-dom';
+import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {ingresoRentabilidad,gastoEventoSinIVA,gastoEventoConIVA} from '../../lib/ingresoRentabilidad';
 import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
@@ -490,6 +491,7 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
                 {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
+            {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setForm((f) => ({ ...f, socioId: v }))} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             <div>
               <label className="label-form">Nº de factura <span className="text-ink-4 font-normal">(si la hay)</span></label>
               <input value={form.numeroFactura ?? ''} onChange={(e) => setForm((f) => ({ ...f, numeroFactura: e.target.value || undefined }))} className="input-form" />
