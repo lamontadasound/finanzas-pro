@@ -1,5 +1,6 @@
 import {LimitedList} from '../../components/kit/LimitedList';
-import {PageHeader,YearStepper} from '../../components/kit';
+import {PageHeader,YearStepper,Segmented} from '../../components/kit';
+import {RepartoTrimestre} from '../../components/reparto/RepartoTrimestre';
 import {useMemo,useState} from 'react';
 import {Plus,Edit2,Trash2} from 'lucide-react';
 import {useStore} from '../../store/useStore';
@@ -18,6 +19,7 @@ function RepartoBody({linea}:{linea:'montada_sound'|'montada_installations'}){
  const store=useStore();const auth=useAuthStore();const confirm=useConfirmStore(s=>s.show);
  const sound=linea==='montada_sound';const today=new Date();
  const [year,setYear]=useState(today.getFullYear());
+ const [vista,setVista]=useState<'anual'|'trimestre'>('anual');
  const [showHistory,setShowHistory]=useState(false);const [form,setForm]=useState<MovimientoSocio|null>(null);const [editing,setEditing]=useState(false);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
  const start=`${year}-01-01`,end=`${year}-12-31`,periodLabel='Anual';
  const inPeriod=(date:string)=>date>=start&&date<=end;
@@ -38,8 +40,11 @@ function RepartoBody({linea}:{linea:'montada_sound'|'montada_installations'}){
   if(!(editing?auth.canEditLinea(linea):auth.canCreateLinea(linea))){setError('No tienes permiso para guardar.');return;}
   setBusy(true);setError('');try{const ok=editing?await store.updateMovimientoSocio(form.id,form):await store.addMovimientoSocio(form);if(ok)setForm(null);else setError('No se pudo guardar. Revisa el aviso y vuelve a intentarlo.');}catch{setError('No se pudo guardar el movimiento.');}finally{setBusy(false);}
  };
+ const selector=sound&&<Segmented id="reparto-vista" value={vista} onChange={setVista} options={[{value:'anual' as const,label:'Movimientos del año'},{value:'trimestre' as const,label:'Reparto del trimestre'}]}/>;
+ if(sound&&vista==='trimestre')return <div className="space-y-6"><PageHeader title="Reparto"/>{selector}<RepartoTrimestre/></div>;
  return <div className="space-y-6">
  <PageHeader title="Reparto"><YearStepper year={year} years={years} onChange={setYear}/></PageHeader>
+ {selector}
  <section className="widget hero-card p-6"><p className="text-sm opacity-75">Beneficio anual · {periodLabel} {year}</p><p className="text-4xl font-semibold mt-2">{euro(profit)}</p><div className="flex flex-wrap gap-6 mt-5 text-sm"><span>Repartido: <b>{euro(distributed)}</b></span><span>Pendiente de repartir: <b>{euro(profit-distributed)}</b></span></div></section>
  <p className="text-sm text-gray-500">El beneficio sirve de referencia: no se divide automáticamente. Registra cada reparto cuando se reciba; puedes editarlo después. La diferencia no equivale al saldo bancario.</p>
  {distributed>profit&&<p className="rounded-2xl bg-amber-50 text-amber-900 p-4 text-sm">El reparto supera el beneficio de este periodo. Puede corresponder a beneficios anteriores; indícalo en el concepto.</p>}
