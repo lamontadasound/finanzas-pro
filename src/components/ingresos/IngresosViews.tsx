@@ -114,8 +114,10 @@ export const DateGlyph = ({ date }: { date: string }) => {
 const pct = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-ES', { maximumFractionDigits: 1 })} %`);
 
 export const IngresoRows = ({
-  items, gastosEvento, onOpen, onAddGasto, actionsFor,
+  items, gastosEvento, onOpen, onAddGasto, actionsFor, cierreFor,
 }: {
+  /** Estado de cierre de cada evento (solo La Montada). */
+  cierreFor?: (i: Ingreso) => { cerrado: boolean; faltas: string[] };
   items: Ingreso[];
   gastosEvento: GastoEvento[];
   onOpen: (i: Ingreso) => void;
@@ -147,6 +149,9 @@ export const IngresoRows = ({
           <span className="ing-concepto">
             <b>{i.concepto}</b>
             <small>{i.cliente}</small>
+            {cierreFor && (() => { const c = cierreFor(i); return c.cerrado
+              ? <small className="text-[#1f7a4d]">✓ Cerrado</small>
+              : <small className={c.faltas.length ? 'text-[#a15c00]' : 'text-[#1f7a4d]'} title={c.faltas.join('\n')}>{c.faltas.length ? `Abierto · falta: ${c.faltas.join(' · ')}` : 'Abierto · listo para cerrar'}</small>; })()}
           </span>
           <span className="r num" data-label="Sin IVA">{fmt(i.baseImponible)}</span>
           <span className="r num ing-strong" data-label="Con IVA">{fmt(i.total)}</span>

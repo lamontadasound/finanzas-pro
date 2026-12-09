@@ -7,6 +7,8 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useStore } from '../../store/useStore';
 import { isItemActive, type Space } from './spaces';
 import { SpaceGlyph } from './Dock';
+import { useAvisosMontada } from '../../hooks/useAvisosMontada';
+import { ListaAvisos } from '../avisos/ListaAvisos';
 
 const downloadBackup = () => {
   const s = useStore.getState();
@@ -82,16 +84,40 @@ const ProfileMenu = () => {
   );
 };
 
-/** Campana: cobros con 30 días o más de antigüedad; lleva a Pagos. */
+/** Campana: avisos de La Montada y cobros con 30 días o más del resto de líneas. */
 const AvisosCobro = () => {
   const lineas = useAuthStore((s) => s.lineasVisibles());
   const ingresos = useStore((s) => s.ingresos);
-  const n = ingresos.filter((i) => lineas.includes(lineaDeIngreso(i)) && ['pendiente', 'parcial'].includes(i.estadoPago) && diasPendienteDe(i) >= 30).length;
+  const avisos = useAvisosMontada();
+  const [abierto, setAbierto] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAbierto(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAbierto(false); };
+    document.addEventListener('mousedown', fuera); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', fuera); document.removeEventListener('keydown', esc); };
+  }, [abierto]);
+  // Las otras líneas siguen avisando de cobros con 30 días o más.
+  const otros = ingresos.filter((i) => lineaDeIngreso(i) !== 'montada_sound' && lineas.includes(lineaDeIngreso(i)) && ['pendiente', 'parcial'].includes(i.estadoPago) && diasPendienteDe(i) >= 30).length;
+  const n = avisos.length + otros;
   return (
-    <Link to="/contabilidad/pagos" className="round-btn" aria-label={`${n} cobros con más de 30 días`}>
-      <Bell size={16} />
-      {n > 0 && <span className="round-badge num">{n}</span>}
-    </Link>
+    <div className="relative" ref={ref}>
+      <button type="button" className="round-btn" aria-label={`${n} avisos`} aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>
+        <Bell size={16} />
+        {n > 0 && <span className="round-badge num">{n}</span>}
+      </button>
+      <AnimatePresence>
+        {abierto && (
+          <motion.div role="dialog" aria-label="Avisos" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.98 }} transition={{ duration: 0.16 }}
+            className="popover absolute right-0 mt-2 w-[min(380px,calc(100vw-32px))] max-h-[70vh] overflow-y-auto p-4 z-50" style={{ transformOrigin: 'top right' }}>
+            <p className="font-semibold text-[15px] mb-3">Avisos</p>
+            {useAuthStore.getState().canViewLinea('montada_sound') && <ListaAvisos avisos={avisos} max={3} onIr={() => setAbierto(false)} />}
+            {otros > 0 && <Link to="/contabilidad/pagos" onClick={() => setAbierto(false)} className="block mt-4 text-[13.5px] underline">{otros} cobros de otras líneas con más de 30 días</Link>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 };
 

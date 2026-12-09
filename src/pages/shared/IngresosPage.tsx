@@ -1,5 +1,7 @@
 import {BUSINESS_LINES} from '../../config/businessLines';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
+import { faltasParaCerrar, estaCerrado } from '../../lib/cierreEvento';
+import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
 import {lineaDeIngreso} from '../../lib/contabilidad';
 import {useNavigate} from 'react-router-dom';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
@@ -366,7 +368,18 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const canInvoice=useAuthStore(s=>s.canEmitirFacturas());
   const invoiceFromIncome=(i:Ingreso)=>navigate(BUSINESS_LINES[lineaDeIngreso(i)].routeBase+'/generar-facturas?ingreso='+encodeURIComponent(i.id));
   const esEventos = area === 'montada' && !filterLinea;
+  const facturasEvento = useFacturasPorEvento();
+  const [cierreBloqueado, setCierreBloqueado] = useState<{ i: Ingreso; faltas: string[] } | null>(null);
+  const cierreFor = conSublineas ? (i: Ingreso) => ({ cerrado: estaCerrado(i), faltas: faltasParaCerrar(i, allGastosEvento, facturasEvento.emitidas(i.id).length) }) : undefined;
+  const cerrarEvento = (i: Ingreso) => {
+    const faltas = faltasParaCerrar(i, allGastosEvento, facturasEvento.emitidas(i.id).length);
+    if (faltas.length) { setCierreBloqueado({ i, faltas }); return; }
+    showConfirm(`¿Cerrar «${i.concepto}»? Quedará marcado como cerrado; podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); });
+  };
   const actionsFor = (i: Ingreso) => [
+    ...(cierreFor && canEdit() ? [estaCerrado(i)
+      ? { label: 'Reabrir evento', onClick: () => showConfirm(`¿Reabrir «${i.concepto}»?`, () => { void updateIngreso(i.id, { estadoCierre: 'abierto', cerradoEn: undefined }); }) }
+      : { label: 'Cerrar evento', onClick: () => cerrarEvento(i) }] : []),
     ...(lineaDeIngreso(i)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(i))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(i),'facturas')?[{label:'Generar factura',onClick:()=>invoiceFromIncome(i)}]:[]),
     ...(canEdit() ? [{ label: 'Editar', icon: <Edit2 size={13} />, onClick: () => openEdit(i) }] : []),
     ...(canDelete() ? [{ label: 'Eliminar', icon: <Trash2 size={13} />, danger: true, onClick: () => showConfirm(lineaDeIngreso(i)==='montada_sound'?'¿Eliminar este ingreso? Sus facturas se conservan por separado. No se puede deshacer.':'¿Eliminar este ingreso? No se puede deshacer.', () => deleteIngreso(i.id)) }] : []),
@@ -437,7 +450,16 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                 onOpen={(i) => setDetailId(i.id)}
                 onAddGasto={canCreate() ? openGasto : undefined}
                 actionsFor={actionsFor}
+                cierreFor={cierreFor}
               />}
+          {cierreBloqueado && <Modal isOpen onClose={() => setCierreBloqueado(null)} title="Todavía no se puede cerrar" size="sm">
+            <p className="text-[14px] mb-2"><b>{cierreBloqueado.i.concepto}</b> necesita:</p>
+            <ul className="list-disc pl-5 text-[14px] space-y-1">{cierreBloqueado.faltas.map((f) => <li key={f}>{f}</li>)}</ul>
+            <div className="flex gap-3 pt-4">
+              <Button variant="secondary" onClick={() => setCierreBloqueado(null)} className="flex-1">Entendido</Button>
+              {canEdit() && <Button variant="primary" onClick={() => { const i = cierreBloqueado.i; setCierreBloqueado(null); openEdit(i); }} className="flex-1">Editar evento</Button>}
+            </div>
+          </Modal>}
         </>
       )}
 
@@ -606,6 +628,11 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               ]}
             />
           </div>
+          {form.sinFactura && area === 'montada' && (
+            <Field label="Motivo de no facturar" wide hint="Necesario para poder cerrar el evento">
+              <input value={form.motivoSinFactura ?? ''} onChange={(e) => setField('motivoSinFactura', e.target.value)} className="input-form" placeholder="Ej. particular que no la necesita" />
+            </Field>
+          )}
           {form.facturaEmitida && (
             <>
               <Field label="Nº de factura">

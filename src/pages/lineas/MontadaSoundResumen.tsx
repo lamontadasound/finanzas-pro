@@ -9,6 +9,8 @@ import { dashListas } from '../../components/kit/dashData';
 import { DateGlyph } from '../../components/ingresos/IngresosViews';
 import { defaultYear } from '../../components/kit/utils';
 import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
+import { useAvisosMontada } from '../../hooks/useAvisosMontada';
+import { ListaAvisos } from '../../components/avisos/ListaAvisos';
 import { resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 
 const yearOf = (d?: string) => (d ? new Date(d).getFullYear() : NaN);
@@ -27,6 +29,7 @@ export const MontadaSoundResumen = () => {
   const years = useMemo(() => getAvailableYears([...ingresos, ...gastos]), [ingresos, gastos]);
   const [year, setYear] = useState(() => defaultYear(years));
   const [sub, setSub] = useState<FiltroSublinea>('todas');
+  const avisos = useAvisosMontada();
 
   const m = useMemo(() => {
     const ingAnio = ingresos.filter((i) => yearOf(i.fechaEvento) === year);
@@ -76,6 +79,7 @@ export const MontadaSoundResumen = () => {
       <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
 
       <div className="dash-wrap"><div className="dash">
+        {avisos.length > 0 && <Widget className="d-12" title={`Avisos · ${avisos.length}`} delay={0.01}><ListaAvisos avisos={avisos} max={3} /></Widget>}
         <Widget className="d-6" title="Gastos por categoría" delay={0.02}>
           <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2 mb-4"><Money value={m.generales + m.costeEventos} /></p>
           <DotMatrix rows={m.categorias} />
