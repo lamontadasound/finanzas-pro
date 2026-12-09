@@ -463,7 +463,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
         </>
       )}
 
-      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
+      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso,allGastosEvento,facturasEvento.emitidas(detailIngreso.id).length):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
       {/* Modal edición */}
       <Modal isOpen={showModal} onClose={closeModal} title={editing ? 'Editar evento' : esEventos ? 'Nuevo evento' : 'Nuevo ingreso'} size="lg">
         <FormGroup title="Evento">

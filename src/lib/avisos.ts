@@ -1,11 +1,12 @@
 // Avisos de La Montada para la campana y el Resumen.
-import type { Gasto, GastoEvento, Ingreso } from '../types';
+import type { Factura, Gasto, GastoEvento, Ingreso } from '../types';
+import { diferenciaFacturado } from './facturaEventos';
 import { pendienteDe } from './contabilidad';
 import { cobrosDeIngreso } from './cobros';
 import { estaCerrado } from './cierreEvento';
 import { diasEntre } from './caja';
 
-export type TipoAviso = 'cobro_vencido' | 'gasto_pendiente' | 'importe_cero' | 'cobro_fecha' | 'evento_abierto';
+export type TipoAviso = 'cobro_vencido' | 'gasto_pendiente' | 'importe_cero' | 'cobro_fecha' | 'evento_abierto' | 'factura_diferencia';
 export interface Aviso { tipo: TipoAviso; id: string; titulo: string; detalle: string; dias?: number; importe?: number; ruta: string }
 
 export const TITULOS_AVISO: Record<TipoAviso, string> = {
@@ -14,13 +15,14 @@ export const TITULOS_AVISO: Record<TipoAviso, string> = {
   importe_cero: 'Eventos con importe 0',
   cobro_fecha: 'Cobros sin fecha o con fecha futura',
   evento_abierto: 'Eventos pasados sin cerrar (más de 7 días)',
+  factura_diferencia: 'Facturado distinto del importe del evento',
 };
 
 const activo = (i: Ingreso) => i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto';
 const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
 const dias = (n: number) => (n === 1 ? '1 día' : `${n} días`);
 
-export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; hoy: string; rutaEventos: string; rutaGastos: string; rutaGastosEvento: string; rutaPagos: string }): Aviso[] {
+export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; hoy: string; facturasDe?: (ingresoId: string) => Pick<Factura, 'baseImponible' | 'estado'>[]; rutaEventos: string; rutaGastos: string; rutaGastosEvento: string; rutaPagos: string }): Aviso[] {
   const out: Aviso[] = [];
   const ev = o.ingresos.filter(activo);
   for (const i of ev) {
@@ -35,6 +37,11 @@ export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastos
     for (const c of cobrosDeIngreso(i)) {
       if (c.sinFecha) out.push({ tipo: 'cobro_fecha', id: c.id, titulo: nombre, detalle: `${c.tipo} de ${eur(c.importe)} cobrado sin fecha`, ruta: o.rutaEventos });
       else if (c.fecha.slice(0, 10) > o.hoy) out.push({ tipo: 'cobro_fecha', id: c.id, titulo: nombre, detalle: `${c.tipo} de ${eur(c.importe)} marcado como cobrado el ${c.fecha.slice(0, 10)} (fecha futura)`, ruta: o.rutaEventos });
+    }
+    const fs = o.facturasDe?.(i.id) ?? [];
+    if (fs.length) {
+      const d = diferenciaFacturado(i, fs);
+      if (Math.abs(d.diferencia) > 0.01) out.push({ tipo: 'factura_diferencia', id: i.id, titulo: nombre, detalle: `Facturado ${eur(d.facturado)} sin IVA y el evento es de ${eur(i.baseImponible)} (diferencia ${eur(d.diferencia)})`, importe: d.diferencia, ruta: o.rutaEventos });
     }
     if (f && !estaCerrado(i)) {
       const d = diasEntre(f, o.hoy);

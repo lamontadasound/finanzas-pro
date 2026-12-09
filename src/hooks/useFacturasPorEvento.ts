@@ -42,3 +42,15 @@ export function useFacturasPorEvento() {
     return { listo, todas: (ingresoId: string) => mapa.get(ingresoId) ?? [], emitidas, enlaces };
   }, [facturas, enlaces, listo]);
 }
+
+/** Deja la factura ligada exactamente a esos eventos (añade los que faltan y quita los que sobran). */
+export async function guardarEnlacesFactura(facturaId: string, ingresoIds: string[]) {
+  const { data, error } = await supabase.from('factura_eventos').select('ingreso_id').eq('factura_id', facturaId);
+  if (error) throw error;
+  const antes = new Set((data ?? []).map((r) => (r as { ingreso_id: string }).ingreso_id));
+  const quitar = [...antes].filter((x) => !ingresoIds.includes(x));
+  const poner = ingresoIds.filter((x) => !antes.has(x));
+  if (quitar.length) { const r = await supabase.from('factura_eventos').delete().eq('factura_id', facturaId).in('ingreso_id', quitar); if (r.error) throw r.error; }
+  if (poner.length) { const r = await supabase.from('factura_eventos').insert(poner.map((ingreso_id) => ({ factura_id: facturaId, ingreso_id }))); if (r.error) throw r.error; }
+  await recargarEnlacesFacturas();
+}

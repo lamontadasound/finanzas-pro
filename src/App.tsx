@@ -38,6 +38,7 @@ const AdminUsuarios   = lazy(() => import('./pages/admin/Usuarios').then((m) => 
 const SoundProspects=lazy(()=>import('./pages/lineas/SoundProspects').then(m=>({default:m.SoundProspects})));
 const SoundContracts=lazy(()=>import('./pages/lineas/SoundContracts').then(m=>({default:m.SoundContracts})));
 const MontadaCaja=lazy(()=>import('./pages/lineas/MontadaCaja').then(m=>({default:m.MontadaCaja})));
+const VincularFacturas=lazy(()=>import('./pages/lineas/VincularFacturas').then(m=>({default:m.VincularFacturas})));
 const GenerateInvoices=lazy(()=>import('./pages/shared/GenerateInvoices').then(m=>({default:m.GenerateInvoices})));
 const SoundCRM = lazy(() => import('./pages/lineas/SoundCRM').then(m => ({default:m.SoundCRM})));
 const MontadaSoundResumen = lazy(() => import('./pages/lineas/MontadaSoundResumen').then((m) => ({ default: m.MontadaSoundResumen })));
@@ -162,6 +163,7 @@ export default function App() {
 
                       <Route path="lineas/montada-sound/contratos" element={<RequireLinea linea="montada_sound"><SoundContracts/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/caja" element={<RequireLinea linea="montada_sound"><MontadaCaja/></RequireLinea>}/>
+                      <Route path="lineas/montada-sound/vincular-facturas" element={<RequireLinea linea="montada_sound"><VincularFacturas/></RequireLinea>}/>
                       <Route path="contabilidad/generar-facturas" element={<Navigate to="/contabilidad/facturas" replace />}/>
                       <Route path="lineas/montada-sound/generar-facturas" element={<RequireLinea linea="montada_sound"><GenerateInvoices linea="montada_sound"/></RequireLinea>}/>
                       <Route path="lineas/installations/generar-facturas" element={<RequireLinea linea="montada_installations"><GenerateInvoices linea="montada_installations"/></RequireLinea>}/>

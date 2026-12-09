@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Plus, ChevronRight } from 'lucide-react';
-import type { Ingreso, GastoEvento } from '../../types';
+import type { Ingreso, GastoEvento, Factura } from '../../types';
+import { diferenciaFacturado } from '../../lib/facturaEventos';
 import { ingresoRentabilidad, gastoEventoSinIVA, gastoEventoConIVA } from '../../lib/ingresoRentabilidad';
 import { resolveLinea } from '../../config/resolveLinea';
 import { Modal } from '../ui/Modal';
@@ -17,8 +18,10 @@ const paths = {
 };
 
 /** Ficha del evento: cifras clave, margen y gastos vinculados. */
-export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice }: {
+export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice, facturas, faltasCierre }: {
   ingreso: Ingreso; gastos: GastoEvento[]; onClose: () => void; onAddExpense?: () => void; onGenerateInvoice?: () => void;
+  /** Facturas vinculadas al evento (La Montada). */ facturas?: Factura[];
+  /** Lo que le falta para cerrarse (La Montada). */ faltasCierre?: string[];
 }) {
   const r = ingresoRentabilidad(ingreso, gastos);
   const margen = r.margen == null ? null : Math.round(r.margen * 10) / 10;
@@ -45,6 +48,28 @@ export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, on
           </div>
         ))}
       </div>
+
+      {facturas && (() => {
+        const d = diferenciaFacturado(ingreso, facturas);
+        const vivas = facturas.filter((f) => f.estado !== 'anulada');
+        return (
+          <div className="mt-4 rounded-2xl bg-[var(--widget-2)] p-4 text-[14px]">
+            <p className="font-semibold mb-2">Facturas</p>
+            {vivas.length === 0 ? <p className="text-ink-3">{ingreso.sinFactura ? `No factura${ingreso.motivoSinFactura ? ` · ${ingreso.motivoSinFactura}` : ''}` : 'Sin facturas vinculadas.'}</p> : (
+              <ul className="space-y-1">{vivas.map((f) => <li key={f.id} className="flex justify-between gap-3"><span>{f.numero || 'Borrador'} · {f.cliente}</span><span className="num">{fmt(f.baseImponible)} sin IVA</span></li>)}</ul>
+            )}
+            {(vivas.length > 0 || !ingreso.sinFactura) && <p className={`mt-2 ${Math.abs(d.diferencia) > 0.01 ? 'text-[#a15c00] font-medium' : 'text-[#1f7a4d]'}`} role={Math.abs(d.diferencia) > 0.01 ? 'alert' : undefined}>
+              Facturado sin IVA <span className="num">{fmt(d.facturado)}</span> · evento <span className="num">{fmt(ingreso.baseImponible)}</span> · {Math.abs(d.diferencia) > 0.01 ? `diferencia ${fmt(d.diferencia)}` : 'cuadra'}
+            </p>}
+          </div>
+        );
+      })()}
+      {faltasCierre && (
+        <div className="mt-4 rounded-2xl bg-[var(--widget-2)] p-4 text-[14px]">
+          <p className="font-semibold mb-1">{ingreso.estadoCierre === 'cerrado' ? '✓ Evento cerrado' : faltasCierre.length ? 'Para cerrar el evento falta' : 'Listo para cerrar'}</p>
+          {ingreso.estadoCierre !== 'cerrado' && faltasCierre.length > 0 && <ul className="list-disc pl-5 text-ink-2">{faltasCierre.map((f) => <li key={f}>{f}</li>)}</ul>}
+        </div>
+      )}
 
       <div className="mt-4 rounded-2xl bg-[var(--widget-2)] p-4">
         <div className="flex justify-between text-[14px] mb-2.5">
