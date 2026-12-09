@@ -58,7 +58,7 @@ export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, on
             {vivas.length === 0 ? <p className="text-ink-3">{ingreso.sinFactura ? `No factura${ingreso.motivoSinFactura ? ` · ${ingreso.motivoSinFactura}` : ''}` : 'Sin facturas vinculadas.'}</p> : (
               <ul className="space-y-1">{vivas.map((f) => <li key={f.id} className="flex justify-between gap-3"><span>{f.numero || 'Borrador'} · {f.cliente}</span><span className="num">{fmt(f.baseImponible)} sin IVA</span></li>)}</ul>
             )}
-            {(vivas.length > 0 || !ingreso.sinFactura) && <p className={`mt-2 ${Math.abs(d.diferencia) > 0.01 ? 'text-[#a15c00] font-medium' : 'text-[#1f7a4d]'}`} role={Math.abs(d.diferencia) > 0.01 ? 'alert' : undefined}>
+            {vivas.length > 0 && <p className={`mt-2 ${Math.abs(d.diferencia) > 0.01 ? 'text-[#a15c00] font-medium' : 'text-[#1f7a4d]'}`} role={Math.abs(d.diferencia) > 0.01 ? 'alert' : undefined}>
               Facturado sin IVA <span className="num">{fmt(d.facturado)}</span> · evento <span className="num">{fmt(ingreso.baseImponible)}</span> · {Math.abs(d.diferencia) > 0.01 ? `diferencia ${fmt(d.diferencia)}` : 'cuadra'}
             </p>}
           </div>

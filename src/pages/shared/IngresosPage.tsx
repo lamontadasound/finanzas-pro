@@ -1,4 +1,6 @@
 import {BUSINESS_LINES} from '../../config/businessLines';
+import { useSearchParams } from 'react-router-dom';
+import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import { faltasParaCerrar, estaCerrado } from '../../lib/cierreEvento';
 import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
@@ -9,7 +11,7 @@ import {IngresoRentabilidad} from '../../components/lineas/IngresoRentabilidad';
 import {ingresoRentabilidad} from '../../lib/ingresoRentabilidad';
 import { EventExpensePaymentFields } from '../../components/forms/EventExpensePaymentFields';
 import { EventCategoryField } from '../../components/forms/EventCategoryField';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { uid } from '../../utils/helpers';
 import { ReservaFields } from '../../components/forms/ReservaFields';
@@ -125,7 +127,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [showSuplidoFormModal, setShowSuplidoFormModal] = useState(false);
   const [editingSuplidoForm, setEditingSuplidoForm] = useState<Suplido | null>(null);
   const [suplidoFormData, setSuplidoFormData] = useState<Partial<Suplido>>({});
-  const [gastoForm, setGastoForm] = useState<{ socioId?: string; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
+  const [gastoForm, setGastoForm] = useState<{ socioId?: string; cuentaId?: string; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
   const showConfirm = useConfirmStore((s) => s.show);
 
   // ── Suplidos por cobrar (solo DJs) ────────────────────────────────────────
@@ -249,6 +251,13 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setMostrarSuplidosForm(false);
     setShowModal(true);
   };
+  const [abrirParams, setAbrirParams] = useSearchParams();
+  useEffect(() => {
+    const id = abrirParams.get('abrir');
+    if (!id) return;
+    const i = ingresosLinea.find((x) => x.id === id);
+    if (i) { setDetailId(i.id); setAbrirParams((p) => { p.delete('abrir'); return p; }, { replace: true }); }
+  }, [abrirParams, ingresosLinea, setAbrirParams]);
   const openEdit = (i: Ingreso) => {
     setEditing(i);
     setForm({ ...i });
@@ -351,6 +360,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
       metodoPago: gastoForm.metodoPago,
       pagadoPor: gastoForm.pagadoPor,
       socioId: gastoForm.socioId,
+      cuentaId: gastoForm.cuentaId,
       importe: gastoForm.importe,
       numeroFactura: gastoForm.numeroFactura,
       baseImponible: gastoForm.baseImponible,
@@ -567,6 +577,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               {(METODOS_FORM.includes(form.metodoPago as PaymentMethod) ? METODOS_FORM : [form.metodoPago as PaymentMethod, ...METODOS_FORM]).map((m) => <option key={m} value={m}>{METODO_LABEL[m] ?? m}</option>)}
             </select>
           </Field>
+          {permLinea === 'montada_sound' && <CuentaSelect labelClassName="field" label="Cuenta del pago restante" value={form.cuentaPago} onChange={(id) => setField('cuentaPago', id)} />}
           {(form.pagosRecibidos ?? 0) > 0 && (
             <p className="field-hint field-wide">Incluye {fmt(form.pagosRecibidos ?? 0)} registrados en Pagos.</p>
           )}
@@ -665,7 +676,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               <input value={gastoForm.concepto} onChange={(e) => setGastoForm((f) => ({ ...f, concepto: e.target.value }))} className="input-form" />
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <EventExpensePaymentFields value={gastoForm} onChange={patch => setGastoForm(f => f ? {...f,...patch} : f)} />
+              <EventExpensePaymentFields conCuenta={area === 'montada'} value={gastoForm} onChange={patch => setGastoForm(f => f ? {...f,...patch} : f)} />
               <div>
                 <label className="label-form">Categoría</label>
                 <EventCategoryField value={gastoForm.categoria} onChange={categoria => setGastoForm({...gastoForm,categoria})} />

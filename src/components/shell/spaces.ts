@@ -2,7 +2,7 @@ import {
   TrendingUp, CalendarDays,
   AudioLines, Disc3, Crown, House, Calculator, Settings2,
   LayoutGrid, ArrowDownLeft, Receipt, Contact, FileText, Signature,
-  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet,
+  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, ArrowLeftRight,
 } from 'lucide-react';
 import type { LineaId } from '../../config/businessLines';
 import type { ModuloId } from '../../types';
@@ -65,6 +65,7 @@ export const SPACES: Space[] = [
       { to: `${montada}/reparto-socios`, label: 'Reparto', icon: Split },
       { to: `${montada}/pagos`, label: 'Pagos', icon: CreditCard },
       { to: `${montada}/caja`, label: 'Caja', icon: Wallet },
+      { to: `${montada}/movimientos`, label: 'Movimientos', icon: ArrowLeftRight },
       { to: `${montada}/resultados`, label: 'Resultados', icon: ChartNoAxesColumn, alsoActive: [`${montada}/informes`] },
     ],
   },

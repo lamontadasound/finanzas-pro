@@ -1,8 +1,10 @@
 import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
+import { useSearchParams } from 'react-router-dom';
+import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {useExpenseCategories,categoryColor} from '../../lib/expenseCategoryConfig';
 import { resolveLinea } from '../../config/resolveLinea';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { PageHeader, Metric, Btn, Widget, SplitBar, Dot } from '../../components/kit';
@@ -150,6 +152,9 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
 
   const openNew = () => { setEditing(null); setForm(EMPTY(area, filterLinea)); setPeriodicidad('Ocasional'); setShowModal(true); };
   const openEdit = (g: Gasto) => { setEditing(g); setForm({ ...g }); setPeriodicidad('Ocasional'); setShowModal(true); };
+  const [abrirParams] = useSearchParams();
+  const abrirId = abrirParams.get('abrir');
+  useEffect(() => { if (!abrirId) return; const g = gastos.find((x) => x.id === abrirId); if (g) openEdit(g); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [abrirId, gastos.length]);
   const closeModal = () => { setShowModal(false); setEditing(null); };
 
   const yaExiste = (candidato: Gasto) =>
@@ -314,6 +319,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
                 {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
+            {area === 'montada' && <CuentaSelect label="Cuenta" value={form.cuentaId} onChange={(id) => setField('cuentaId', id)} />}
             {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setField('socioId', v)} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             {area === 'dj' && (
               <div>

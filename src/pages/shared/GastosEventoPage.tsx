@@ -5,7 +5,7 @@ import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
 import { EventExpensePaymentFields } from '../../components/forms/EventExpensePaymentFields';
 import { EventCategoryField } from '../../components/forms/EventCategoryField';
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { PageHeader, Metric, Btn } from '../../components/kit';
@@ -214,6 +214,8 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
     setShowModal(true);
   };
   const openEdit = (g: GastoEvento) => { setEditing(g); setForm({ ...g }); setShowModal(true); };
+  const abrirId = searchParams.get('abrir');
+  useEffect(() => { if (!abrirId) return; const g = allGastosEvento.find((x) => x.id === abrirId); if (g) openEdit(g); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [abrirId, allGastosEvento.length]);
   const closeModal = () => { setShowModal(false); setEditing(null); };
 
   const save = async () => {
@@ -478,7 +480,7 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
               <label className="label-form">Fecha</label>
               <input type="date" value={form.fecha ?? ''} onChange={(e) => setForm((f) => ({ ...f, fecha: e.target.value }))} className="input-form" />
             </div>
-            <EventExpensePaymentFields value={form} onChange={patch => setForm(f => f ? {...f,...patch} : f)} />
+            <EventExpensePaymentFields conCuenta={area === 'montada'} value={form} onChange={patch => setForm(f => f ? {...f,...patch} : f)} />
               <div>
               <label className="label-form">Categoría</label>
               <EventCategoryField value={form.categoria} onChange={categoria => setForm(f => ({...f,categoria}))} />

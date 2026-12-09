@@ -1,4 +1,5 @@
 import type { Ingreso, PaymentMethod } from '../../types';
+import { CuentaSelect } from './CuentaSelect';
 import { Field } from '../kit';
 import { totalReservasDe } from '../../lib/contabilidad';
 import { fmt } from '../../utils/helpers';
@@ -39,6 +40,7 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
       const dateKey = second ? 'fechaCobroReserva2' : 'fechaCobroReserva';
       const methodKey = second ? 'metodoPagoReserva2' : 'metodoPagoReserva';
       const ivaKey = second ? 'reserva2IncluyeIva' : 'reservaIncluyeIva';
+      const cuentaKey = second ? 'cuentaReserva2' : 'cuentaReserva';
       const label = `Reserva ${index + 1}`;
       return <details key={index} className="rounded-xl border border-black/10 px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">
@@ -64,6 +66,7 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
               <option value="">Sin indicar</option><option value="true">Con IVA</option><option value="false">Sin IVA</option>
             </select>
           </Field>
+          <CuentaSelect labelClassName="field" label={`${label}: cuenta`} value={value[cuentaKey]} onChange={(id) => onChange({ [cuentaKey]: id })} />
         </div>
       </details>;
     })}
