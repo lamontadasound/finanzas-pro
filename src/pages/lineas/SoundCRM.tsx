@@ -18,6 +18,8 @@ import {obtenerUrlFirmada} from '../../lib/storage';
 import {leerArchivoLocal} from '../../lib/localFileStore';
 import {CATEGORIAS,SERVICIOS_CRM,cargarCRM,listarArchivosCRM,subirArchivoCRM,descargarArchivoCRM,descargarBlobCRM,clienteCoincide,clienteFacturaDrive,type FichaCRM,type CategoriaCRM,type ArchivoCRM} from '../../lib/crmSound';
 import {Modal} from '../../components/ui/Modal';
+import {FiltroSublineas} from '../../components/kit/Sublineas';
+import {sublineaDeIngreso,type FiltroSublinea,type SublineaId} from '../../lib/sublineas';
 import {Button2} from '../../components/ui2/Button';
 const BASE='/lineas/montada-sound';
 export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
@@ -34,6 +36,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [newOpen,setNewOpen]=useState(false),[name,setName]=useState('');
  const [serviceFilter,setServiceFilter]=useState('');
+ const [subFilter,setSubFilter]=useState<FiltroSublinea>('todas');
  const [yearFilter,setYearFilter]=useState<number|'todos'>('todos');
  const [categoria,setCategoria]=useState<CategoriaCRM>('informacion'),[edit,setEdit]=useState<FichaCRM|null>(null);
  useEffect(()=>{let active=true;Promise.all([cargarCRM(),listarPresupuestos('montada_sound'),supabase.from('drive_invoice_files').select('id,nombre,url').eq('tipo','emitida'),supabase.from('sound_leads').select('nombre,fecha_evento').eq('eliminado',false)]).then(([c,p,d,l])=>{if(active){setFichas(c);setQuotes(p);setDrive(d.data??[]);setLeads(l.data??[]);}}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[reload]);
@@ -56,7 +59,9 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  const dates=new Map(fichas.map(c=>[c.cliente_id,c.fecha_evento||fechaEventoCliente(c.cliente,clientPool,ingresos,leads,today)]));
  const yearOf=(c:FichaCRM)=>Number((dates.get(c.cliente_id)||c.cliente.createdAt||'').slice(0,4))||new Date().getFullYear();
  const years=[...new Set(fichas.map(yearOf))].sort((x,y)=>y-x);
- const inYear=fichas.filter(c=>yearFilter==='todos'||yearOf(c)===yearFilter);
+ // Sublíneas de cada cliente según sus eventos (Audiovisual si todavía no tiene ninguno).
+ const sublineasDe=(c:FichaCRM):Set<SublineaId>=>{const xs=new Set(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&clienteCoincide(i.cliente,c.cliente,clientPool)).map(sublineaDeIngreso));if(!xs.size)xs.add('principal');return xs;};
+ const inYear=fichas.filter(c=>(yearFilter==='todos'||yearOf(c)===yearFilter)&&(subFilter==='todas'||sublineasDe(c).has(subFilter)));
  const shown=inYear.filter(c=>!serviceFilter||c.tipo_servicio===serviceFilter).sort((x,y)=>ordenEventoCliente(dates.get(x.cliente_id),dates.get(y.cliente_id),today)||x.cliente.nombre.localeCompare(y.cliente.nombre,'es'));
  const docCount=(k:CategoriaCRM)=>archivos.filter(a=>a.cliente_id===clienteId&&a.categoria===k).length+relatedDocs.filter(d=>(d.tipo==='contrato'?'contrato':d.tipo==='presupuesto'?'presupuesto':d.tipo==='factura'?'factura':'informacion')===k).length+(k==='presupuesto'?relatedQuotes.length:0)+(k==='factura'?relatedInvoices.length:0);
  const FOLDER_ICON={informacion:Info,contrato:Signature,presupuesto:FileText,factura:ReceiptText} as const;
@@ -103,6 +108,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
   <div className="flex flex-wrap items-center gap-3 mb-4">
    <Chips label="Año" value={yearFilter} onChange={v=>setYearFilter(v)} options={[{value:'todos' as const,label:'Todos'},...years.map(y=>({value:y,label:String(y)}))]}/>
   </div>
+  <div className="mb-4 overflow-x-auto"><FiltroSublineas value={subFilter} onChange={setSubFilter}/></div>
   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">{[['','Todos'],...Object.entries(SERVICIOS_CRM)].map(([key,label])=>{const n=inYear.filter(c=>!key||c.tipo_servicio===key).length;if(key&&!n)return null;return <button key={key||'all'} onClick={()=>setServiceFilter(key)} className="widget tile p-4 text-left" data-current={serviceFilter===key}>
    <p className="text-[13px] text-ink-3">{label}</p><p className="num text-[24px] font-semibold tracking-[-0.03em] mt-1">{n}</p>
   </button>;})}</div>
