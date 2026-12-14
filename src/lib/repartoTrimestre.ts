@@ -71,13 +71,20 @@ interface OpcionesReparto {
 }
 
 /** Beneficio y reparto de un solo trimestre, sin tener en cuenta los anteriores. */
+/** Mientras Casino e Instalaciones no repartan por separado, todo va con los porcentajes de Audiovisual. */
+export const REPARTO_SOLO_AUDIOVISUAL = true;
+
 function baseTrimestre(o: OpcionesReparto, q: 1 | 2 | 3 | 4) {
   const t = trimestre(o.year, q);
   const en = (d?: string) => !!d && d.slice(0, 10) >= t.inicio && d.slice(0, 10) <= t.fin;
   const ing = o.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
   const ids = new Set(ing.map((i) => i.id));
   // Criterio único: los gastos de evento cuentan en la fecha de su evento; los generales, en la suya.
-  const sublineas: ResultadoSublinea[] = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  const reales: ResultadoSublinea[] = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  // Por ahora todo el beneficio (también Casino e Instalaciones) se reparte con los % de Audiovisual.
+  const sublineas: ResultadoSublinea[] = REPARTO_SOLO_AUDIOVISUAL
+    ? reales.map((x) => x.id === 'principal' ? { ...x, beneficio: r2(reales.reduce((n, y) => n + y.beneficio, 0)) } : { ...x, beneficio: 0 })
+    : reales;
   const pct = porcentajesVigentes(o.porcentajes, t.fin);
   const asign = o.movimientos.filter((m) => m.tipo === 'reparto_beneficio_cobrado').flatMap((m) => asignacionesDe(m, o.asignaciones ?? []).map((a) => ({ ...a, socioId: m.socioId })))
     .filter((a) => a.anio === o.year && a.trimestre === q);

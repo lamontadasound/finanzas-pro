@@ -10,7 +10,7 @@ import { uid } from '../../utils/helpers';
 import { SUBLINEAS, labelSublinea, type SublineaId } from '../../lib/sublineas';
 import { CobradoPorTrabajo, MarcarGastosSocios } from './TrabajoSocios';
 import { sinCapital } from '../../lib/aportaciones';
-import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro, type AsignacionReparto } from '../../lib/repartoTrimestre';
+import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro } from '../../lib/repartoTrimestre';
 import type { useDatosReparto } from '../../hooks/useDatosReparto';
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -19,15 +19,6 @@ const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e
 type Q = 1 | 2 | 3 | 4;
 
 /** Reparte un importe entre las sublíneas en proporción a lo que le toca al socio en cada una (si no le toca nada, sin sublínea). */
-function repartirPorSublinea(movimientoId: string, total: number, porSublinea: Record<SublineaId, number> | undefined, anio?: number, q?: Q): AsignacionReparto[] {
-  const base = { movimientoId, anio: anio ?? 0, trimestre: (q ?? 1) as Q };
-  const pos = SUBLINEAS.map((s) => ({ id: s.id, v: Math.max(0, porSublinea?.[s.id] ?? 0) })).filter((x) => x.v > 0);
-  const suma = pos.reduce((a, x) => a + x.v, 0);
-  if (!suma) return [{ ...base, sublinea: null, importe: total }];
-  let resto = Math.round(total * 100);
-  return pos.map((x, k) => { const c = k === pos.length - 1 ? resto : Math.round(total * 100 * x.v / suma); resto -= c; return { ...base, sublinea: x.id, importe: c / 100 }; }).filter((a) => a.importe > 0);
-}
-
 /** Reparto del trimestre de La Montada por sublínea, con colchón de caja y registro de todos los socios a la vez. */
 export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosReparto> }) {
   const store = useStore();
@@ -68,7 +59,8 @@ export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosR
         const id = uid(), total = Math.round(cantidad * 100) / 100;
         const ok = await store.addMovimientoSocio({ id, socioId, tipo: 'reparto_beneficio_cobrado', fecha: registro.fecha, cantidad: total, concepto: r.conceptoReparto, observaciones: registro.nota.trim() || undefined, createdAt: new Date().toISOString() });
         if (!ok) throw new Error(`No se pudo registrar el reparto de ${nombre(socioId)}${hechos.length ? `. Sí se registraron: ${hechos.join(', ')}` : ''}.`);
-        await guardarAsignaciones(id, repartirPorSublinea(id, total, r.filas.find((f) => f.socio.id === socioId)?.porSublinea, year, q));
+        // Por ahora todos los repartos van a Audiovisual (Casino e Instalaciones aún no reparten).
+        await guardarAsignaciones(id, [{ movimientoId: id, anio: year, trimestre: q, sublinea: 'principal', importe: total }]);
         hechos.push(nombre(socioId));
       }
       setRegistro(null);

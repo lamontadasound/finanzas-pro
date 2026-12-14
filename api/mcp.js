@@ -62155,12 +62155,14 @@ function asignacionesDe(m, todas) {
 }
 var ceroSub = () => Object.fromEntries(SUBLINEAS.map((s) => [s.id, 0]));
 var ceroRet = () => ({ ...ceroSub(), sin: 0 });
+var REPARTO_SOLO_AUDIOVISUAL = true;
 function baseTrimestre(o, q) {
   const t = trimestre(o.year, q);
   const en = (d) => !!d && d.slice(0, 10) >= t.inicio && d.slice(0, 10) <= t.fin;
   const ing = o.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto");
   const ids = new Set(ing.map((i) => i.id));
-  const sublineas = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  const reales = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  const sublineas = REPARTO_SOLO_AUDIOVISUAL ? reales.map((x) => x.id === "principal" ? { ...x, beneficio: r23(reales.reduce((n, y) => n + y.beneficio, 0)) } : { ...x, beneficio: 0 }) : reales;
   const pct = porcentajesVigentes(o.porcentajes, t.fin);
   const asign = o.movimientos.filter((m) => m.tipo === "reparto_beneficio_cobrado").flatMap((m) => asignacionesDe(m, o.asignaciones ?? []).map((a) => ({ ...a, socioId: m.socioId }))).filter((a) => a.anio === o.year && a.trimestre === q);
   const filas = o.socios.filter((s) => s.activo !== false).map((s) => {

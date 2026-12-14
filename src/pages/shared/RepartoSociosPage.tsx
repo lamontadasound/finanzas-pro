@@ -51,6 +51,9 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     generales: store.gastos.filter((g) => resolveLinea(g) === linea), gastosEvento: store.gastosEvento, movimientos: movements,
   }), [year, socios, datos.porcentajes, datos.colchon, datos.saldoCaja, datos.asignaciones, store.ingresos, store.gastos, store.gastosEvento, movements, store.movimientosSocios, linea]);
 
+  // Solo las columnas con algo que mostrar (Audiovisual siempre).
+  const cols = COLUMNAS.filter((c) => c.id === 'principal' || Math.abs(anual.totales.retirado[c.id] ?? 0) > 0.004 || (c.id !== 'sin' && Math.abs(anual.totales.toca[c.id as SublineaId] ?? 0) > 0.004));
+
   const asigDe = (m: MovimientoSocio) => asignacionesDe(m, datos.asignaciones);
   const delAnio = (m: MovimientoSocio) => (m.tipo === 'reparto_beneficio_cobrado' ? asigDe(m).some((a) => a.anio === year) || inPeriod(m.fecha) : inPeriod(m.fecha));
   const years = [...new Set([today.getFullYear(), year, ...movements.map((m) => Number(m.fecha.slice(0, 4))), ...store.ingresos.map((i) => Number(i.fechaEvento.slice(0, 4)))])].sort((a, b) => b - a);
@@ -76,7 +79,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     ...(showHistory || !sound ? [] : active.flatMap((s): Linea[] => { const c = capitalDe(s.id); return c.inicial !== 0 ? [{ tipo: 'inicial', socioId: s.id, importe: c.inicial, n: c.antes.length, primera: c.primera }] : []; })),
   ].sort((a, b) => (b.tipo === 'mov' ? b.m.fecha : start).localeCompare(a.tipo === 'mov' ? a.m.fecha : start));
 
-  const filaPorDefecto = (fecha: string, importe: number): Fila => { const t = trimestreDe(fecha); return { anio: t.year, trimestre: t.q, sublinea: null, importe }; };
+  const filaPorDefecto = (fecha: string, importe: number): Fila => { const t = trimestreDe(fecha); return { anio: t.year, trimestre: t.q, sublinea: 'principal', importe }; };
   const newMovement = (socioId: string, tipo: MovimientoSocioTipo = 'reparto_beneficio_cobrado') => {
     setError(''); setEditing(false);
     const fecha = inPeriod(hoy) ? hoy : end;
@@ -145,26 +148,26 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
       <h2 className="font-semibold mb-3">Por socio y sublínea · {year}</h2>
       <div className="overflow-x-auto -mx-1">
         <table className="w-full text-[13.5px] min-w-[760px]">
-          <thead><tr className="text-ink-3 text-left"><th className="font-normal py-1.5 px-2">Socio</th>{COLUMNAS.map((c) => <th key={c.id} className="font-normal text-right px-2">{c.label}</th>)}<th className="font-normal text-right px-2">Total</th></tr></thead>
+          <thead><tr className="text-ink-3 text-left"><th className="font-normal py-1.5 px-2">Socio</th>{cols.map((c) => <th key={c.id} className="font-normal text-right px-2">{c.label}</th>)}<th className="font-normal text-right px-2">Total</th></tr></thead>
           <tbody>
             {anual.filas.map((f) => (
               <tr key={f.socio.id} className="border-t border-black/5">
                 <td className="py-2 px-2 font-medium align-top">{f.socio.nombre}
                   <small className="block font-normal text-ink-3">acumulado {f.porTrimestre.map((q) => `T${q.q} ${euro(q.acumulado)}`).join(' · ')}</small>
                 </td>
-                {COLUMNAS.map((c) => celda(c.id === 'sin' ? null : f.toca[c.id as SublineaId], f.retirado[c.id]))}
+                {cols.map((c) => celda(c.id === 'sin' ? null : f.toca[c.id as SublineaId], f.retirado[c.id]))}
                 <td className="num text-right px-2 py-2 align-top font-semibold"><span className="block">{euro(f.tocaTotal)}</span><small className="block text-ink-3 font-normal">ret. {euro(f.retiradoTotal)}</small><small className={`block ${f.pendiente < 0 ? 'text-[#c0392b]' : ''}`}>{f.pendiente < 0 ? `retirado de más ${euro(-f.pendiente)}` : `pend. ${euro(f.pendiente)}`}</small></td>
               </tr>
             ))}
             <tr className="border-t-2 border-black/10 font-semibold">
               <td className="py-2 px-2">Total</td>
-              {COLUMNAS.map((c) => celda(c.id === 'sin' ? null : t.toca[c.id as SublineaId], t.retirado[c.id]))}
+              {cols.map((c) => celda(c.id === 'sin' ? null : t.toca[c.id as SublineaId], t.retirado[c.id]))}
               <td className="num text-right px-2 py-2"><span className="block">{euro(t.tocaTotal)}</span><small className="block text-ink-3 font-normal">ret. {euro(t.retiradoTotal)}</small><small className="block">pend. {euro(t.pendiente)}</small></td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-gray-500 mt-3">Le toca = suma de los cuatro trimestres según los porcentajes de cada sublínea. «Sin sublínea» son repartos antiguos sin asignar: edítalos en el histórico para ponerles sublínea. El acumulado arrastra de un trimestre a otro lo pendiente o lo retirado de más.</p>
+      <p className="text-xs text-gray-500 mt-3">Le toca = suma de los cuatro trimestres. Por ahora todo el beneficio (también Casino e Instalaciones) se reparte con los porcentajes de Audiovisual; las demás columnas aparecen cuando tengan importes. El acumulado arrastra de un trimestre a otro lo pendiente o lo retirado de más.</p>
     </section>}
 
     {sound && active.length > 0 && (() => { const cs = active.map((s) => capitalDe(s.id)); const ap = r2(cs.reduce((n, c) => n + c.aportadoTotal - c.retiradoTotal, 0)), pend = r2(cs.reduce((n, c) => n + c.pendienteTotal, 0));
@@ -220,7 +223,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
           <button type="button" aria-label="Quitar fila" disabled={form.filas.length === 1} className="p-2 rounded-xl hover:bg-red-50 text-red-600 disabled:opacity-30" onClick={() => setForm({ ...form, filas: form.filas.filter((_, i) => i !== k) })}><X size={16} /></button>
         </div>)}
         <div className="flex flex-wrap justify-between items-center gap-2 text-sm">
-          <button type="button" className="text-accent-700 underline" onClick={() => { const ult = form.filas[form.filas.length - 1]; const resto = r2(form.m.cantidad - form.filas.reduce((n, x) => n + (x.importe || 0), 0)); setForm({ ...form, filas: [...form.filas, { anio: ult?.anio ?? year, trimestre: ult?.trimestre ?? 1, sublinea: null, importe: Math.max(0, resto) }] }); }}>+ Dividir en otro trimestre o sublínea</button>
+          <button type="button" className="text-accent-700 underline" onClick={() => { const ult = form.filas[form.filas.length - 1]; const resto = r2(form.m.cantidad - form.filas.reduce((n, x) => n + (x.importe || 0), 0)); setForm({ ...form, filas: [...form.filas, { anio: ult?.anio ?? year, trimestre: ult?.trimestre ?? 1, sublinea: ult?.sublinea ?? 'principal', importe: Math.max(0, resto) }] }); }}>+ Dividir en otro trimestre o sublínea</button>
           <span className={r2(form.filas.reduce((n, x) => n + (x.importe || 0), 0)) === r2(form.m.cantidad) ? 'text-gray-500' : 'text-red-600'}>Suma {euro(r2(form.filas.reduce((n, x) => n + (x.importe || 0), 0)))} de {euro(r2(form.m.cantidad || 0))}</span>
         </div>
         <small className="block text-gray-500">Un reparto que cubre varios trimestres (p. ej. «hasta septiembre») se divide aquí entre T1, T2 y T3.</small>

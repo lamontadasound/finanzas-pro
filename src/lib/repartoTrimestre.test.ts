@@ -34,10 +34,10 @@ describe('reparto del trimestre', () => {
       ] as MovimientoSocio[],
       saldoCaja: 20000, colchon: 5000,
     });
-    // generales 1500 repartidos 10000:5000 → 1000 / 500
-    expect(r.sublineas.map((s) => [s.id, s.beneficio])).toEqual([['principal', 7000], ['casino', 4500], ['instalaciones', 0]]);
+    // generales 1500 repartidos 10000:5000 → 7000 + 4500; por ahora todo se reparte como Audiovisual
+    expect(r.sublineas.map((s) => [s.id, s.beneficio])).toEqual([['principal', 11500], ['casino', 0], ['instalaciones', 0]]);
     const f = Object.fromEntries(r.filas.map((x) => [x.socio.nombre, [x.corresponde, x.retirado, x.pendiente]]));
-    expect(f).toEqual({ Julia: [4850, 1000, 3850], Rodrigo: [2300, 0, 2300], Edu: [1850, 0, 1850], Marco: [2500, 300, 2200] });
+    expect(f).toEqual({ Julia: [5750, 1000, 4750], Rodrigo: [2300, 0, 2300], Edu: [2300, 0, 2300], Marco: [1150, 300, 850] });
     expect([r.beneficio, r.pendienteTotal, r.maximo, r.cabe]).toEqual([11500, 10200, 15000, true]);
     expect(r.sumaPct).toEqual({ principal: 100, casino: 100, instalaciones: 100 });
   });
