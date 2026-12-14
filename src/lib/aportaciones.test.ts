@@ -37,3 +37,22 @@ describe('aportaciones de capital', () => {
     expect(m.map((x) => [x.id, x.base, x.iva, x.total])).toEqual([['soc:a', 17600, 3696, 21296]]);
   });
 });
+
+import { soundTrimestres } from './resultados';
+describe('trimestres y modelo 303', () => {
+  it('IVA repercutido de facturas por fecha de emisión y soportado de gastos (sin «Sin IVA» ni no deducibles)', () => {
+    const ts = soundTrimestres(
+      [ing('boda', 1000)],
+      [{ id: 'g', fecha: '2026-11-03', baseImponible: 100, importeIVA: 21, total: 121, deducible: true, lineaNegocio: 'montada_sound', area: 'montada' } as never,
+        { id: 'nd', fecha: '2026-11-04', baseImponible: 100, importeIVA: 21, total: 121, deducible: false, lineaNegocio: 'montada_sound', area: 'montada' } as never],
+      [{ id: 'e1', ingresoId: 'boda', fecha: '2026-12-01', importe: 200, baseImponible: 200, importeIVA: 42, porcentajeIVA: 21 } as never,
+        { id: 'e2', ingresoId: 'boda', fecha: '2026-12-01', importe: 50, baseImponible: 50, importeIVA: 0, porcentajeIVA: 0, sinIva: true } as never,
+        { id: 'e3', ingresoId: 'boda', fecha: '2026-12-02', importe: 80 } as never],
+      [{ ...f119, lineaNegocio: 'montada_sound', area: 'montada' } as Factura, { ...f119, id: 'anul', estado: 'anulada', lineaNegocio: 'montada_sound' } as Factura],
+      2026,
+    );
+    const t4 = ts[3];
+    expect([t4.ingresosSinIva, t4.repercutido, t4.soportado, t4.aPagar, t4.facturas, t4.sinDesglose.map((g) => g.id)]).toEqual([1000, 3696, 63, 3633, 1, ['e3']]);
+    expect(ts[0].repercutido).toBe(0);
+  });
+});

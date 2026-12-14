@@ -1,7 +1,7 @@
 import type {Ingreso,Gasto,GastoEvento,Factura,MovimientoSocio} from '../types';
 import {sinCapital,ivaFacturasDeCapital} from './aportaciones';
 export type OpcionesCapital={movimientos?:MovimientoSocio[];facturas?:Factura[]};
-import {lineaDeIngreso,lineaDeGasto,pendienteDe} from './contabilidad';
+import {lineaDeIngreso,lineaDeGasto,lineaDeFactura,pendienteDe} from './contabilidad';
 import {gastoEventoSinIVA,gastoEventoConIVA} from './ingresoRentabilidad';
 export function soundResults(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],year:string,cap:OpcionesCapital={}){
  // Las aportaciones de capital de los socios no son ingresos del negocio.
@@ -37,4 +37,30 @@ export function soundResultsDeSublinea(ingresos:Ingreso[],gastos:Gasto[],eventos
  const ratio=totalGen>0?por.find(s=>s.id===sub)!.generales/totalGen:0;
  const parte=gastos.map(g=>({...g,baseImponible:g.baseImponible*ratio,importeIVA:g.importeIVA*ratio,total:g.total*ratio}));
  return soundResults(sinCapital(ingresos,cap.movimientos??[]).filter(i=>sublineaDeIngreso(i)===sub),parte,eventos,year,{movimientos:cap.movimientos});
+}
+
+import {trimestre} from './repartoTrimestre';
+/** Facturas emitidas de La Montada que cuentan para el IVA (ni borradores ni anuladas). */
+const facturaFiscal=(f:Factura)=>f.tipo==='emitida'&&f.estado!=='borrador'&&f.estado!=='anulada'&&lineaDeFactura(f)==='montada_sound';
+/** Gasto de evento sin desglose de IVA (sin base ni IVA registrados). */
+export const gastoSinDesglose=(g:GastoEvento)=>g.baseImponible==null&&g.importeIVA==null&&!g.sinIva;
+/**
+ * Resultados por trimestre de un año y modelo 303 aproximado:
+ * IVA repercutido = IVA de las facturas emitidas en el trimestre (fecha de emisión);
+ * IVA soportado = IVA de los gastos del trimestre (los «Sin IVA» y sin desglose no suman).
+ */
+export function soundTrimestres(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],facturas:Factura[],year:number,cap:OpcionesCapital={}){
+ const all=sinCapital(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&i.estadoPago!=='cancelado'&&i.estadoPago!=='presupuesto'),cap.movimientos??[]);const ids=new Set(all.map(i=>i.id));
+ const general=gastos.filter(g=>lineaDeGasto(g)==='montada_sound');const event=eventos.filter(g=>ids.has(g.ingresoId));
+ const r2=(n:number)=>Math.round(n*100)/100||0;
+ return ([1,2,3,4] as const).map(q=>{
+  const t=trimestre(year,q);const en=(d?:string)=>!!d&&d.slice(0,10)>=t.inicio&&d.slice(0,10)<=t.fin;
+  const inc=all.filter(i=>en(i.fechaEvento)),gen=general.filter(g=>en(g.fecha)),ev=event.filter(g=>en(g.fecha));
+  const ingresosSinIva=r2(inc.reduce((n,i)=>n+i.baseImponible,0));
+  const gastosSinIva=r2(gen.reduce((n,g)=>n+g.baseImponible,0)+ev.reduce((n,g)=>n+gastoEventoSinIVA(g),0));
+  const facs=facturas.filter(f=>facturaFiscal(f)&&en(f.fecha));
+  const repercutido=r2(facs.reduce((n,f)=>n+(f.importeIVA||0),0));
+  const soportado=r2(gen.filter(g=>g.deducible!==false).reduce((n,g)=>n+(g.importeIVA||0),0)+ev.filter(g=>!g.sinIva).reduce((n,g)=>n+(g.importeIVA??0),0));
+  return {q,etiqueta:t.etiqueta,inicio:t.inicio,fin:t.fin,ingresosSinIva,gastosSinIva,resultado:r2(ingresosSinIva-gastosSinIva),facturas:facs.length,repercutido,soportado,aPagar:r2(repercutido-soportado),sinDesglose:ev.filter(gastoSinDesglose)};
+ });
 }
