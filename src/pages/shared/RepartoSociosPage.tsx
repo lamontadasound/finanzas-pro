@@ -64,7 +64,11 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     const antes = ms.filter((m) => m.fecha < start && hecho(m)), enAnio = ms.filter((m) => inPeriod(m.fecha) && hecho(m));
     const comprometido = ms.filter((m) => m.fecha <= end && m.estadoAportacion === 'pendiente').reduce((n, m) => n + signo(m), 0);
     const inicial = r2(antes.reduce((n, m) => n + signo(m), 0));
-    return { antes, inicial, aportado: r2(enAnio.filter((m) => esAportacion(m.tipo)).reduce((n, m) => n + m.cantidad, 0)), retirado: r2(enAnio.filter((m) => esRetirada(m.tipo)).reduce((n, m) => n + m.cantidad, 0)), comprometido: r2(comprometido), primera: antes.map((m) => m.fecha).sort()[0] };
+    const hechos = ms.filter(hecho);
+    const aportadoTotal = r2(hechos.filter((m) => esAportacion(m.tipo)).reduce((n, m) => n + m.cantidad, 0));
+    const retiradoTotal = r2(hechos.filter((m) => esRetirada(m.tipo)).reduce((n, m) => n + m.cantidad, 0));
+    const pendienteTotal = r2(ms.filter((m) => m.estadoAportacion === 'pendiente').reduce((n, m) => n + signo(m), 0));
+    return { aportadoTotal, retiradoTotal, pendienteTotal, antes, inicial, aportado: r2(enAnio.filter((m) => esAportacion(m.tipo)).reduce((n, m) => n + m.cantidad, 0)), retirado: r2(enAnio.filter((m) => esRetirada(m.tipo)).reduce((n, m) => n + m.cantidad, 0)), comprometido: r2(comprometido), primera: antes.map((m) => m.fecha).sort()[0] };
   };
   type Linea = { tipo: 'mov'; m: MovimientoSocio } | { tipo: 'inicial'; socioId: string; importe: number; n: number; primera?: string };
   const historico: Linea[] = [
@@ -163,16 +167,18 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
       <p className="text-xs text-gray-500 mt-3">Le toca = suma de los cuatro trimestres según los porcentajes de cada sublínea. «Sin sublínea» son repartos antiguos sin asignar: edítalos en el histórico para ponerles sublínea. El acumulado arrastra de un trimestre a otro lo pendiente o lo retirado de más.</p>
     </section>}
 
+    {sound && active.length > 0 && (() => { const cs = active.map((s) => capitalDe(s.id)); const ap = r2(cs.reduce((n, c) => n + c.aportadoTotal - c.retiradoTotal, 0)), pend = r2(cs.reduce((n, c) => n + c.pendienteTotal, 0));
+      return <p className="text-sm text-gray-600">Capital aportado por los socios: <b className="text-gray-900">{euro(ap)}</b>{pend !== 0 && <> · comprometido pendiente <b className="text-amber-700">{euro(pend)}</b></>}</p>; })()}
     <div className="grid md:grid-cols-3 gap-4">{active.map((s) => {
       const f = anual.filas.find((x) => x.socio.id === s.id); const c = capitalDe(s.id);
       return <section key={s.id} className="widget p-5 space-y-4"><h2 className="font-semibold text-lg">{s.nombre}</h2>
         <div><p className="text-xs text-gray-500">Retirado en repartos de {year}</p><p className="text-3xl font-semibold mt-1">{euro(f?.retiradoTotal ?? 0)}</p>{f && <p className={`text-sm mt-1 ${f.pendiente < 0 ? 'text-[#c0392b]' : 'text-gray-500'}`}>{f.pendiente < 0 ? `Retirado de más: ${euro(-f.pendiente)}` : `Pendiente: ${euro(f.pendiente)}`}</p>}</div>
         {sound && <dl className="text-sm space-y-2 border-t pt-4">
-          <div className="flex justify-between"><dt>Saldo inicial a 01/01/{year}</dt><dd>{euro(c.inicial)}</dd></div>
-          <div className="flex justify-between"><dt>Aportado en {year}</dt><dd>{euro(c.aportado)}</dd></div>
-          <div className="flex justify-between"><dt>Retirado en {year}</dt><dd>{euro(c.retirado)}</dd></div>
-          <div className="flex justify-between font-medium"><dt>Capital a {fechaCorta(end)}</dt><dd>{euro(r2(c.inicial + c.aportado - c.retirado))}</dd></div>
-          {c.comprometido !== 0 && <div className="flex justify-between text-amber-700"><dt>Comprometido pendiente</dt><dd>{euro(c.comprometido)}</dd></div>}
+          <div className="flex justify-between"><dt>Aportación total</dt><dd>{euro(c.aportadoTotal)}</dd></div>
+          {c.retiradoTotal !== 0 && <div className="flex justify-between"><dt>Capital retirado</dt><dd>{euro(c.retiradoTotal)}</dd></div>}
+          <div className="flex justify-between font-medium"><dt>Capital</dt><dd>{euro(r2(c.aportadoTotal - c.retiradoTotal))}</dd></div>
+          {c.pendienteTotal !== 0 && <div className="flex justify-between text-amber-700"><dt>Comprometido pendiente</dt><dd>{euro(c.pendienteTotal)}</dd></div>}
+          {c.aportado !== 0 && <p className="text-xs text-gray-500">De la aportación total, {euro(c.aportado)} en {year}.</p>}
         </dl>}
         {auth.canCreateLinea(linea) && <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => newMovement(s.id)} icon={<Plus size={14} />}>Registrar reparto</Button>{sound && <><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'aportacion_personal')}>Aportar capital</Button><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'reintegro_aportacion')}>Retirar capital</Button></>}</div>}
       </section>;
