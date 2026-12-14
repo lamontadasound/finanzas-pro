@@ -61545,7 +61545,9 @@ async function token(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return void res.writeHead(204).end();
   if (req.method !== "POST") return json3(res, 405, { error: "invalid_request" });
-  const b = await cuerpo(req);
+  const b = { ...await cuerpo(req) };
+  const basic = req.headers.authorization ?? "";
+  if (!b.client_id && basic.toLowerCase().startsWith("basic ")) b.client_id = decodeURIComponent(Buffer.from(basic.slice(6), "base64").toString("utf8").split(":")[0] ?? "");
   const db = anonimo();
   let r;
   if (b.grant_type === "authorization_code") {
