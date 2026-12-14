@@ -40,9 +40,30 @@ function stripDevHarnessInProd(mode: string): Plugin {
   };
 }
 
+// ── Las variables VITE_* se copian tal cual en el JavaScript público de la web.
+// Este plugin hace fallar el build si el código usa alguna que parezca secreta
+// (contraseñas, claves privadas, service role…) y avisa si existen en el entorno.
+// Antes, VITE_ADMIN_PASSWORD llegó así al JS publicado.
+const PARECE_SECRETA = /PASSWORD|SECRET|SERVICE_ROLE|PRIVATE|JWT/i;
+function sinSecretosEnElCliente(): Plugin {
+  return {
+    name: 'sin-secretos-en-el-cliente',
+    buildStart() {
+      const sospechosas = Object.keys(process.env).filter((k) => k.startsWith('VITE_') && PARECE_SECRETA.test(k));
+      if (sospechosas.length) this.warn(`Variables VITE_ que parecen secretas (bórralas de Vercel y de .env): ${sospechosas.join(', ')}. No las uses en el código: acabarían en la web pública.`);
+    },
+    transform(code, id) {
+      if (id.includes('node_modules')) return null;
+      const usa = [...code.matchAll(/import\.meta\.env\.(VITE_[A-Z0-9_]+)/g)].map((m) => m[1]).filter((k) => PARECE_SECRETA.test(k));
+      if (usa.length) this.error(`${id} usa ${[...new Set(usa)].join(', ')}: las variables VITE_ son públicas. Usa una función del servidor o Supabase.`);
+      return null;
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), stripDevHarnessInProd(mode)],
+  plugins: [react(), stripDevHarnessInProd(mode), sinSecretosEnElCliente()],
   test: {
     environment: 'jsdom',
     globals: true,
