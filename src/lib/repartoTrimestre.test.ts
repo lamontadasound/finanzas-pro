@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trimestre, trimestreDe, porcentajesVigentes, calcularReparto, validarRegistro, type PorcentajeSublinea } from './repartoTrimestre';
+import { trimestre, trimestreDe, porcentajesVigentes, calcularReparto, calcularAnio, asignacionesDe, validarRegistro, type PorcentajeSublinea } from './repartoTrimestre';
 import type { Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
 
 const socio = (id: string, nombre: string) => ({ id, nombre, porcentaje: 0, activo: true, lineaNegocio: 'montada_sound', createdAt: '' }) as Socio;
@@ -23,8 +23,8 @@ describe('reparto del trimestre', () => {
   it('beneficio por sublínea, lo que toca a cada socio, lo retirado y lo pendiente', () => {
     const r = calcularReparto({
       year: 2026, q: 4,
-      ingresos: [ing('a', 'Boda', '2026-10-10', 10000), ing('b', 'Casino', '2026-11-05', 5000), ing('c', 'Boda', '2026-09-30', 99999)],
-      generales: [{ fecha: '2026-11-01', baseImponible: 1500 } as Gasto, { fecha: '2026-07-01', baseImponible: 777 } as Gasto],
+      ingresos: [ing('a', 'Boda', '2026-10-10', 10000), ing('b', 'Casino', '2026-11-05', 5000), ing('c', 'Boda', '2025-09-30', 99999)],
+      generales: [{ fecha: '2026-11-01', baseImponible: 1500 } as Gasto, { fecha: '2025-07-01', baseImponible: 777 } as Gasto],
       gastosEvento: [{ ingresoId: 'a', importe: 2000, baseImponible: 2000 } as GastoEvento],
       socios: S, porcentajes: pcts,
       movimientos: [
@@ -40,6 +40,33 @@ describe('reparto del trimestre', () => {
     expect(f).toEqual({ Julia: [4850, 1000, 3850], Rodrigo: [2300, 0, 2300], Edu: [1850, 0, 1850], Marco: [2500, 300, 2200] });
     expect([r.beneficio, r.pendienteTotal, r.maximo, r.cabe]).toEqual([11500, 10200, 15000, true]);
     expect(r.sumaPct).toEqual({ principal: 100, casino: 100, instalaciones: 100 });
+  });
+  it('arrastra lo retirado de más a los trimestres siguientes', () => {
+    const base = { year: 2026, ingresos: [ing('a', 'Boda', '2026-08-10', 1000), ing('b', 'Boda', '2026-11-10', 10000)], generales: [], gastosEvento: [], socios: S, porcentajes: pcts, saldoCaja: 50000, colchon: 0 };
+    // Rodrigo (20 % de Audiovisual): T3 le tocan 200 y retira 1.000 → 800 de más; T4 le tocan 2.000.
+    const movimientos = [{ id: 'x', socioId: 'r', tipo: 'reparto_beneficio_cobrado', fecha: '2026-09-15', cantidad: 1000, concepto: 'Reparto' }] as MovimientoSocio[];
+    const t4 = calcularReparto({ ...base, q: 4, movimientos }).filas.find((f) => f.socio.id === 'r')!;
+    expect([t4.corresponde, t4.retirado, t4.arrastre, t4.acumulado, t4.pendiente]).toEqual([2000, 0, -800, 1200, 1200]);
+    const t3 = calcularReparto({ ...base, q: 3, movimientos }).filas.find((f) => f.socio.id === 'r')!;
+    expect([t3.acumulado, t3.pendiente]).toEqual([-800, 0]);
+    const anio = calcularAnio({ ...base, movimientos });
+    expect(anio.beneficio).toBe(11000);
+    expect(anio.totales.tocaTotal).toBe(11000);
+    expect(anio.totales.pendiente).toBe(10000);
+    expect(anio.filas.find((f) => f.socio.id === 'r')!.porTrimestre.map((q) => q.acumulado)).toEqual([0, 0, -800, 1200]);
+  });
+  it('un reparto dividido entre trimestres y sublíneas cuenta en cada uno', () => {
+    const m = { id: 'h', socioId: 'r', tipo: 'reparto_beneficio_cobrado', fecha: '2026-09-15', cantidad: 3800, concepto: 'Reparto Rodrigo hasta Septiembre 2026' } as MovimientoSocio;
+    expect(asignacionesDe(m, [])).toEqual([{ movimientoId: 'h', anio: 2026, trimestre: 3, sublinea: null, importe: 3800 }]);
+    const asignaciones = [
+      { movimientoId: 'h', anio: 2026, trimestre: 1 as const, sublinea: 'principal' as const, importe: 1000 },
+      { movimientoId: 'h', anio: 2026, trimestre: 2 as const, sublinea: 'casino' as const, importe: 1300 },
+      { movimientoId: 'h', anio: 2026, trimestre: 3 as const, sublinea: null, importe: 1500 },
+    ];
+    const anio = calcularAnio({ year: 2026, ingresos: [], generales: [], gastosEvento: [], socios: S, porcentajes: pcts, movimientos: [m], saldoCaja: 0, colchon: 0, asignaciones });
+    const r = anio.filas.find((f) => f.socio.id === 'r')!;
+    expect(r.retirado).toEqual({ principal: 1000, casino: 1300, instalaciones: 0, sin: 1500 });
+    expect(r.porTrimestre.map((q) => q.retirado)).toEqual([1000, 1300, 1500, 0]);
   });
   it('sin saldo en caja no se puede repartir', () => {
     const r = calcularReparto({ year: 2026, q: 4, ingresos: [ing('a', 'Boda', '2026-10-10', 1000)], generales: [], gastosEvento: [], socios: S, porcentajes: pcts, movimientos: [], saldoCaja: null, colchon: 5000 });

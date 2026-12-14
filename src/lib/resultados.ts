@@ -9,7 +9,8 @@ export function soundResults(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEven
  const inYear=(d:string)=>year==='todos'||d?.slice(0,4)===year;
  const income=all.filter(i=>i.estadoPago!=='cancelado'&&i.estadoPago!=='presupuesto'&&inYear(i.fechaEvento));
  const general=gastos.filter(g=>lineaDeGasto(g)==='montada_sound'&&inYear(g.fecha));
- const event=eventos.filter(g=>ids.has(g.ingresoId)&&inYear(g.fecha));
+ // Criterio único (igual que Reparto y Panel): cada gasto de evento cuenta en la fecha de su evento.
+ const delPeriodo=new Set(income.map(i=>i.id));const event=eventos.filter(g=>ids.has(g.ingresoId)&&delPeriodo.has(g.ingresoId));
  const sum=<T,>(rows:T[],fn:(r:T)=>number)=>rows.reduce((n,r)=>n+Math.round(fn(r)*100),0)/100;
  const revenue=sum(income,i=>i.baseImponible),outputVat=Math.round((sum(income,i=>i.importeIVA)+ivaFacturasDeCapital(cap.facturas??[],cap.movimientos??[],inYear,ids))*100)/100;
  const expenses=sum(general,g=>g.baseImponible)+sum(event,gastoEventoSinIVA),inputVat=sum(general,g=>g.importeIVA)+sum(event,g=>g.importeIVA??Math.max(0,gastoEventoConIVA(g)-gastoEventoSinIVA(g)));
@@ -26,7 +27,7 @@ export function soundResultsPorSublinea(ingresos:Ingreso[],gastos:Gasto[],evento
  const inYear=(d:string)=>year==='todos'||d?.slice(0,4)===year;
  const income=all.filter(i=>i.estadoPago!=='cancelado'&&i.estadoPago!=='presupuesto'&&inYear(i.fechaEvento));
  const general=gastos.filter(g=>lineaDeGasto(g)==='montada_sound'&&inYear(g.fecha));
- const event=eventos.filter(g=>ids.has(g.ingresoId)&&inYear(g.fecha));
+ const delPeriodo=new Set(income.map(i=>i.id));const event=eventos.filter(g=>ids.has(g.ingresoId)&&delPeriodo.has(g.ingresoId));
  return resultadosPorSublinea(income,general,event);
 }
 /** Resultados de una sola sublínea: sus eventos y su parte de los gastos generales. */
@@ -55,12 +56,14 @@ export function soundTrimestres(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoE
  const r2=(n:number)=>Math.round(n*100)/100||0;
  return ([1,2,3,4] as const).map(q=>{
   const t=trimestre(year,q);const en=(d?:string)=>!!d&&d.slice(0,10)>=t.inicio&&d.slice(0,10)<=t.fin;
-  const inc=all.filter(i=>en(i.fechaEvento)),gen=general.filter(g=>en(g.fecha)),ev=event.filter(g=>en(g.fecha));
+  // Beneficio: gastos de evento en la fecha de su evento (mismo criterio que Reparto y Panel).
+  // IVA soportado: por la fecha del gasto, que es la que cuenta para el 303.
+  const inc=all.filter(i=>en(i.fechaEvento)),incIds=new Set(inc.map(i=>i.id)),gen=general.filter(g=>en(g.fecha)),ev=event.filter(g=>incIds.has(g.ingresoId)),evFecha=event.filter(g=>en(g.fecha));
   const ingresosSinIva=r2(inc.reduce((n,i)=>n+i.baseImponible,0));
   const gastosSinIva=r2(gen.reduce((n,g)=>n+g.baseImponible,0)+ev.reduce((n,g)=>n+gastoEventoSinIVA(g),0));
   const facs=facturas.filter(f=>facturaFiscal(f)&&en(f.fecha));
   const repercutido=r2(facs.reduce((n,f)=>n+(f.importeIVA||0),0));
-  const soportado=r2(gen.filter(g=>g.deducible!==false).reduce((n,g)=>n+(g.importeIVA||0),0)+ev.filter(g=>!g.sinIva).reduce((n,g)=>n+(g.importeIVA??0),0));
+  const soportado=r2(gen.filter(g=>g.deducible!==false).reduce((n,g)=>n+(g.importeIVA||0),0)+evFecha.filter(g=>!g.sinIva).reduce((n,g)=>n+(g.importeIVA??0),0));
   return {q,etiqueta:t.etiqueta,inicio:t.inicio,fin:t.fin,ingresosSinIva,gastosSinIva,resultado:r2(ingresosSinIva-gastosSinIva),facturas:facs.length,repercutido,soportado,aPagar:r2(repercutido-soportado),sinDesglose:ev.filter(gastoSinDesglose)};
  });
 }

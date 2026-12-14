@@ -30,33 +30,119 @@ export function porcentajesVigentes(ps: PorcentajeSublinea[], fecha: string): Re
 
 export const conceptoReparto = (etiqueta: string) => `Reparto ${etiqueta}`;
 
-export interface FilaSocio { socio: Socio; porSublinea: Record<SublineaId, number>; corresponde: number; retirado: number; pendiente: number }
+/** Parte de un reparto asignada a un trimestre y, opcionalmente, a una sublínea (null = sin sublínea). */
+export interface AsignacionReparto { movimientoId: string; anio: number; trimestre: 1 | 2 | 3 | 4; sublinea: SublineaId | null; importe: number }
+export type RawAsignacion = { movimiento_id: string; anio: number; trimestre: number; sublinea: string | null; importe: number | string };
+export const mapAsignacion = (r: RawAsignacion): AsignacionReparto => ({ movimientoId: r.movimiento_id, anio: Number(r.anio), trimestre: Math.min(4, Math.max(1, Number(r.trimestre))) as 1 | 2 | 3 | 4, sublinea: (SUBLINEAS.some((s) => s.id === r.sublinea) ? r.sublinea : null) as SublineaId | null, importe: Number(r.importe) || 0 });
+export const toDbAsignacion = (a: AsignacionReparto) => ({ movimiento_id: a.movimientoId, anio: a.anio, trimestre: a.trimestre, sublinea: a.sublinea, importe: r2(a.importe) });
 
-export function calcularReparto(opts: {
+const ETIQUETA = /^Reparto T([1-4]) (\d{4})$/;
+/** Asignaciones de un reparto. Si no tiene ninguna guardada: todo a su trimestre (por la fecha o por el concepto «Reparto T3 2026») y sin sublínea. */
+export function asignacionesDe(m: MovimientoSocio, todas: AsignacionReparto[]): AsignacionReparto[] {
+  if (m.tipo !== 'reparto_beneficio_cobrado' || !(m.cantidad > 0)) return [];
+  const propias = todas.filter((a) => a.movimientoId === m.id);
+  if (propias.length) return propias;
+  const e = m.concepto?.trim().match(ETIQUETA);
+  const t = e ? { year: +e[2], q: +e[1] as 1 | 2 | 3 | 4 } : trimestreDe(m.fecha);
+  return [{ movimientoId: m.id, anio: t.year, trimestre: t.q, sublinea: null, importe: r2(m.cantidad) }];
+}
+
+export type ClaveRetirado = SublineaId | 'sin';
+const ceroSub = () => Object.fromEntries(SUBLINEAS.map((s) => [s.id, 0])) as Record<SublineaId, number>;
+const ceroRet = () => ({ ...ceroSub(), sin: 0 }) as Record<ClaveRetirado, number>;
+
+export interface FilaSocio {
+  socio: Socio; porSublinea: Record<SublineaId, number>; corresponde: number;
+  retirado: number; retiradoPorSublinea: Record<ClaveRetirado, number>;
+  /** Lo que quedó de los trimestres anteriores del año (negativo = retiró de más). */
+  arrastre: number;
+  /** Le toca − retirado + arrastre. Negativo = ha retirado de más en el año. */
+  acumulado: number;
+  /** Lo que se le puede pagar ahora: el acumulado, nunca negativo. */
+  pendiente: number;
+}
+
+interface OpcionesReparto {
   year: number; q: 1 | 2 | 3 | 4;
   ingresos: Ingreso[]; generales: Gasto[]; gastosEvento: GastoEvento[];
   socios: Socio[]; movimientos: MovimientoSocio[]; porcentajes: PorcentajeSublinea[];
   saldoCaja: number | null; colchon: number;
-}) {
-  const t = trimestre(opts.year, opts.q);
+  asignaciones?: AsignacionReparto[];
+}
+
+/** Beneficio y reparto de un solo trimestre, sin tener en cuenta los anteriores. */
+function baseTrimestre(o: OpcionesReparto, q: 1 | 2 | 3 | 4) {
+  const t = trimestre(o.year, q);
   const en = (d?: string) => !!d && d.slice(0, 10) >= t.inicio && d.slice(0, 10) <= t.fin;
-  const ing = opts.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
+  const ing = o.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
   const ids = new Set(ing.map((i) => i.id));
-  const sublineas: ResultadoSublinea[] = resultadosPorSublinea(ing, opts.generales.filter((g) => en(g.fecha)), opts.gastosEvento.filter((g) => ids.has(g.ingresoId)));
-  const pct = porcentajesVigentes(opts.porcentajes, t.fin);
-  const etiqueta = conceptoReparto(t.etiqueta);
-  const filas: FilaSocio[] = opts.socios.filter((s) => s.activo !== false).map((s) => {
-    const porSublinea = Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, r2(sublineas.find((x) => x.id === sl.id)!.beneficio * (pct[sl.id].get(s.id) ?? 0) / 100)])) as Record<SublineaId, number>;
-    const corresponde = r2(Object.values(porSublinea).reduce((a, b) => a + b, 0));
-    // Retirado del trimestre: repartos con fecha dentro del trimestre o registrados con su etiqueta («Reparto T3 2026»).
-    const retirado = r2(opts.movimientos.filter((m) => m.socioId === s.id && m.tipo === 'reparto_beneficio_cobrado' && (en(m.fecha) || m.concepto?.trim() === etiqueta)).reduce((a, m) => a + m.cantidad, 0));
-    return { socio: s, porSublinea, corresponde, retirado, pendiente: r2(Math.max(0, corresponde - retirado)) };
-  }).filter((f) => f.corresponde !== 0 || f.retirado !== 0 || SUBLINEAS.some((sl) => pct[sl.id].has(f.socio.id)));
-  const beneficio = r2(sublineas.reduce((a, s) => a + s.beneficio, 0));
+  // Criterio único: los gastos de evento cuentan en la fecha de su evento; los generales, en la suya.
+  const sublineas: ResultadoSublinea[] = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  const pct = porcentajesVigentes(o.porcentajes, t.fin);
+  const asign = o.movimientos.filter((m) => m.tipo === 'reparto_beneficio_cobrado').flatMap((m) => asignacionesDe(m, o.asignaciones ?? []).map((a) => ({ ...a, socioId: m.socioId })))
+    .filter((a) => a.anio === o.year && a.trimestre === q);
+  const filas = o.socios.filter((s) => s.activo !== false).map((s) => {
+    const porSublinea = Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, sublineas.find((x) => x.id === sl.id)!.beneficio * (pct[sl.id].get(s.id) ?? 0) / 100])) as Record<SublineaId, number>;
+    const retiradoPorSublinea = ceroRet();
+    for (const a of asign) if (a.socioId === s.id) retiradoPorSublinea[a.sublinea ?? 'sin'] = r2(retiradoPorSublinea[a.sublinea ?? 'sin'] + a.importe);
+    const bruto = Object.values(porSublinea).reduce((a, b) => a + b, 0);
+    return { socio: s, porSublinea, bruto, corresponde: r2(bruto), retiradoPorSublinea, retirado: r2(Object.values(retiradoPorSublinea).reduce((a, b) => a + b, 0)), tienePct: SUBLINEAS.some((sl) => pct[sl.id].has(s.id)) };
+  });
+  return { ...t, q, sublineas, pct, filas, beneficio: r2(sublineas.reduce((a, x) => a + x.beneficio, 0)) };
+}
+
+export function calcularReparto(opts: OpcionesReparto) {
+  // Se recorren los trimestres del año hasta el pedido para arrastrar lo que quedó pendiente o se retiró de más.
+  const previos = ([1, 2, 3, 4] as const).filter((n) => n < opts.q).map((n) => baseTrimestre(opts, n));
+  const b = baseTrimestre(opts, opts.q);
+  const arrastreBruto = (id: string) => previos.reduce((acc, p) => { const f = p.filas.find((x) => x.socio.id === id); return acc + (f ? f.bruto - f.retirado : 0); }, 0);
+  const filas: FilaSocio[] = b.filas.map(({ tienePct: _t, bruto, ...f }) => {
+    const ab = arrastreBruto(f.socio.id), arrastre = r2(ab), acumulado = r2(bruto - f.retirado + ab);
+    return { ...f, arrastre, acumulado, pendiente: Math.max(0, acumulado) };
+  }).filter((f) => f.corresponde !== 0 || f.retirado !== 0 || f.arrastre !== 0 || b.filas.find((x) => x.socio.id === f.socio.id)?.tienePct);
   const pendienteTotal = r2(filas.reduce((a, f) => a + f.pendiente, 0));
   const maximo = opts.saldoCaja === null ? 0 : r2(Math.max(0, opts.saldoCaja - opts.colchon));
-  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r2([...pct[s.id].values()].reduce((a, b) => a + b, 0))])) as Record<SublineaId, number>;
-  return { ...t, sublineas, beneficio, filas, pendienteTotal, maximo, cabe: pendienteTotal <= maximo, sumaPct, conceptoReparto: etiqueta };
+  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r2([...b.pct[s.id].values()].reduce((a, x) => a + x, 0))])) as Record<SublineaId, number>;
+  return { inicio: b.inicio, fin: b.fin, etiqueta: b.etiqueta, q: b.q, sublineas: b.sublineas, beneficio: b.beneficio, filas, pendienteTotal, maximo, cabe: pendienteTotal <= maximo, sumaPct, conceptoReparto: conceptoReparto(b.etiqueta) };
+}
+
+export interface FilaAnual {
+  socio: Socio;
+  toca: Record<SublineaId, number>; tocaTotal: number;
+  retirado: Record<ClaveRetirado, number>; retiradoTotal: number;
+  /** Le toca − retirado en el año, con signo (negativo = retirado de más). */
+  pendiente: number;
+  porTrimestre: { q: 1 | 2 | 3 | 4; toca: number; retirado: number; acumulado: number }[];
+  /** Sin redondear, para que los totales cuadren al céntimo. */
+  bruto: number; tocaBruto: Record<SublineaId, number>;
+}
+/** Reparto del año: suma de los cuatro trimestres con el mismo criterio que la vista trimestral. */
+export function calcularAnio(opts: Omit<OpcionesReparto, 'q'>) {
+  const qs = ([1, 2, 3, 4] as const).map((q) => baseTrimestre({ ...opts, q }, q));
+  const socios = opts.socios.filter((s) => s.activo !== false);
+  const filas: FilaAnual[] = socios.map((s) => {
+    const toca = ceroSub(), retirado = ceroRet();
+    let acc = 0;
+    const porTrimestre = qs.map((t) => {
+      const f = t.filas.find((x) => x.socio.id === s.id)!;
+      for (const sl of SUBLINEAS) toca[sl.id] += f.porSublinea[sl.id]; // sin redondear: se redondea al final
+      for (const k of Object.keys(retirado) as ClaveRetirado[]) retirado[k] = r2(retirado[k] + f.retiradoPorSublinea[k]);
+      acc += f.bruto - f.retirado;
+      return { q: t.q, toca: f.corresponde, retirado: f.retirado, acumulado: r2(acc) };
+    });
+    const bruto = Object.values(toca).reduce((a, b) => a + b, 0), retiradoTotal = r2(Object.values(retirado).reduce((a, b) => a + b, 0));
+    return { socio: s, tocaBruto: { ...toca }, bruto, toca: Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, r2(toca[sl.id])])) as Record<SublineaId, number>, tocaTotal: r2(bruto), retirado, retiradoTotal, pendiente: r2(bruto - retiradoTotal), porTrimestre };
+  }).filter((f) => f.tocaTotal !== 0 || f.retiradoTotal !== 0);
+  const beneficio = r2(qs.reduce((a, t) => a + t.beneficio, 0));
+  const porSublinea = SUBLINEAS.map((sl) => ({ ...sl, beneficio: r2(qs.reduce((a, t) => a + t.sublineas.find((x) => x.id === sl.id)!.beneficio, 0)) }));
+  const tot = (f: (x: (typeof filas)[number]) => number) => r2(filas.reduce((a, x) => a + f(x), 0));
+  // Totales con los importes sin redondear, para que cuadren al céntimo con el beneficio.
+  const tocaTot = filas.reduce((a, x) => a + x.bruto, 0), retTot = tot((x) => x.retiradoTotal);
+  return {
+    year: opts.year, beneficio, porSublinea, trimestres: qs.map((t) => ({ q: t.q, etiqueta: t.etiqueta, beneficio: t.beneficio })), filas,
+    totales: { toca: Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, r2(filas.reduce((a, x) => a + x.tocaBruto[sl.id], 0))])) as Record<SublineaId, number>, tocaTotal: r2(tocaTot),
+      retirado: Object.fromEntries((['principal', 'casino', 'instalaciones', 'sin'] as ClaveRetirado[]).map((k) => [k, tot((x) => x.retirado[k])])) as Record<ClaveRetirado, number>, retiradoTotal: retTot, pendiente: r2(tocaTot - retTot) },
+  };
 }
 
 /** Comprueba los importes que se van a registrar antes de crear los movimientos. */

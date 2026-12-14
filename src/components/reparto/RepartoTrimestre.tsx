@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Widget, Btn, Field, FormGroup, Segmented, Dot, Pill } from '../kit';
 import { Modal } from '../ui/Modal';
 import { NumInput } from '../contratos/campos';
@@ -8,53 +8,40 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { resolveLinea } from '../../config/resolveLinea';
 import { uid } from '../../utils/helpers';
 import { SUBLINEAS, labelSublinea, type SublineaId } from '../../lib/sublineas';
-import { estadoCaja, mapCuenta, mapSaldo, type RawCuenta, type RawSaldo } from '../../lib/caja';
 import { CobradoPorTrabajo, MarcarGastosSocios } from './TrabajoSocios';
 import { sinCapital } from '../../lib/aportaciones';
-import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro, type PorcentajeSublinea, type RawPorcentaje } from '../../lib/repartoTrimestre';
+import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro, type AsignacionReparto } from '../../lib/repartoTrimestre';
+import type { useDatosReparto } from '../../hooks/useDatosReparto';
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
 const hoy = () => new Date().toISOString().slice(0, 10);
 const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String(e.message) : 'No se pudo completar.');
 type Q = 1 | 2 | 3 | 4;
 
+/** Reparte un importe entre las sublíneas en proporción a lo que le toca al socio en cada una (si no le toca nada, sin sublínea). */
+function repartirPorSublinea(movimientoId: string, total: number, porSublinea: Record<SublineaId, number> | undefined, anio?: number, q?: Q): AsignacionReparto[] {
+  const base = { movimientoId, anio: anio ?? 0, trimestre: (q ?? 1) as Q };
+  const pos = SUBLINEAS.map((s) => ({ id: s.id, v: Math.max(0, porSublinea?.[s.id] ?? 0) })).filter((x) => x.v > 0);
+  const suma = pos.reduce((a, x) => a + x.v, 0);
+  if (!suma) return [{ ...base, sublinea: null, importe: total }];
+  let resto = Math.round(total * 100);
+  return pos.map((x, k) => { const c = k === pos.length - 1 ? resto : Math.round(total * 100 * x.v / suma); resto -= c; return { ...base, sublinea: x.id, importe: c / 100 }; }).filter((a) => a.importe > 0);
+}
+
 /** Reparto del trimestre de La Montada por sublínea, con colchón de caja y registro de todos los socios a la vez. */
-export function RepartoTrimestre() {
+export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosReparto> }) {
   const store = useStore();
   const canEdit = useAuthStore((s) => s.canEditLinea('montada_sound'));
   const canCreate = useAuthStore((s) => s.canCreateLinea('montada_sound'));
   const actual = trimestreDe(hoy());
   const [year, setYear] = useState(actual.year);
   const [q, setQ] = useState<Q>(actual.q);
-  const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
-  const [colchon, setColchon] = useState(5000);
-  const [saldoCaja, setSaldoCaja] = useState<number | null>(null);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState('');
+  const { porcentajes, setPorcentajes, colchon, setColchon, saldoCaja, asignaciones, cargando, guardarAsignaciones } = datos;
+  const [error, setError] = useState(datos.error);
   const [busy, setBusy] = useState(false);
   const [registro, setRegistro] = useState<{ fecha: string; nota: string; importes: Record<string, number> } | null>(null);
   const [editPct, setEditPct] = useState<{ sublinea: SublineaId; desde: string; valores: Record<string, number> } | null>(null);
   const [editColchon, setEditColchon] = useState<number | null>(null);
-
-  useEffect(() => {
-    let activo = true;
-    void Promise.all([
-      supabase.from('reparto_sublineas').select('sublinea,socio_id,porcentaje,desde'),
-      supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(),
-      supabase.from('cuentas_caja').select('*').eq('linea', 'montada_sound'),
-      supabase.from('saldos_caja').select('*'),
-    ]).then(([p, a, c, s]) => {
-      if (!activo) return;
-      const err = p.error ?? a.error ?? c.error ?? s.error;
-      if (err) setError(err.message);
-      setPorcentajes((p.data ?? []).map((r) => mapPorcentaje(r as RawPorcentaje)));
-      if (a.data && Number.isFinite(Number(a.data.valor))) setColchon(Number(a.data.valor));
-      const saldos = (s.data ?? []).map((r) => mapSaldo(r as RawSaldo));
-      setSaldoCaja(saldos.length ? estadoCaja((c.data ?? []).map((r) => mapCuenta(r as RawCuenta)), saldos, hoy()).total : null);
-      setCargando(false);
-    });
-    return () => { activo = false; };
-  }, []);
 
   const socios = useMemo(() => store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound' && s.activo !== false), [store.socios]);
   const r = useMemo(() => calcularReparto({
@@ -62,8 +49,8 @@ export function RepartoTrimestre() {
     ingresos: sinCapital(store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound'), store.movimientosSocios),
     generales: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'),
     gastosEvento: store.gastosEvento,
-    movimientos: store.movimientosSocios,
-  }), [year, q, socios, porcentajes, colchon, saldoCaja, store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios]);
+    movimientos: store.movimientosSocios, asignaciones,
+  }), [year, q, socios, porcentajes, colchon, saldoCaja, asignaciones, store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios]);
   const vigentes = porcentajesVigentes(porcentajes, r.fin);
   const nombre = (id: string) => store.socios.find((s) => s.id === id)?.nombre ?? '¿?';
   const years = [...new Set([actual.year, actual.year - 1, actual.year - 2, ...store.ingresos.map((i) => +i.fechaEvento?.slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
@@ -78,8 +65,10 @@ export function RepartoTrimestre() {
     try {
       for (const [socioId, cantidad] of Object.entries(registro.importes)) {
         if (!(cantidad > 0)) continue;
-        const ok = await store.addMovimientoSocio({ id: uid(), socioId, tipo: 'reparto_beneficio_cobrado', fecha: registro.fecha, cantidad: Math.round(cantidad * 100) / 100, concepto: r.conceptoReparto, observaciones: registro.nota.trim() || undefined, createdAt: new Date().toISOString() });
+        const id = uid(), total = Math.round(cantidad * 100) / 100;
+        const ok = await store.addMovimientoSocio({ id, socioId, tipo: 'reparto_beneficio_cobrado', fecha: registro.fecha, cantidad: total, concepto: r.conceptoReparto, observaciones: registro.nota.trim() || undefined, createdAt: new Date().toISOString() });
         if (!ok) throw new Error(`No se pudo registrar el reparto de ${nombre(socioId)}${hechos.length ? `. Sí se registraron: ${hechos.join(', ')}` : ''}.`);
+        await guardarAsignaciones(id, repartirPorSublinea(id, total, r.filas.find((f) => f.socio.id === socioId)?.porSublinea, year, q));
         hechos.push(nombre(socioId));
       }
       setRegistro(null);
@@ -133,7 +122,7 @@ export function RepartoTrimestre() {
                 <dd className="num text-right">{eur(s.beneficio)}<small className="block text-ink-3">ingresos {eur(s.ingresos)} − gastos {eur(s.gastos)}</small></dd></div>
             ))}
           </dl>
-          <p className="text-[12px] text-ink-3 mt-3">Ingresos sin IVA del trimestre menos gastos de sus eventos y gastos generales (repartidos según los ingresos de cada sublínea).</p>
+          <p className="text-[12px] text-ink-3 mt-3">Ingresos sin IVA de los eventos del trimestre menos sus gastos (en la fecha del evento) y los gastos generales del trimestre (repartidos según los ingresos de cada sublínea). Mismo criterio que Resultados y Panel.</p>
         </Widget>
 
         <Widget className="d-6" title="Caja y colchón">
@@ -150,15 +139,16 @@ export function RepartoTrimestre() {
 
         <Widget title="Por socio">
           <div className="overflow-x-auto -mx-1">
-            <table className="w-full text-[13.5px] min-w-[560px]">
-              <thead><tr className="text-ink-3 text-left"><th className="font-normal py-1.5 px-1">Socio</th>{SUBLINEAS.map((s) => <th key={s.id} className="font-normal text-right px-1">{s.label}</th>)}<th className="font-normal text-right px-1">Le toca</th><th className="font-normal text-right px-1">Retirado</th><th className="font-normal text-right px-1">Pendiente</th></tr></thead>
+            <table className="w-full text-[13.5px] min-w-[720px]">
+              <thead><tr className="text-ink-3 text-left"><th className="font-normal py-1.5 px-1">Socio</th>{SUBLINEAS.map((s) => <th key={s.id} className="font-normal text-right px-1">{s.label}</th>)}<th className="font-normal text-right px-1">Le toca</th><th className="font-normal text-right px-1">Retirado</th><th className="font-normal text-right px-1" title="Lo que quedó de los trimestres anteriores del año (negativo = retirado de más)">Arrastre</th><th className="font-normal text-right px-1">Pendiente acumulado</th></tr></thead>
               <tbody>{r.filas.map((f) => (
                 <tr key={f.socio.id} className="border-t border-black/5">
                   <td className="py-2 px-1 font-medium">{f.socio.nombre}</td>
                   {SUBLINEAS.map((s) => <td key={s.id} className="num text-right px-1">{eur(f.porSublinea[s.id])}<small className="block text-ink-3">{vigentes[s.id].get(f.socio.id) ?? 0} %</small></td>)}
                   <td className="num text-right px-1 font-semibold">{eur(f.corresponde)}</td>
-                  <td className="num text-right px-1">{eur(f.retirado)}</td>
-                  <td className="num text-right px-1 font-semibold">{f.retirado > f.corresponde ? <Pill tone="warning">retirado de más {eur(f.retirado - f.corresponde)}</Pill> : eur(f.pendiente)}</td>
+                  <td className="num text-right px-1">{eur(f.retirado)}{f.retiradoPorSublinea.sin > 0 && <small className="block text-ink-3">{eur(f.retiradoPorSublinea.sin)} sin sublínea</small>}</td>
+                  <td className={`num text-right px-1 ${f.arrastre < 0 ? 'text-[#c0392b]' : ''}`}>{f.arrastre === 0 ? '—' : eur(f.arrastre)}</td>
+                  <td className="num text-right px-1 font-semibold">{f.acumulado < 0 ? <Pill tone="warning">retirado de más {eur(-f.acumulado)}</Pill> : eur(f.acumulado)}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -190,14 +180,14 @@ export function RepartoTrimestre() {
               <Field label="Fecha"><input type="date" className="input-form" value={registro.fecha} onChange={(e) => setRegistro({ ...registro, fecha: e.target.value })} /></Field>
               <Field label="Nota (opcional)"><input className="input-form" value={registro.nota} onChange={(e) => setRegistro({ ...registro, nota: e.target.value })} /></Field>
               {r.filas.map((f) => (
-                <Field key={f.socio.id} label={`${f.socio.nombre} (€)`} hint={`Pendiente: ${eur(f.pendiente)}`}>
+                <Field key={f.socio.id} label={`${f.socio.nombre} (€)`} hint={`Pendiente acumulado: ${eur(f.pendiente)}`}>
                   <NumInput cero value={registro.importes[f.socio.id]} onChange={(v) => setRegistro({ ...registro, importes: { ...registro.importes, [f.socio.id]: v ?? 0 } })} />
                 </Field>
               ))}
               <div className="field field-wide text-[13.5px] text-ink-2"><p>Total: <b className="num">{eur(Object.values(registro.importes).reduce((a, b) => a + (b || 0), 0))}</b> · máximo sin bajar del colchón: <span className="num">{eur(r.maximo)}</span></p></div>
             </FormGroup>
           </fieldset>
-          <p className="text-[12.5px] text-ink-3 mt-2">Se crea un movimiento «{r.conceptoReparto}» por socio. Después puedes editarlos en el histórico.</p>
+          <p className="text-[12.5px] text-ink-3 mt-2">Se crea un movimiento «{r.conceptoReparto}» por socio, asignado a {r.etiqueta} y repartido entre sublíneas según lo que le toca en cada una. Después puedes cambiarlo en el histórico.</p>
           <div className="sheet-actions">
             <Btn type="button" size="lg" disabled={busy} onClick={() => setRegistro(null)}>Cancelar</Btn>
             <Btn type="submit" variant="primary" size="lg" disabled={busy}>{busy ? 'Registrando…' : 'Registrar'}</Btn>

@@ -61664,6 +61664,8 @@ var mapMovimientoSocio = (r) => ({
   sinEfectoCaja: r.sin_efecto_caja ?? false,
   facturaId: r.factura_id ?? void 0,
   ingresoId: r.ingreso_id ?? void 0,
+  formaAportacion: r.forma_aportacion === "trabajo" ? "trabajo" : r.forma_aportacion === "dinero" ? "dinero" : void 0,
+  estadoAportacion: r.estado_aportacion === "pendiente" ? "pendiente" : r.estado_aportacion === "pagado" ? "pagado" : void 0,
   createdAt: r.created_at
 });
 var mapFactura = (r) => ({
@@ -61899,6 +61901,8 @@ var toDbMovimientoSocio = (m) => ({
   sin_efecto_caja: m.sinEfectoCaja ?? false,
   factura_id: m.facturaId ?? null,
   ingreso_id: m.ingresoId ?? null,
+  forma_aportacion: m.formaAportacion ?? null,
+  estado_aportacion: m.estadoAportacion ?? null,
   observaciones: m.observaciones ?? null,
   created_at: m.createdAt
 });
@@ -62137,25 +62141,50 @@ function porcentajesVigentes(ps, fecha) {
   return out;
 }
 var conceptoReparto = (etiqueta) => `Reparto ${etiqueta}`;
-function calcularReparto(opts) {
-  const t = trimestre(opts.year, opts.q);
+var mapAsignacion = (r) => ({ movimientoId: r.movimiento_id, anio: Number(r.anio), trimestre: Math.min(4, Math.max(1, Number(r.trimestre))), sublinea: SUBLINEAS.some((s) => s.id === r.sublinea) ? r.sublinea : null, importe: Number(r.importe) || 0 });
+var ETIQUETA = /^Reparto T([1-4]) (\d{4})$/;
+function asignacionesDe(m, todas) {
+  if (m.tipo !== "reparto_beneficio_cobrado" || !(m.cantidad > 0)) return [];
+  const propias = todas.filter((a) => a.movimientoId === m.id);
+  if (propias.length) return propias;
+  const e = m.concepto?.trim().match(ETIQUETA);
+  const t = e ? { year: +e[2], q: +e[1] } : trimestreDe(m.fecha);
+  return [{ movimientoId: m.id, anio: t.year, trimestre: t.q, sublinea: null, importe: r23(m.cantidad) }];
+}
+var ceroSub = () => Object.fromEntries(SUBLINEAS.map((s) => [s.id, 0]));
+var ceroRet = () => ({ ...ceroSub(), sin: 0 });
+function baseTrimestre(o, q) {
+  const t = trimestre(o.year, q);
   const en = (d) => !!d && d.slice(0, 10) >= t.inicio && d.slice(0, 10) <= t.fin;
-  const ing = opts.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto");
+  const ing = o.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto");
   const ids = new Set(ing.map((i) => i.id));
-  const sublineas = resultadosPorSublinea(ing, opts.generales.filter((g) => en(g.fecha)), opts.gastosEvento.filter((g) => ids.has(g.ingresoId)));
-  const pct = porcentajesVigentes(opts.porcentajes, t.fin);
-  const etiqueta = conceptoReparto(t.etiqueta);
-  const filas = opts.socios.filter((s) => s.activo !== false).map((s) => {
-    const porSublinea = Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, r23(sublineas.find((x) => x.id === sl.id).beneficio * (pct[sl.id].get(s.id) ?? 0) / 100)]));
-    const corresponde = r23(Object.values(porSublinea).reduce((a, b) => a + b, 0));
-    const retirado = r23(opts.movimientos.filter((m) => m.socioId === s.id && m.tipo === "reparto_beneficio_cobrado" && (en(m.fecha) || m.concepto?.trim() === etiqueta)).reduce((a, m) => a + m.cantidad, 0));
-    return { socio: s, porSublinea, corresponde, retirado, pendiente: r23(Math.max(0, corresponde - retirado)) };
-  }).filter((f) => f.corresponde !== 0 || f.retirado !== 0 || SUBLINEAS.some((sl) => pct[sl.id].has(f.socio.id)));
-  const beneficio = r23(sublineas.reduce((a, s) => a + s.beneficio, 0));
+  const sublineas = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+  const pct = porcentajesVigentes(o.porcentajes, t.fin);
+  const asign = o.movimientos.filter((m) => m.tipo === "reparto_beneficio_cobrado").flatMap((m) => asignacionesDe(m, o.asignaciones ?? []).map((a) => ({ ...a, socioId: m.socioId }))).filter((a) => a.anio === o.year && a.trimestre === q);
+  const filas = o.socios.filter((s) => s.activo !== false).map((s) => {
+    const porSublinea = Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, sublineas.find((x) => x.id === sl.id).beneficio * (pct[sl.id].get(s.id) ?? 0) / 100]));
+    const retiradoPorSublinea = ceroRet();
+    for (const a of asign) if (a.socioId === s.id) retiradoPorSublinea[a.sublinea ?? "sin"] = r23(retiradoPorSublinea[a.sublinea ?? "sin"] + a.importe);
+    const bruto = Object.values(porSublinea).reduce((a, b) => a + b, 0);
+    return { socio: s, porSublinea, bruto, corresponde: r23(bruto), retiradoPorSublinea, retirado: r23(Object.values(retiradoPorSublinea).reduce((a, b) => a + b, 0)), tienePct: SUBLINEAS.some((sl) => pct[sl.id].has(s.id)) };
+  });
+  return { ...t, q, sublineas, pct, filas, beneficio: r23(sublineas.reduce((a, x) => a + x.beneficio, 0)) };
+}
+function calcularReparto(opts) {
+  const previos = [1, 2, 3, 4].filter((n) => n < opts.q).map((n) => baseTrimestre(opts, n));
+  const b = baseTrimestre(opts, opts.q);
+  const arrastreBruto = (id) => previos.reduce((acc, p) => {
+    const f = p.filas.find((x) => x.socio.id === id);
+    return acc + (f ? f.bruto - f.retirado : 0);
+  }, 0);
+  const filas = b.filas.map(({ tienePct: _t, bruto, ...f }) => {
+    const ab = arrastreBruto(f.socio.id), arrastre = r23(ab), acumulado = r23(bruto - f.retirado + ab);
+    return { ...f, arrastre, acumulado, pendiente: Math.max(0, acumulado) };
+  }).filter((f) => f.corresponde !== 0 || f.retirado !== 0 || f.arrastre !== 0 || b.filas.find((x) => x.socio.id === f.socio.id)?.tienePct);
   const pendienteTotal = r23(filas.reduce((a, f) => a + f.pendiente, 0));
   const maximo = opts.saldoCaja === null ? 0 : r23(Math.max(0, opts.saldoCaja - opts.colchon));
-  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r23([...pct[s.id].values()].reduce((a, b) => a + b, 0))]));
-  return { ...t, sublineas, beneficio, filas, pendienteTotal, maximo, cabe: pendienteTotal <= maximo, sumaPct, conceptoReparto: etiqueta };
+  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r23([...b.pct[s.id].values()].reduce((a, x) => a + x, 0))]));
+  return { inicio: b.inicio, fin: b.fin, etiqueta: b.etiqueta, q: b.q, sublineas: b.sublineas, beneficio: b.beneficio, filas, pendienteTotal, maximo, cabe: pendienteTotal <= maximo, sumaPct, conceptoReparto: conceptoReparto(b.etiqueta) };
 }
 
 // server/mcp/datos.ts
@@ -62198,6 +62227,7 @@ var Datos = class {
   cuentas = () => this.una("cuentas", async () => (await todo(this.db, "cuentas_caja", "*", (q) => q.eq("linea", "montada_sound"))).map(mapCuenta));
   saldos = () => this.una("saldos", async () => (await todo(this.db, "saldos_caja")).map(mapSaldo));
   porcentajes = () => this.una("porcentajes", async () => (await todo(this.db, "reparto_sublineas", "sublinea,socio_id,porcentaje,desde")).map(mapPorcentaje));
+  asignaciones = () => this.una("asignaciones", async () => (await todo(this.db, "reparto_asignaciones", "movimiento_id,anio,trimestre,sublinea,importe")).map(mapAsignacion));
   colchon = () => this.una("colchon", async () => {
     const { data } = await this.db.from("ajustes_linea").select("valor").eq("linea", "montada_sound").eq("clave", "colchon_caja").maybeSingle();
     return Number(data?.valor ?? 5e3) || 5e3;
@@ -62300,7 +62330,7 @@ function construirMovimientos(o) {
   const facturas = new Map((o.facturas ?? []).map((f) => [f.id, f]));
   for (const m of o.movimientosSocios) {
     const signo = SIGNO_SOCIO[m.tipo] ?? 0;
-    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId) continue;
+    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId || m.formaAportacion === "trabajo" || m.estadoAportacion === "pendiente") continue;
     const fac = m.facturaId ? facturas.get(m.facturaId) : void 0;
     const iva = fac && fac.estado !== "anulada" ? r26(fac.importeIVA || 0) : 0;
     out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? "Entrada" : "Salida", origen: "socio", origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` \xB7 ${m.concepto}` : ""}`, contraparte: fac?.cliente ?? socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r26(m.cantidad), iva, total: r26(m.cantidad + iva) });
@@ -62412,7 +62442,8 @@ function soundResults(ingresos, gastos, eventos, year, cap = {}) {
   const inYear = (d) => year === "todos" || d?.slice(0, 4) === year;
   const income = all.filter((i) => i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto" && inYear(i.fechaEvento));
   const general = gastos.filter((g) => lineaDeGasto(g) === "montada_sound" && inYear(g.fecha));
-  const event = eventos.filter((g) => ids.has(g.ingresoId) && inYear(g.fecha));
+  const delPeriodo = new Set(income.map((i) => i.id));
+  const event = eventos.filter((g) => ids.has(g.ingresoId) && delPeriodo.has(g.ingresoId));
   const sum = (rows, fn) => rows.reduce((n, r) => n + Math.round(fn(r) * 100), 0) / 100;
   const revenue = sum(income, (i) => i.baseImponible), outputVat = Math.round((sum(income, (i) => i.importeIVA) + ivaFacturasDeCapital(cap.facturas ?? [], cap.movimientos ?? [], inYear, ids)) * 100) / 100;
   const expenses = sum(general, (g) => g.baseImponible) + sum(event, gastoEventoSinIVA), inputVat = sum(general, (g) => g.importeIVA) + sum(event, (g) => g.importeIVA ?? Math.max(0, gastoEventoConIVA(g) - gastoEventoSinIVA(g)));
@@ -62436,7 +62467,8 @@ function soundResultsPorSublinea(ingresos, gastos, eventos, year, cap = {}) {
   const inYear = (d) => year === "todos" || d?.slice(0, 4) === year;
   const income = all.filter((i) => i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto" && inYear(i.fechaEvento));
   const general = gastos.filter((g) => lineaDeGasto(g) === "montada_sound" && inYear(g.fecha));
-  const event = eventos.filter((g) => ids.has(g.ingresoId) && inYear(g.fecha));
+  const delPeriodo = new Set(income.map((i) => i.id));
+  const event = eventos.filter((g) => ids.has(g.ingresoId) && delPeriodo.has(g.ingresoId));
   return resultadosPorSublinea(income, general, event);
 }
 function soundResultsDeSublinea(ingresos, gastos, eventos, year, sub, cap = {}) {
@@ -62458,12 +62490,12 @@ function soundTrimestres(ingresos, gastos, eventos, facturas, year, cap = {}) {
   return [1, 2, 3, 4].map((q) => {
     const t = trimestre(year, q);
     const en = (d) => !!d && d.slice(0, 10) >= t.inicio && d.slice(0, 10) <= t.fin;
-    const inc = all.filter((i) => en(i.fechaEvento)), gen = general.filter((g) => en(g.fecha)), ev = event.filter((g) => en(g.fecha));
+    const inc = all.filter((i) => en(i.fechaEvento)), incIds = new Set(inc.map((i) => i.id)), gen = general.filter((g) => en(g.fecha)), ev = event.filter((g) => incIds.has(g.ingresoId)), evFecha = event.filter((g) => en(g.fecha));
     const ingresosSinIva = r28(inc.reduce((n, i) => n + i.baseImponible, 0));
     const gastosSinIva = r28(gen.reduce((n, g) => n + g.baseImponible, 0) + ev.reduce((n, g) => n + gastoEventoSinIVA(g), 0));
     const facs = facturas.filter((f) => facturaFiscal(f) && en(f.fecha));
     const repercutido = r28(facs.reduce((n, f) => n + (f.importeIVA || 0), 0));
-    const soportado = r28(gen.filter((g) => g.deducible !== false).reduce((n, g) => n + (g.importeIVA || 0), 0) + ev.filter((g) => !g.sinIva).reduce((n, g) => n + (g.importeIVA ?? 0), 0));
+    const soportado = r28(gen.filter((g) => g.deducible !== false).reduce((n, g) => n + (g.importeIVA || 0), 0) + evFecha.filter((g) => !g.sinIva).reduce((n, g) => n + (g.importeIVA ?? 0), 0));
     return { q, etiqueta: t.etiqueta, inicio: t.inicio, fin: t.fin, ingresosSinIva, gastosSinIva, resultado: r28(ingresosSinIva - gastosSinIva), facturas: facs.length, repercutido, soportado, aPagar: r28(repercutido - soportado), sinDesglose: ev.filter(gastoSinDesglose) };
   });
 }
@@ -62575,7 +62607,7 @@ async function panel(ctx, d) {
   const fin12 = /* @__PURE__ */ new Date(`${hoy}T12:00:00Z`);
   fin12.setUTCMonth(fin12.getUTCMonth() + 12);
   const cartera = ingresos.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= fin12.toISOString().slice(0, 10));
-  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, saldoCaja: saldos.length ? caja.total : null });
+  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), saldoCaja: saldos.length ? caja.total : null });
   return {
     fecha: hoy,
     banco: { total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
@@ -62805,8 +62837,8 @@ function registrarLectura(server, ctx) {
   });
   reg("get_partner_split", "Reparto del trimestre: beneficio por subl\xEDnea, lo que toca a cada socio seg\xFAn sus porcentajes, lo retirado, lo pendiente y el m\xE1ximo repartible con el colch\xF3n de caja.", { trimestre: external_exports.number().int().min(1).max(4), anio: external_exports.number().int() }, async (a, c, d) => {
     const [g, ge, socios, movs, pct, colchon, cuentas, saldos] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.cuentas(), d.saldos()]);
-    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
-    return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, pendiente: f.pendiente })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
+    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
+    return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, retirado_sin_sublinea: f.retiradoPorSublinea.sin, arrastre_trimestres_anteriores: f.arrastre, pendiente_acumulado: f.acumulado })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
   });
   reg("list_partner_movements", "Movimientos de socios: repartos de beneficio, aportaciones y retiradas de capital (con si tienen efecto en caja y la factura o ingreso con que se pagaron).", { socio: external_exports.string().optional(), ...Pag }, async (a, _c, d) => {
     const socios = await d.socios();

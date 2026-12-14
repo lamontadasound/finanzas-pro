@@ -516,6 +516,10 @@ export interface MovimientoSocio {
   /** Aportación pagada con esta factura o este ingreso: es capital, no venta. */
   facturaId?: string;
   ingresoId?: string;
+  /** Aportación de capital: en dinero o en trabajo (el trabajo nunca mueve caja). */
+  formaAportacion?: 'dinero' | 'trabajo';
+  /** Aportación comprometida («pendiente») o ya hecha («pagado»). Pendiente no mueve caja. */
+  estadoAportacion?: 'pendiente' | 'pagado';
   documentoId?: string;
   observaciones?: string;
   createdAt: string;

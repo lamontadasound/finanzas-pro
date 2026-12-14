@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { mapIngreso, mapGasto, mapGastoEvento, mapFactura, mapSocio, mapMovimientoSocio, mapEquipo } from '../../src/lib/dbMap';
 import { lineaDeIngreso, lineaDeGasto, lineaDeFactura } from '../../src/lib/contabilidad';
 import { mapCuenta, mapSaldo, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../src/lib/caja';
-import { mapPorcentaje, type PorcentajeSublinea, type RawPorcentaje } from '../../src/lib/repartoTrimestre';
+import { mapAsignacion, mapPorcentaje, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../src/lib/repartoTrimestre';
 import type { Ingreso, Gasto, GastoEvento, Factura, Socio, MovimientoSocio, Equipo } from '../../src/types';
 
 export interface Usuario { id: string; nombre: string; email: string }
@@ -40,6 +40,7 @@ export class Datos {
   cuentas = () => this.una('cuentas', async () => (await todo<RawCuenta>(this.db, 'cuentas_caja', '*', (q) => q.eq('linea', 'montada_sound'))).map(mapCuenta) as CuentaCaja[]);
   saldos = () => this.una('saldos', async () => (await todo<RawSaldo>(this.db, 'saldos_caja')).map(mapSaldo) as SaldoCaja[]);
   porcentajes = () => this.una('porcentajes', async () => (await todo<RawPorcentaje>(this.db, 'reparto_sublineas', 'sublinea,socio_id,porcentaje,desde')).map(mapPorcentaje) as PorcentajeSublinea[]);
+  asignaciones = () => this.una('asignaciones', async () => (await todo<RawAsignacion>(this.db, 'reparto_asignaciones', 'movimiento_id,anio,trimestre,sublinea,importe')).map(mapAsignacion) as AsignacionReparto[]);
   colchon = () => this.una('colchon', async () => { const { data } = await this.db.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(); return Number(data?.valor ?? 5000) || 5000; });
   enlaces = () => this.una('enlaces', async () => todo<{ factura_id: string; ingreso_id: string }>(this.db, 'factura_eventos', 'factura_id,ingreso_id'));
   equipo = () => this.una('equipo', async () => (await todo(this.db, 'equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));

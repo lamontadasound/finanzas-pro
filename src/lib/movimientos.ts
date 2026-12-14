@@ -49,7 +49,7 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
   for (const m of o.movimientosSocios) {
     const signo = SIGNO_SOCIO[m.tipo] ?? 0;
     // Sin efecto en caja (deuda compensada…) o pagada con un ingreso cuyo cobro ya está arriba: no se repite.
-    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId) continue;
+    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId || m.formaAportacion === 'trabajo' || m.estadoAportacion === 'pendiente') continue;
     // Pagada con una factura: entra la factura entera (base = capital, más su IVA).
     const fac = m.facturaId ? facturas.get(m.facturaId) : undefined;
     const iva = fac && fac.estado !== 'anulada' ? r2(fac.importeIVA || 0) : 0;

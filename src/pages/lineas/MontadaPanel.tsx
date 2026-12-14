@@ -12,7 +12,7 @@ import { pendienteDe } from '../../lib/contabilidad';
 import { sinCapital } from '../../lib/aportaciones';
 import { resultadosPorSublinea, type FiltroSublinea } from '../../lib/sublineas';
 import { estadoCaja, mapCuenta, mapSaldo, diasEntre, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../lib/caja';
-import { calcularReparto, mapPorcentaje, trimestre, trimestreDe, type PorcentajeSublinea, type RawPorcentaje } from '../../lib/repartoTrimestre';
+import { calcularReparto, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
 import { gastoEventoConIVA } from '../../lib/ingresoRentabilidad';
 
 const m = '/lineas/montada-sound';
@@ -31,6 +31,7 @@ export function MontadaPanel() {
   const [cuentas, setCuentas] = useState<CuentaCaja[]>([]);
   const [saldos, setSaldos] = useState<SaldoCaja[]>([]);
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
+  const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
   const [colchon, setColchon] = useState(5000);
 
   useEffect(() => {
@@ -40,11 +41,13 @@ export function MontadaPanel() {
       supabase.from('saldos_caja').select('*'),
       supabase.from('reparto_sublineas').select('sublinea,socio_id,porcentaje,desde'),
       supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(),
-    ]).then(([c, s, p, a]) => {
+      supabase.from('reparto_asignaciones').select('movimiento_id,anio,trimestre,sublinea,importe'),
+    ]).then(([c, s, p, a, ra]) => {
       if (!vivo) return;
       setCuentas((c.data ?? []).map((r) => mapCuenta(r as RawCuenta)));
       setSaldos((s.data ?? []).map((r) => mapSaldo(r as RawSaldo)));
       setPorcentajes((p.data ?? []).map((r) => mapPorcentaje(r as RawPorcentaje)));
+      setAsignaciones((ra.data ?? []).map((r) => mapAsignacion(r as RawAsignacion)));
       if (a.data && Number.isFinite(Number(a.data.valor))) setColchon(Number(a.data.valor));
     });
     return () => { vivo = false; };
@@ -79,7 +82,7 @@ export function MontadaPanel() {
     const reparto = calcularReparto({
       year: t.year, q: t.q, ingresos, generales, gastosEvento: store.gastosEvento, porcentajes, colchon,
       socios: store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'),
-      movimientos: store.movimientosSocios, saldoCaja: saldos.length ? caja.total : null,
+      movimientos: store.movimientosSocios, saldoCaja: saldos.length ? caja.total : null, asignaciones,
     });
 
     return {
@@ -87,7 +90,7 @@ export function MontadaPanel() {
       trimestre: tq.etiqueta, benT: beneficio(tq.inicio, tq.fin), benA: beneficio(`${t.year}-01-01`, `${t.year}-12-31`), anio: t.year,
       cartera: { n: cartera.length, base: cartera.reduce((a, i) => a + i.baseImponible, 0) }, proximos, reparto,
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cuentas, saldos, porcentajes, colchon, sub, hoy]);
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cuentas, saldos, porcentajes, asignaciones, colchon, sub, hoy]);
 
   const tarjeta = 'd-4 flex flex-col';
   const ir = (to: string, texto: string) => <Link to={to} className="mt-auto pt-3 text-[13px] text-ink-3 hover:underline">{texto} →</Link>;
@@ -126,6 +129,7 @@ export function MontadaPanel() {
             <div className="flex justify-between items-baseline"><dt>Trimestre ({d.trimestre})</dt><dd className={`num text-[22px] font-semibold ${d.benT < 0 ? 'text-[#c0392b]' : ''}`}>{eur(d.benT)}</dd></div>
             <div className="flex justify-between items-baseline"><dt>Año {d.anio}</dt><dd className={`num text-[17px] font-semibold ${d.benA < 0 ? 'text-[#c0392b]' : ''}`}>{eur(d.benA)}</dd></div>
           </dl>
+          <p className="text-[11.5px] text-ink-3 mt-2">Gastos de evento en la fecha del evento, como en Resultados y Reparto.</p>
           {ir(`${m}/resultados`, 'Resultados')}
         </Widget>
 

@@ -65,7 +65,7 @@ export async function panel(ctx: Contexto, d: Datos) {
   const bt = benef(tq.inicio, tq.fin), ba = benef(`${t.year}-01-01`, `${t.year}-12-31`);
   const fin12 = new Date(`${hoy}T12:00:00Z`); fin12.setUTCMonth(fin12.getUTCMonth() + 12);
   const cartera = ingresos.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= fin12.toISOString().slice(0, 10));
-  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, saldoCaja: saldos.length ? caja.total : null });
+  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), saldoCaja: saldos.length ? caja.total : null });
   return {
     fecha: hoy,
     banco: { total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
@@ -230,8 +230,8 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
 
   reg('get_partner_split', 'Reparto del trimestre: beneficio por sublínea, lo que toca a cada socio según sus porcentajes, lo retirado, lo pendiente y el máximo repartible con el colchón de caja.', { trimestre: z.number().int().min(1).max(4), anio: z.number().int() }, async (a, c, d) => {
     const [g, ge, socios, movs, pct, colchon, cuentas, saldos] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.cuentas(), d.saldos()]);
-    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
-    return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, pendiente: f.pendiente })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
+    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
+    return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, retirado_sin_sublinea: f.retiradoPorSublinea.sin, arrastre_trimestres_anteriores: f.arrastre, pendiente_acumulado: f.acumulado })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
   });
 
   reg('list_partner_movements', 'Movimientos de socios: repartos de beneficio, aportaciones y retiradas de capital (con si tienen efecto en caja y la factura o ingreso con que se pagaron).', { socio: z.string().optional(), ...Pag }, async (a, _c, d) => {

@@ -41,7 +41,7 @@ export function TrimestresSound({ ingresos, gastos, gastosEvento, facturas, year
             </tbody>
           </table>
         </div>
-        <p className="text-[12px] text-ink-3 mt-3">IVA repercutido: el de las facturas emitidas en cada trimestre (fecha de emisión), incluidas las de aportaciones de capital. IVA soportado: el de los gastos generales deducibles y los gastos de evento del trimestre; los «Sin IVA» y los que no tienen desglose no suman. Es una estimación para preparar el 303: la declaración la hace la gestoría.</p>
+        <p className="text-[12px] text-ink-3 mt-3">IVA repercutido: el de las facturas emitidas en cada trimestre (fecha de emisión), incluidas las de aportaciones de capital. Resultado: gastos de evento en la fecha de su evento (como Reparto y Panel). IVA soportado: el de los gastos generales deducibles y los gastos de evento con fecha del trimestre; los «Sin IVA» y los que no tienen desglose no suman. Es una estimación para preparar el 303: la declaración la hace la gestoría.</p>
       </Widget>
 
       <Widget title={`Gastos sin desglose de IVA · ${sinDesglose.length}`}>

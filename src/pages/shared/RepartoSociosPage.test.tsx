@@ -28,5 +28,5 @@ it('incluye enero y diciembre del año, excluyendo años anteriores',()=>{
  movements.push(...[{id:'ene',fecha:`${y}-01-01`,cantidad:100},{id:'dic',fecha:`${y}-12-31`,cantidad:200},{id:'old',fecha:`${y-1}-12-31`,cantidad:900}].map(m=>({...m,socioId:'js',tipo:'reparto_beneficio_cobrado',concepto:m.id})));
  render(<RepartoSociosPage/>);
  expect(screen.getByRole('button',{name:'Editar ene'})).toBeTruthy();expect(screen.getByRole('button',{name:'Editar dic'})).toBeTruthy();expect(screen.queryByRole('button',{name:'Editar old'})).toBeNull();
- expect(screen.getByText('Repartido:').textContent).toContain('300,00');
+ expect(screen.getByText('Retirado:').textContent).toContain('300,00');
 });
