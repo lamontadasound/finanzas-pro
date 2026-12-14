@@ -6,6 +6,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { lineaDeIngreso } from '../../lib/contabilidad';
 import { resolveLinea } from '../../config/resolveLinea';
 import { sugerirEventos } from '../../lib/facturaEventos';
+import { facturasDeCapital } from '../../lib/aportaciones';
 import { guardarEnlacesFactura, useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
 import type { Factura } from '../../types';
 
@@ -23,9 +24,10 @@ export function VincularFacturas() {
   const [error, setError] = useState('');
   const [buscar, setBuscar] = useState<Record<string, string>>({});
   const eventos = useMemo(() => ingresos.filter((i) => lineaDeIngreso(i) === 'montada_sound' && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto'), [ingresos]);
+  const capital = facturasDeCapital(useStore.getState().movimientosSocios);
   const enlazadas = (f: Factura) => fpe.enlaces.filter((e) => e.factura_id === f.id).map((e) => e.ingreso_id);
   const lista = facturas
-    .filter((f) => f.tipo === 'emitida' && f.estado !== 'borrador' && f.estado !== 'anulada' && resolveLinea(f) === 'montada_sound')
+    .filter((f) => f.tipo === 'emitida' && f.estado !== 'borrador' && f.estado !== 'anulada' && resolveLinea(f) === 'montada_sound' && !capital.has(f.id))
     .filter((f) => vista === 'todas' || enlazadas(f).length === 0)
     .sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''));
 

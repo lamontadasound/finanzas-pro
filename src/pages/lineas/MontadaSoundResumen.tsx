@@ -10,6 +10,7 @@ import { DateGlyph } from '../../components/ingresos/IngresosViews';
 import { defaultYear } from '../../components/kit/utils';
 import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
 import { useAvisosMontada } from '../../hooks/useAvisosMontada';
+import { sinCapital } from '../../lib/aportaciones';
 import { ListaAvisos } from '../../components/avisos/ListaAvisos';
 import { resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 
@@ -22,7 +23,9 @@ export const MontadaSoundResumen = () => {
   const allIngresos = useStore((s) => s.ingresos);
   const allGastos = useStore((s) => s.gastos);
   const allGastosEvento = useStore((s) => s.gastosEvento);
-  const ingresos = useMemo(() => allIngresos.filter((i) => i.area === 'montada'), [allIngresos]);
+  const movimientosSocios = useStore((s) => s.movimientosSocios);
+  // Las aportaciones de capital de los socios no son ingresos del negocio.
+  const ingresos = useMemo(() => sinCapital(allIngresos.filter((i) => i.area === 'montada'), movimientosSocios), [allIngresos, movimientosSocios]);
   const gastos = useMemo(() => allGastos.filter((g) => g.area === 'montada'), [allGastos]);
   const gastosEvento = useMemo(() => allGastosEvento.filter((g) => g.area === 'montada'), [allGastosEvento]);
 

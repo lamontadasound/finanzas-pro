@@ -10,6 +10,7 @@ import { uid } from '../../utils/helpers';
 import { SUBLINEAS, labelSublinea, type SublineaId } from '../../lib/sublineas';
 import { estadoCaja, mapCuenta, mapSaldo, type RawCuenta, type RawSaldo } from '../../lib/caja';
 import { CobradoPorTrabajo, MarcarGastosSocios } from './TrabajoSocios';
+import { sinCapital } from '../../lib/aportaciones';
 import { calcularReparto, mapPorcentaje, porcentajesVigentes, trimestreDe, validarRegistro, type PorcentajeSublinea, type RawPorcentaje } from '../../lib/repartoTrimestre';
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -58,7 +59,7 @@ export function RepartoTrimestre() {
   const socios = useMemo(() => store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound' && s.activo !== false), [store.socios]);
   const r = useMemo(() => calcularReparto({
     year, q, socios, porcentajes, colchon, saldoCaja,
-    ingresos: store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound'),
+    ingresos: sinCapital(store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound'), store.movimientosSocios),
     generales: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'),
     gastosEvento: store.gastosEvento,
     movimientos: store.movimientosSocios,

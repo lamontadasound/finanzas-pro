@@ -1,6 +1,6 @@
 // Libro de movimientos de La Montada: todo el dinero que entra y sale, fila a
 // fila, leído de cobros, gastos pagados y movimientos de socios. No guarda nada.
-import type { Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
+import type { Factura, Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
 import { cobrosDeIngreso } from './cobros';
 import { gastoEventoConIVA, gastoEventoSinIVA } from './ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, type SublineaId } from './sublineas';
@@ -23,7 +23,7 @@ const LABEL_SOCIO: Record<string, string> = {
 /** Movimientos de socios que mueven dinero de la caja: + entra, − sale, 0 no mueve caja. */
 const SIGNO_SOCIO: Record<string, 1 | -1 | 0> = { aportacion_personal: 1, adelanto_socio: 1, reintegro_aportacion: -1, reparto_beneficio_cobrado: -1, devolucion_adelanto: -1, beneficio_reinvertido: 0, ajuste: 0 };
 
-export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; movimientosSocios: MovimientoSocio[]; socios: Socio[] }): Movimiento[] {
+export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; movimientosSocios: MovimientoSocio[]; socios: Socio[]; facturas?: Factura[] }): Movimiento[] {
   const out: Movimiento[] = [];
   const ev = new Map(o.ingresos.map((i) => [i.id, i]));
   for (const i of o.ingresos) {
@@ -45,10 +45,15 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
     out.push({ id: `gas:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_general', origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base: r2(g.baseImponible), iva: r2(g.importeIVA), total: r2(g.total) });
   }
   const socios = new Map(o.socios.map((s) => [s.id, s.nombre]));
+  const facturas = new Map((o.facturas ?? []).map((f) => [f.id, f]));
   for (const m of o.movimientosSocios) {
     const signo = SIGNO_SOCIO[m.tipo] ?? 0;
-    if (!signo || !(m.cantidad > 0)) continue;
-    out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? 'Entrada' : 'Salida', origen: 'socio', origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` · ${m.concepto}` : ''}`, contraparte: socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r2(m.cantidad), iva: 0, total: r2(m.cantidad) });
+    // Sin efecto en caja (deuda compensada…) o pagada con un ingreso cuyo cobro ya está arriba: no se repite.
+    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId) continue;
+    // Pagada con una factura: entra la factura entera (base = capital, más su IVA).
+    const fac = m.facturaId ? facturas.get(m.facturaId) : undefined;
+    const iva = fac && fac.estado !== 'anulada' ? r2(fac.importeIVA || 0) : 0;
+    out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? 'Entrada' : 'Salida', origen: 'socio', origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` · ${m.concepto}` : ''}`, contraparte: fac?.cliente ?? socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r2(m.cantidad), iva, total: r2(m.cantidad + iva) });
   }
   return out;
 }

@@ -4,6 +4,7 @@ import {PageHeader,Widget,Segmented,Money} from '../../components/kit';
 import {ResultadosSwitch} from '../../components/kit/ResultadosSwitch';
 import {supabase} from '../../lib/supabase';
 import {useAuthStore} from '../../store/useAuthStore';
+import {useStore} from '../../store/useStore';
 import {usePermittedFinancialData} from '../../hooks/usePermittedFinancialData';
 import {driveAccounting,accountingTotals,type AccountingFile} from '../../lib/driveAccounting';
 import type {DriveExpenseAmount} from '../../lib/driveExpenses';
@@ -13,13 +14,15 @@ import type {FiltroSublinea} from '../../lib/sublineas';
 export function ResultadosPage({soundOnly=false}:{soundOnly?:boolean}){
  const {ingresos,gastos,gastosEvento,facturas,lineasVisibles}=usePermittedFinancialData();
  const user=useAuthStore(s=>s.user?.id);
+ const movimientosSocios=useStore(s=>s.movimientosSocios);
+ const cap={movimientos:movimientosSocios,facturas};
  const [selectedSource,setSource]=useState('drive'),[view,setView]=useState('resultados'),[year,setYear]=useState(String(new Date().getFullYear())),[sub,setSub]=useState<FiltroSublinea>('todas');
  const [drive,setDrive]=useState<{owner:string|undefined;files:AccountingFile[];expenses:DriveExpenseAmount[];incomes:DriveExpenseAmount[]}|null>(null),[error,setError]=useState('');
  useEffect(()=>{if(soundOnly)return;let active=true;Promise.all([supabase.from('drive_invoice_files').select('*'),supabase.from('drive_expense_amounts').select('*'),supabase.from('drive_income_amounts').select('*')]).then(([f,e,i])=>{if(!active)return;if(f.error||e.error||i.error){setError('No se pudieron cargar los importes de Drive.');return;}setError('');setDrive({owner:user,files:f.data??[],expenses:e.data??[],incomes:i.data??[]});}).catch(()=>{if(active)setError('No se pudieron cargar los importes de Drive.');});return()=>{active=false;};},[user,soundOnly]);
  const source=soundOnly?'sound':selectedSource;
  const files=drive?.owner===user?drive?.files??[]:[];
  const rows=driveAccounting(files,drive?.expenses??[],facturas,drive?.incomes??[]).filter(r=>year==='todos'||String(r.anio)===year);
- const sound=soundResultsDeSublinea(ingresos,gastos,gastosEvento,year,sub),porSublinea=soundOnly?soundResultsPorSublinea(ingresos,gastos,gastosEvento,year):[],totals=source==='drive'?accountingTotals(rows):sound;
+ const sound=soundResultsDeSublinea(ingresos,gastos,gastosEvento,year,sub,cap),porSublinea=soundOnly?soundResultsPorSublinea(ingresos,gastos,gastosEvento,year,cap):[],totals=source==='drive'?accountingTotals(rows):sound;
  const years=[...new Set([new Date().getFullYear(),...files.map(f=>f.anio),...ingresos.map(i=>Number(i.fechaEvento?.slice(0,4))),...gastos.map(g=>Number(g.fecha.slice(0,4)))])].filter(Boolean).sort((a,b)=>b-a);
  const card=(label:string,value:number,tone?:string)=><Widget title={label}><div className={tone??''}><Money value={value} cents className="text-2xl font-semibold"/></div></Widget>;
  return <div className="space-y-5"><PageHeader title="Resultados">{soundOnly&&<ResultadosSwitch/>}<Link className="btn btn-secondary" to="/contabilidad/facturas">Ver facturas</Link></PageHeader>

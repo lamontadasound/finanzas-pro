@@ -4,6 +4,7 @@ import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import { faltasParaCerrar, estaCerrado } from '../../lib/cierreEvento';
 import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
+import { sinCapital } from '../../lib/aportaciones';
 import {lineaDeIngreso} from '../../lib/contabilidad';
 import {useNavigate} from 'react-router-dom';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
@@ -97,6 +98,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     [ingresosLinea, conSublineas, sub],
   );
   const allGastosGenerales = useStore((s) => s.gastos);
+  const movimientosSocios = useStore((s) => s.movimientosSocios);
   const allGastosEvento = useStore((s) => s.gastosEvento);
   const addGastoEvento = useStore((s) => s.addGastoEvento);
   const allSuplidos = useStore((s) => s.suplidos);
@@ -228,11 +230,11 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const totalAnioConIva = delAnio.reduce((a, i) => a + i.total, 0);
   const porSublinea = useMemo(() => {
     if (!conSublineas || selectedYear == null) return [];
-    const ing = ingresosLinea.filter((i) => new Date(i.fechaEvento).getFullYear() === selectedYear && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
+    const ing = sinCapital(ingresosLinea, movimientosSocios).filter((i) => new Date(i.fechaEvento).getFullYear() === selectedYear && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
     const ids = new Set(ing.map((i) => i.id));
     const gen = allGastosGenerales.filter((g) => g.area === 'montada' && new Date(g.fecha).getFullYear() === selectedYear);
     return resultadosPorSublinea(ing, gen, allGastosEvento.filter((g) => ids.has(g.ingresoId)));
-  }, [conSublineas, selectedYear, ingresosLinea, allGastosGenerales, allGastosEvento]);
+  }, [conSublineas, selectedYear, ingresosLinea, allGastosGenerales, allGastosEvento, movimientosSocios]);
   const pendienteAnio = delAnio.reduce((a, i) => a + pendienteDe(i), 0);
   const countAnio = delAnio.length;
   const resumenMeses = useMemo(() => {

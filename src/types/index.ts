@@ -505,6 +505,11 @@ export interface MovimientoSocio {
   concepto: string;
   cuenta?: string;
   cuentaId?: string;
+  /** No mueve dinero de caja (p. ej. deuda compensada): cuenta en el capital del socio, no en Caja ni en Movimientos. */
+  sinEfectoCaja?: boolean;
+  /** Aportación pagada con esta factura o este ingreso: es capital, no venta. */
+  facturaId?: string;
+  ingresoId?: string;
   documentoId?: string;
   observaciones?: string;
   createdAt: string;

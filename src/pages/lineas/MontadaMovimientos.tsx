@@ -10,6 +10,7 @@ import { sociosMontada } from '../../lib/sociosTrabajo';
 import { SUBLINEAS, type SublineaId } from '../../lib/sublineas';
 import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos, totalesMov, etiquetaSublinea, type Movimiento, type FiltroMov, type TipoMov } from '../../lib/movimientos';
 import { trimestreDe, trimestre } from '../../lib/repartoTrimestre';
+import { ingresosDeCapital } from '../../lib/aportaciones';
 
 const m = '/lineas/montada-sound';
 const eur = (v: number) => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -53,16 +54,18 @@ export function MontadaMovimientos() {
 
   const datos = useMemo(() => {
     const ingresos = store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound' && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
+    const capital = ingresosDeCapital(store.movimientosSocios);
     const ids = new Set(ingresos.map((i) => i.id));
     const socios = sociosMontada(store.socios);
     const idsSocios = new Set(store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound').map((s) => s.id));
     const base = { ingresos, gastos: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'), gastosEvento: store.gastosEvento.filter((g) => ids.has(g.ingresoId)) };
     return {
-      movs: conSaldo(construirMovimientos({ ...base, movimientosSocios: store.movimientosSocios.filter((x) => idsSocios.has(x.socioId)), socios: store.socios }), inicioCaja),
+      movs: conSaldo(construirMovimientos({ ...base, movimientosSocios: store.movimientosSocios.filter((x) => idsSocios.has(x.socioId)), socios: store.socios, facturas: store.facturas }), inicioCaja)
+        .map((x) => (x.origen === 'cobro' && capital.has(x.origenId) ? { ...x, categoria: 'Aportación de capital' } : x)),
       pendientes: construirPendientes(base),
       socios,
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, inicioCaja]);
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, store.facturas, inicioCaja]);
 
   const fuente = pestana === 'movimientos' ? datos.movs : datos.pendientes;
   const filtrados = useMemo(() => {

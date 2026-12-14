@@ -61,6 +61,7 @@ type RawSocio = {
 type RawMovimientoSocio = {
   id: string; socio_id: string; fecha: string; tipo: string; cantidad: number;
   concepto: string; cuenta: string | null; documento_id: string | null; cuenta_id?: string | null;
+  sin_efecto_caja?: boolean | null; factura_id?: string | null; ingreso_id?: string | null;
   observaciones: string | null; created_at: string;
 };
 
@@ -260,6 +261,7 @@ const mapMovimientoSocio = (r: RawMovimientoSocio): MovimientoSocio => ({
   id: r.id, socioId: r.socio_id, fecha: r.fecha, tipo: r.tipo as MovimientoSocio['tipo'],
   cantidad: Number(r.cantidad), concepto: r.concepto, cuenta: r.cuenta ?? undefined,
   documentoId: r.documento_id ?? undefined, observaciones: r.observaciones ?? undefined, cuentaId: r.cuenta_id ?? undefined,
+  sinEfectoCaja: r.sin_efecto_caja ?? false, facturaId: r.factura_id ?? undefined, ingresoId: r.ingreso_id ?? undefined,
   createdAt: r.created_at,
 });
 
@@ -488,6 +490,7 @@ const toDbSocio = (s: Socio): RawSocio => ({
 const toDbMovimientoSocio = (m: MovimientoSocio): RawMovimientoSocio => ({
   id: m.id, socio_id: m.socioId, fecha: m.fecha, tipo: m.tipo, cantidad: m.cantidad,
   concepto: m.concepto, cuenta: m.cuenta ?? null, documento_id: m.documentoId ?? null, cuenta_id: m.cuentaId ?? null,
+  sin_efecto_caja: m.sinEfectoCaja ?? false, factura_id: m.facturaId ?? null, ingreso_id: m.ingresoId ?? null,
   observaciones: m.observaciones ?? null, created_at: m.createdAt,
 });
 
