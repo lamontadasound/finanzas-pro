@@ -18,10 +18,11 @@ const paths = {
 };
 
 /** Ficha del evento: cifras clave, margen y gastos vinculados. */
-export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice, facturas, faltasCierre }: {
+export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice, facturas, faltasCierre, onCerrar }: {
   ingreso: Ingreso; gastos: GastoEvento[]; onClose: () => void; onAddExpense?: () => void; onGenerateInvoice?: () => void;
   /** Facturas vinculadas al evento (La Montada). */ facturas?: Factura[];
   /** Lo que le falta para cerrarse (La Montada). */ faltasCierre?: string[];
+  /** Botón «Cerrar evento». */ onCerrar?: () => void;
 }) {
   const r = ingresoRentabilidad(ingreso, gastos);
   const margen = r.margen == null ? null : Math.round(r.margen * 10) / 10;
@@ -68,6 +69,7 @@ export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, on
         <div className="mt-4 rounded-2xl bg-[var(--widget-2)] p-4 text-[14px]">
           <p className="font-semibold mb-1">{ingreso.estadoCierre === 'cerrado' ? '✓ Evento cerrado' : faltasCierre.length ? 'Para cerrar el evento falta' : 'Listo para cerrar'}</p>
           {ingreso.estadoCierre !== 'cerrado' && faltasCierre.length > 0 && <ul className="list-disc pl-5 text-ink-2">{faltasCierre.map((f) => <li key={f}>{f}</li>)}</ul>}
+          {onCerrar && <div className="mt-3"><Btn variant="primary" onClick={onCerrar}>Cerrar evento</Btn></div>}
         </div>
       )}
 

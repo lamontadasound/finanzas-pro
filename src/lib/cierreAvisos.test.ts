@@ -54,8 +54,34 @@ describe('avisos', () => {
     });
     expect(n([a.find((x) => x.tipo === 'cobro_vencido')!.detalle])[0]).toBe('1.000,00 € pendiente · 10 días de retraso');
   });
-  it('un evento abierto de hace exactamente 7 días todavía no avisa', () => {
-    expect(calcularAvisos({ ...R, hoy: '2026-12-09', ingresos: [ev({ fechaEvento: '2026-12-02' })], gastos: [], gastosEvento: [] }).map((x) => x.tipo)).toEqual([]);
-    expect(calcularAvisos({ ...R, hoy: '2026-12-09', ingresos: [ev({ fechaEvento: '2026-12-01' })], gastos: [], gastosEvento: [] }).map((x) => x.tipo)).toEqual(['evento_abierto']);
+  it('un evento abierto avisa a partir del día 3', () => {
+    expect(calcularAvisos({ ...R, hoy: '2026-12-09', ingresos: [ev({ fechaEvento: '2026-12-07' })], gastos: [], gastosEvento: [] }).map((x) => x.tipo)).toEqual([]);
+    expect(calcularAvisos({ ...R, hoy: '2026-12-09', ingresos: [ev({ fechaEvento: '2026-12-06' })], gastos: [], gastosEvento: [] }).map((x) => x.tipo)).toEqual(['evento_abierto']);
+  });
+});
+
+import { faltasDetalladas, recordatoriosCierre, clasificarCierre, gastoCompleto } from './cierreEvento';
+import { diasEntre } from './caja';
+describe('cierre: Sin IVA, campos y recordatorios', () => {
+  it('«Sin IVA» cuenta como IVA indicado; sin elegir, falta', () => {
+    expect(gastoCompleto(g({ porcentajeIVA: undefined, sinIva: true }))).toBe(true);
+    expect(gastoCompleto(g({ porcentajeIVA: undefined }))).toBe(false);
+    expect(faltasDetalladas(ev(), [g({ porcentajeIVA: undefined, id: 'gx' })], 1)).toEqual([{ texto: 'Un gasto sin fecha, importe, IVA o estado de pago', campo: 'gastos', gastoId: 'gx' }]);
+  });
+  it('cada falta dice a qué campo llevar', () => {
+    expect(faltasDetalladas(ev({ total: 0, baseImponible: 0, pagosRecibidos: 0, estadoPago: 'pendiente' }), [], 0).map((f) => f.campo)).toEqual(['importe', 'factura']);
+  });
+  it('recordatorios: al responsable desde el día 3 cada 3 días; a Julia desde el 15; sin responsable, a Julia', () => {
+    const base = { gastosEvento: [], facturasDe: () => 0, hoy: '2026-12-14', dias: diasEntre };
+    const evs = [ev({ id: 'a', fechaEvento: '2026-12-11', responsableSocioId: 'marco' }), ev({ id: 'b', fechaEvento: '2026-12-12', responsableSocioId: 'marco' }),
+      ev({ id: 'c', fechaEvento: '2026-11-20', responsableSocioId: 'marco' }), ev({ id: 'd', fechaEvento: '2026-12-05' }), ev({ id: 'e', fechaEvento: '2026-11-01', responsableSocioId: 'marco', estadoCierre: 'cerrado' })];
+    const marco = recordatoriosCierre({ ...base, ingresos: evs, socioUsuario: 'marco', esJulia: false });
+    expect(marco.map((r) => [r.ingreso.id, r.dias, r.numero])).toEqual([['c', 24, 8], ['a', 3, 1]]);
+    const julia = recordatoriosCierre({ ...base, ingresos: evs, socioUsuario: 'julia', esJulia: true });
+    expect(julia.map((r) => [r.ingreso.id, r.motivo])).toEqual([['c', 'julia'], ['d', 'sin_responsable']]);
+  });
+  it('cierre en bloque separa los que se pueden cerrar', () => {
+    const r = clasificarCierre([ev({ id: 'ok' }), ev({ id: 'no', total: 0, baseImponible: 0, pagosRecibidos: 0, estadoPago: 'pendiente' }), ev({ id: 'ya', estadoCierre: 'cerrado' })], [], (id) => (id === 'ok' ? 1 : 0));
+    expect([r.listos.map((i) => i.id), r.noListos.map((x) => x.ingreso.id)]).toEqual([['ok'], ['no']]);
   });
 });

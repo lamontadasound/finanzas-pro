@@ -187,6 +187,8 @@ export interface Ingreso {
   cuentaReserva?: string; cuentaReserva2?: string; cuentaPago?: string;
   // Cierre del evento
   estadoCierre?: 'abierto' | 'cerrado'; cerradoEn?: string; motivoSinFactura?: string;
+  /** Socio que lleva el evento (recibe los recordatorios de cierre). */
+  responsableSocioId?: string;
 }
 
 export interface Gasto {
@@ -428,6 +430,8 @@ export interface GastoEvento {
   socioId?: string;
   /** Cuenta de caja desde la que se pagó (cuentas_caja.id). */
   cuentaId?: string;
+  /** «Sin IVA»: pagado sin factura (técnico, montador…). Cuenta como IVA indicado. */
+  sinIva?: boolean;
 }
 
 export interface PagoEvento {
@@ -485,6 +489,8 @@ export interface Socio {
   activo?: boolean; // por defecto true
   observaciones?: string;
   createdAt: string;
+  /** Usuario de la app de este socio (para avisarle). */
+  usuarioId?: string;
 }
 
 export type MovimientoSocioTipo =

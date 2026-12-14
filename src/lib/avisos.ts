@@ -14,7 +14,7 @@ export const TITULOS_AVISO: Record<TipoAviso, string> = {
   gasto_pendiente: 'Gastos pendientes de pago (más de 15 días)',
   importe_cero: 'Eventos con importe 0',
   cobro_fecha: 'Cobros sin fecha o con fecha futura',
-  evento_abierto: 'Eventos pasados sin cerrar (más de 7 días)',
+  evento_abierto: 'Eventos pasados sin cerrar (3 días o más)',
   factura_diferencia: 'Facturado distinto del importe del evento',
 };
 
@@ -45,7 +45,7 @@ export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastos
     }
     if (f && !estaCerrado(i)) {
       const d = diasEntre(f, o.hoy);
-      if (d > 7) out.push({ tipo: 'evento_abierto', id: i.id, titulo: nombre, detalle: `Pasó hace ${dias(d)} y sigue abierto`, dias: d, ruta: o.rutaEventos });
+      if (d >= 3) out.push({ tipo: 'evento_abierto', id: i.id, titulo: nombre, detalle: `Pasó hace ${dias(d)} y sigue abierto`, dias: d, ruta: o.rutaEventos });
     }
   }
   const viejo = (fecha?: string) => !!fecha && diasEntre(fecha.slice(0, 10), o.hoy) > 15;

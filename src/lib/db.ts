@@ -21,6 +21,7 @@ type RawIngreso = {
   reserva_2_incluye_iva?: boolean | null;
   cuenta_reserva?: string | null; cuenta_reserva_2?: string | null; cuenta_pago?: string | null;
   estado_cierre?: string | null; cerrado_en?: string | null; motivo_sin_factura?: string | null;
+  responsable_socio_id?: string | null;
   id: string; area: string; concepto: string; cliente: string;
   empresa: boolean | null;
   tipo_evento: string; evento_id: string | null; fecha_evento: string;
@@ -56,6 +57,7 @@ type RawSocio = {
   linea_negocio: 'montada_sound' | 'montada_installations';
   id: string; nombre: string; porcentaje: number; created_at: string;
   fecha_incorporacion: string | null; activo: boolean | null; observaciones: string | null;
+  usuario_id?: string | null;
 };
 
 type RawMovimientoSocio = {
@@ -152,7 +154,7 @@ type RawGastoEvento = {
   factura_recibida: boolean | null; numero_factura: string | null;
   estado_pago: string | null; proveedor: string | null; tipo: string | null;
   pagado_por: string | null; metodo_pago: string | null;
-  socio_id?: string | null; cuenta_id?: string | null;
+  socio_id?: string | null; cuenta_id?: string | null; sin_iva?: boolean | null;
 };
 
 type RawPagoEvento = {
@@ -213,7 +215,7 @@ const mapIngreso = (r: RawIngreso): Ingreso => ({
   metodoPagoReserva2: (r.metodo_pago_reserva_2 ?? undefined) as Ingreso['metodoPagoReserva'],
   reserva2IncluyeIva: r.reserva_2_incluye_iva ?? undefined,
   cuentaReserva: r.cuenta_reserva ?? undefined, cuentaReserva2: r.cuenta_reserva_2 ?? undefined, cuentaPago: r.cuenta_pago ?? undefined,
-  estadoCierre: r.estado_cierre === 'cerrado' ? 'cerrado' : 'abierto', cerradoEn: r.cerrado_en ?? undefined, motivoSinFactura: r.motivo_sin_factura ?? undefined,
+  estadoCierre: r.estado_cierre === 'cerrado' ? 'cerrado' : 'abierto', cerradoEn: r.cerrado_en ?? undefined, motivoSinFactura: r.motivo_sin_factura ?? undefined, responsableSocioId: r.responsable_socio_id ?? undefined,
   reserva: r.reserva == null ? undefined : Number(r.reserva),
   sinFactura: r.sin_factura ?? undefined,
   lineaNegocio: (r.linea_negocio ?? undefined) as Ingreso['lineaNegocio'],
@@ -255,6 +257,7 @@ const mapSocio = (r: RawSocio): Socio => ({
   fechaIncorporacion: r.fecha_incorporacion ?? undefined,
   activo: r.activo ?? true,
   observaciones: r.observaciones ?? undefined,
+  usuarioId: r.usuario_id ?? undefined,
 });
 
 const mapMovimientoSocio = (r: RawMovimientoSocio): MovimientoSocio => ({
@@ -386,7 +389,7 @@ const mapGastoEvento = (r: RawGastoEvento): GastoEvento => ({
   proveedor: r.proveedor ?? undefined, tipo: (r.tipo ?? undefined) as GastoEvento['tipo'],
   pagadoPor: (r.pagado_por ?? undefined) as GastoEvento['pagadoPor'],
   metodoPago: (r.metodo_pago ?? undefined) as GastoEvento['metodoPago'],
-  socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined,
+  socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined, sinIva: r.sin_iva ?? false,
 });
 
 const mapPagoEvento = (r: RawPagoEvento): PagoEvento => ({
@@ -448,7 +451,7 @@ const toDbIngreso = (i: Ingreso): RawIngreso => ({
   metodo_pago_reserva_2: i.metodoPagoReserva2 ?? null,
   reserva_2_incluye_iva: i.reserva2IncluyeIva ?? null,
   cuenta_reserva: i.cuentaReserva ?? null, cuenta_reserva_2: i.cuentaReserva2 ?? null, cuenta_pago: i.cuentaPago ?? null,
-  estado_cierre: i.estadoCierre ?? 'abierto', cerrado_en: i.cerradoEn ?? null, motivo_sin_factura: i.motivoSinFactura ?? null,
+  estado_cierre: i.estadoCierre ?? 'abierto', cerrado_en: i.cerradoEn ?? null, motivo_sin_factura: i.motivoSinFactura ?? null, responsable_socio_id: i.responsableSocioId ?? null,
   reserva: i.reserva ?? null, sin_factura: i.sinFactura ?? null,
   linea_negocio: i.lineaNegocio ?? null,
   tiene_reserva: i.tieneReserva ?? null,
@@ -485,6 +488,7 @@ const toDbSocio = (s: Socio): RawSocio => ({
   fecha_incorporacion: s.fechaIncorporacion ?? null,
   activo: s.activo ?? true,
   observaciones: s.observaciones ?? null,
+  usuario_id: s.usuarioId ?? null,
 });
 
 const toDbMovimientoSocio = (m: MovimientoSocio): RawMovimientoSocio => ({
@@ -588,7 +592,7 @@ const toDbGastoEvento = (g: GastoEvento): RawGastoEvento => ({
   factura_recibida: g.facturaRecibida ?? false, numero_factura: g.numeroFactura ?? null,
   estado_pago: g.estadoPago ?? null, proveedor: g.proveedor ?? null,
   tipo: g.tipo ?? null, pagado_por: g.pagadoPor ?? null, metodo_pago: g.metodoPago ?? null,
-  socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null,
+  socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null, sin_iva: g.sinIva ?? false,
 });
 
 const toDbPagoEvento  = (p: PagoEvento): RawPagoEvento => ({

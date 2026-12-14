@@ -2,7 +2,8 @@ import {BUSINESS_LINES} from '../../config/businessLines';
 import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
-import { faltasParaCerrar, estaCerrado } from '../../lib/cierreEvento';
+import { faltasParaCerrar, faltasDetalladas, estaCerrado, clasificarCierre, type Falta } from '../../lib/cierreEvento';
+import { sociosMontada } from '../../lib/sociosTrabajo';
 import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
 import { sinCapital } from '../../lib/aportaciones';
 import {lineaDeIngreso} from '../../lib/contabilidad';
@@ -381,10 +382,33 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const invoiceFromIncome=(i:Ingreso)=>navigate(BUSINESS_LINES[lineaDeIngreso(i)].routeBase+'/generar-facturas?ingreso='+encodeURIComponent(i.id));
   const esEventos = area === 'montada' && !filterLinea;
   const facturasEvento = useFacturasPorEvento();
-  const [cierreBloqueado, setCierreBloqueado] = useState<{ i: Ingreso; faltas: string[] } | null>(null);
+  const [cierreBloqueado, setCierreBloqueado] = useState<{ i: Ingreso; faltas: Falta[] } | null>(null);
+  const [bloque, setBloque] = useState<ReturnType<typeof clasificarCierre> | null>(null);
+  const [cerrandoBloque, setCerrandoBloque] = useState(false);
+  const socios = useStore((s) => s.socios);
+  const nFacturas = (id: string) => facturasEvento.emitidas(id).length;
+  /** Lleva a donde se arregla lo que falta. */
+  const irAFalta = (i: Ingreso, f: Falta) => {
+    setCierreBloqueado(null); setDetailId(null);
+    if (f.campo === 'gastos' && f.gastoId) { navigate(`/lineas/montada-sound/gastos-eventos?abrir=${encodeURIComponent(f.gastoId)}`); return; }
+    if (f.campo === 'factura' && !i.sinFactura) { navigate('/lineas/montada-sound/vincular-facturas'); return; }
+    openEdit(i);
+    window.setTimeout(() => { const el = document.getElementById(`campo-${f.campo}`); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); (el?.querySelector('input, select, textarea, button') as HTMLElement | null)?.focus({ preventScroll: true }); }, 350);
+  };
+  const cerrarEnBloque = async () => {
+    if (!bloque) return;
+    setCerrandoBloque(true);
+    for (const i of bloque.listos) await updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() });
+    setCerrandoBloque(false);
+    setBloque({ listos: [], noListos: bloque.noListos });
+  };
+  const abrirBloque = () => {
+    const limite = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    setBloque(clasificarCierre(ingresosLinea.filter((i) => i.fechaEvento && i.fechaEvento.slice(0, 10) < limite && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto'), allGastosEvento, nFacturas));
+  };
   const cierreFor = conSublineas ? (i: Ingreso) => ({ cerrado: estaCerrado(i), faltas: faltasParaCerrar(i, allGastosEvento, facturasEvento.emitidas(i.id).length) }) : undefined;
   const cerrarEvento = (i: Ingreso) => {
-    const faltas = faltasParaCerrar(i, allGastosEvento, facturasEvento.emitidas(i.id).length);
+    const faltas = faltasDetalladas(i, allGastosEvento, facturasEvento.emitidas(i.id).length);
     if (faltas.length) { setCierreBloqueado({ i, faltas }); return; }
     showConfirm(`¿Cerrar «${i.concepto}»? Quedará marcado como cerrado; podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); });
   };
@@ -406,6 +430,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
             Suplidos por cobrar <span className={`num ${totalSuplidosPendientes > 0 ? 'text-[#c26a00]' : ''}`}>{fmt(totalSuplidosPendientes)}</span>
           </button>
         )}
+        {conSublineas && canEdit() && <Btn onClick={abrirBloque}>Cerrar en bloque</Btn>}
         {canCreate() && (
           <Btn variant="primary" onClick={openNew}><Plus size={16} strokeWidth={2.4} />{esEventos ? 'Nuevo evento' : 'Nuevo ingreso'}</Btn>
         )}
@@ -466,7 +491,9 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               />}
           {cierreBloqueado && <Modal isOpen onClose={() => setCierreBloqueado(null)} title="Todavía no se puede cerrar" size="sm">
             <p className="text-[14px] mb-2"><b>{cierreBloqueado.i.concepto}</b> necesita:</p>
-            <ul className="list-disc pl-5 text-[14px] space-y-1">{cierreBloqueado.faltas.map((f) => <li key={f}>{f}</li>)}</ul>
+            <ul className="space-y-1.5">{cierreBloqueado.faltas.map((f) => <li key={f.texto}>
+              <button type="button" className="w-full text-left rounded-lg px-3 py-2 bg-black/[.04] hover:bg-black/[.07] text-[14px]" onClick={() => irAFalta(cierreBloqueado.i, f)}>{f.texto} <span className="text-ink-3">→ {f.campo === 'gastos' ? 'abrir el gasto' : f.campo === 'factura' ? (cierreBloqueado.i.sinFactura ? 'poner el motivo' : 'vincular la factura') : f.campo === 'cobros' ? 'ir a los cobros' : 'ir al importe'}</span></button>
+            </li>)}</ul>
             <div className="flex gap-3 pt-4">
               <Button variant="secondary" onClick={() => setCierreBloqueado(null)} className="flex-1">Entendido</Button>
               {canEdit() && <Button variant="primary" onClick={() => { const i = cierreBloqueado.i; setCierreBloqueado(null); openEdit(i); }} className="flex-1">Editar evento</Button>}
@@ -475,7 +502,24 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
         </>
       )}
 
-      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso,allGastosEvento,facturasEvento.emitidas(detailIngreso.id).length):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
+      {bloque && <Modal isOpen onClose={() => !cerrandoBloque && setBloque(null)} title="Cerrar en bloque · eventos de hace más de 30 días" size="lg">
+        <div className="space-y-4 text-[14px]">
+          <p><b>{bloque.listos.length}</b> se pueden cerrar ya · <b>{bloque.noListos.length}</b> todavía no.</p>
+          {bloque.listos.length > 0 && <div>
+            <ul className="max-h-48 overflow-y-auto space-y-1">{bloque.listos.map((i) => <li key={i.id}>✓ {i.fechaEvento} · {i.concepto}</li>)}</ul>
+            <div className="mt-3"><Button variant="primary" disabled={cerrandoBloque} onClick={() => void cerrarEnBloque()}>{cerrandoBloque ? 'Cerrando…' : `Cerrar estos ${bloque.listos.length}`}</Button></div>
+          </div>}
+          {bloque.noListos.length > 0 && <div>
+            <p className="font-semibold mb-1">No se pueden cerrar todavía</p>
+            <ul className="max-h-80 overflow-y-auto space-y-2">{bloque.noListos.map(({ ingreso: i }) => {
+              const fs = faltasDetalladas(i, allGastosEvento, nFacturas(i.id));
+              return <li key={i.id} className="rounded-lg bg-black/[.03] px-3 py-2"><b>{i.fechaEvento} · {i.concepto}</b>
+                <div className="flex flex-wrap gap-1.5 mt-1">{fs.map((f) => <button key={f.texto} type="button" className="text-[12.5px] rounded-full px-2.5 py-1 bg-white border border-black/10 hover:bg-black/[.04]" onClick={() => { setBloque(null); irAFalta(i, f); }}>{f.texto} →</button>)}</div></li>;
+            })}</ul>
+          </div>}
+        </div>
+      </Modal>}
+      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso,allGastosEvento,facturasEvento.emitidas(detailIngreso.id).length):undefined} onCerrar={conSublineas&&canEdit()&&!estaCerrado(detailIngreso)?()=>cerrarEvento(detailIngreso):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
       {/* Modal edición */}
       <Modal isOpen={showModal} onClose={closeModal} title={editing ? 'Editar evento' : esEventos ? 'Nuevo evento' : 'Nuevo ingreso'} size="lg">
         <FormGroup title="Evento">
@@ -488,6 +532,12 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Fecha del evento">
             <input type="date" value={form.fechaEvento ?? ''} onChange={(e) => setField('fechaEvento', e.target.value)} className="input-form" />
           </Field>
+          {permLinea === 'montada_sound' && <Field label="Responsable" hint="Socio que lo lleva: recibe los recordatorios para cerrarlo">
+            <select className="input-form" value={form.responsableSocioId ?? ''} onChange={(e) => setField('responsableSocioId', e.target.value || undefined)}>
+              <option value="">Sin asignar</option>
+              {sociosMontada(socios).map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+            </select>
+          </Field>}
           <div className="field field-wide">
             <span className="field-label">Tipo de evento</span>
             {isRealMadrid ? (
@@ -514,7 +564,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           )}
         </FormGroup>
 
-        <FormGroup title="Importe">
+        <div id="campo-importe"><FormGroup title="Importe">
           <Field label="Base imponible">
             <input type="number" inputMode="decimal" step="0.01" value={form.baseImponible ?? 0} onChange={(e) => setField('baseImponible', parseFloat(e.target.value) || 0)} className="input-form num" />
           </Field>
@@ -528,7 +578,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </Field>
         </FormGroup>
 
-        <FormGroup title="Cobro">
+        </div>
+        <div id="campo-cobros"><FormGroup title="Cobro">
           <Field label="Estado del pago">
             <select value={form.estadoPago} onChange={(e) => setField('estadoPago', e.target.value)} className="input-form">
               {(ESTADOS_FORM.includes(form.estadoPago as PaymentStatus) ? ESTADOS_FORM : [form.estadoPago as PaymentStatus, ...ESTADOS_FORM]).map((st) => <option key={st} value={st}>{ESTADO_LABEL[st] ?? st}</option>)}
@@ -625,7 +676,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
 
         </FormGroup>
 
-        <FormGroup title="Factura">
+        </div>
+        <div id="campo-factura"><FormGroup title="Factura">
           <div className="field field-wide">
             <Chips
               label="Factura"
@@ -659,7 +711,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Notas" wide>
             <textarea value={form.notas ?? ''} onChange={(e) => setField('notas', e.target.value)} rows={2} className="input-form resize-none" />
           </Field>
-        </FormGroup>
+        </FormGroup></div>
 
         <div className="sheet-actions">
           <Btn variant="secondary" size="lg" onClick={closeModal}>Cancelar</Btn>
