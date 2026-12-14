@@ -82,7 +82,7 @@ export const MontadaSoundResumen = () => {
       <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
 
       <div className="dash-wrap"><div className="dash">
-        {avisos.length > 0 && <Widget className="d-12" title={`Avisos · ${avisos.length}`} delay={0.01}><ListaAvisos avisos={avisos} max={3} /></Widget>}
+        {avisos.length > 0 && <details className="widget p-5 sm:p-6"><summary className="widget-title cursor-pointer select-none">Avisos · {avisos.length} <span className="text-ink-3 font-normal text-[13px]">(pulsa para verlos)</span></summary><div className="mt-4"><ListaAvisos avisos={avisos} max={3} /></div></details>}
         <Widget className="d-6" title="Gastos por categoría" delay={0.02}>
           <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2 mb-4"><Money value={m.generales + m.costeEventos} /></p>
           <DotMatrix rows={m.categorias} />

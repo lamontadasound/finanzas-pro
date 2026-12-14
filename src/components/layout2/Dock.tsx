@@ -7,7 +7,7 @@ interface DockItem { to: string; label: string; icon: typeof LayoutDashboard; en
 
 // Ruta de "resumen" de cada línea — usada para el acceso rápido del Dock.
 const RESUMEN_ROUTE: Record<LineaId, string> = {
-  montada_sound: '/lineas/montada-sound/resumen',
+  montada_sound: '/lineas/montada-sound/panel',
   dj: '/lineas/dj/resumen',
   real_madrid: '/lineas/real-madrid/resumen',
   montada_installations: '/lineas/installations/resumen',

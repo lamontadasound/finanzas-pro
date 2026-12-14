@@ -85,7 +85,7 @@ const ProfileMenu = () => {
 };
 
 /** Campana: avisos de La Montada y cobros con 30 días o más del resto de líneas. */
-const AvisosCobro = () => {
+const AvisosCobro = ({ space }: { space: Space }) => {
   const lineas = useAuthStore((s) => s.lineasVisibles());
   const ingresos = useStore((s) => s.ingresos);
   const avisos = useAvisosMontada();
@@ -99,8 +99,11 @@ const AvisosCobro = () => {
     return () => { document.removeEventListener('mousedown', fuera); document.removeEventListener('keydown', esc); };
   }, [abierto]);
   // Las otras líneas siguen avisando de cobros con 30 días o más.
-  const otros = ingresos.filter((i) => lineaDeIngreso(i) !== 'montada_sound' && lineas.includes(lineaDeIngreso(i)) && ['pendiente', 'parcial'].includes(i.estadoPago) && diasPendienteDe(i) >= 30).length;
-  const n = avisos.length + otros;
+  // Dentro de una línea, solo sus avisos; en Mi espacio y Contabilidad, los de todas.
+  const linea = space.linea;
+  const verMontada = !linea || linea === 'montada_sound';
+  const otros = ingresos.filter((i) => lineaDeIngreso(i) !== 'montada_sound' && lineas.includes(lineaDeIngreso(i)) && (!linea || lineaDeIngreso(i) === linea) && ['pendiente', 'parcial'].includes(i.estadoPago) && diasPendienteDe(i) >= 30).length;
+  const n = (verMontada ? avisos.length : 0) + otros;
   return (
     <div className="relative" ref={ref}>
       <button type="button" className="round-btn" aria-label={`${n} avisos`} aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>
@@ -112,8 +115,9 @@ const AvisosCobro = () => {
           <motion.div role="dialog" aria-label="Avisos" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.98 }} transition={{ duration: 0.16 }}
             className="popover absolute right-0 mt-2 w-[min(380px,calc(100vw-32px))] max-h-[70vh] overflow-y-auto p-4 z-50" style={{ transformOrigin: 'top right' }}>
             <p className="font-semibold text-[15px] mb-3">Avisos</p>
-            {useAuthStore.getState().canViewLinea('montada_sound') && <ListaAvisos avisos={avisos} max={3} onIr={() => setAbierto(false)} />}
-            {otros > 0 && <Link to="/contabilidad/pagos" onClick={() => setAbierto(false)} className="block mt-4 text-[13.5px] underline">{otros} cobros de otras líneas con más de 30 días</Link>}
+            {verMontada && useAuthStore.getState().canViewLinea('montada_sound') && <ListaAvisos avisos={avisos} max={3} onIr={() => setAbierto(false)} />}
+            {otros > 0 && <Link to="/contabilidad/pagos" onClick={() => setAbierto(false)} className="block mt-4 text-[13.5px] underline">{otros} cobros con más de 30 días{linea ? '' : ' en otras líneas'}</Link>}
+            {!verMontada && otros === 0 && <p className="text-[13.5px] text-ink-3">Todo en orden: no hay avisos.</p>}
           </motion.div>
         )}
       </AnimatePresence>
@@ -164,7 +168,7 @@ export const TopBar = ({ space }: { space: Space }) => {
         )}
 
         <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-          <AvisosCobro />
+          <AvisosCobro space={space} />
           <ProfileMenu />
         </div>
       </div>

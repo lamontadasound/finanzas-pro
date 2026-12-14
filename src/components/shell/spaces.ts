@@ -2,7 +2,7 @@ import {
   TrendingUp, CalendarDays,
   AudioLines, Disc3, Crown, House, Calculator, Settings2,
   LayoutGrid, ArrowDownLeft, Receipt, Contact, FileText, Signature,
-  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, ArrowLeftRight,
+  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, ArrowLeftRight, Gauge,
 } from 'lucide-react';
 import type { LineaId } from '../../config/businessLines';
 import type { ModuloId } from '../../types';
@@ -50,8 +50,9 @@ export const SPACES: Space[] = [
   {
     id: 'montada', label: 'La Montada', icon: AudioLines, linea: 'montada_sound',
     tint: { from: '#d99a00', to: '#ffcc33', glow: '#ffd75e', ink: '#1d1d1f' },
-    home: `${montada}/resumen`, prefixes: [montada, '/montada/'],
+    home: `${montada}/panel`, prefixes: [montada, '/montada/'],
     items: [
+      { to: `${montada}/panel`, label: 'Panel', icon: Gauge },
       { to: `${montada}/resumen`, label: 'Resumen', icon: LayoutGrid },
       { to: `${montada}/eventos`, label: 'Eventos', icon: CalendarDays, alsoActive: [`${montada}/calendario`] },
       { to: `${montada}/ingresos`, label: 'Ingresos', icon: ArrowDownLeft },
