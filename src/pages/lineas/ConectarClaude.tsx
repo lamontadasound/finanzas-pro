@@ -10,6 +10,37 @@ const URL_MCP = `${window.location.origin}/api/mcp`;
 const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String(e.message) : 'No se pudo completar.');
 
+type Paso = { nombre: string; ok: boolean; detalle: string };
+
+/** Llama al conector como lo haría Claude, pero con la sesión de la app. */
+async function probarConector(): Promise<Paso[]> {
+  const { data } = await supabase.auth.getSession();
+  const jwt = data.session?.access_token;
+  if (!jwt) return [{ nombre: 'Sesión', ok: false, detalle: 'No hay sesión en la app: vuelve a entrar.' }];
+  let id = 0;
+  const rpc = async (method: string, params?: unknown) => {
+    const r = await fetch(URL_MCP, { method: 'POST', headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Mcp-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
+    const texto = await r.text();
+    let j: { result?: unknown; error?: { message?: string } };
+    try { j = JSON.parse(texto); } catch { throw new Error(`HTTP ${r.status}: ${texto.slice(0, 200) || 'respuesta vacía'}`); }
+    if (!r.ok || j.error) throw new Error(j.error?.message ?? `HTTP ${r.status}: ${texto.slice(0, 200)}`);
+    return j.result as Record<string, unknown>;
+  };
+  const pasos: Paso[] = [];
+  const paso = async (nombre: string, f: () => Promise<string>) => {
+    try { pasos.push({ nombre, ok: true, detalle: await f() }); return true; } catch (e) { pasos.push({ nombre, ok: false, detalle: errorTexto(e) }); return false; }
+  };
+  if (!await paso('initialize', async () => { const r = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'prueba-finanzas-pro', version: '1' } }); return `Protocolo ${String(r.protocolVersion)} · ${String((r.serverInfo as { name?: string })?.name ?? '')}`; })) return pasos;
+  if (!await paso('tools/list', async () => `${((await rpc('tools/list')).tools as unknown[]).length} herramientas`)) return pasos;
+  await paso('get_overview', async () => {
+    const r = await rpc('tools/call', { name: 'get_overview', arguments: {} }) as { isError?: boolean; content?: { text?: string }[] };
+    const t = r.content?.[0]?.text ?? '';
+    if (r.isError) throw new Error(t || 'La herramienta devolvió un error.');
+    return t.length > 160 ? `${t.slice(0, 160)}…` : t;
+  });
+  return pasos;
+}
+
 interface Token { id: string; tipo: 'oauth' | 'personal'; nombre: string; created_at: string; expira: string; ultimo_uso: string | null; revocado_en: string | null }
 interface Cambio { id: string; user_id: string; via: string; herramienta: string; entidad: string; entidad_id: string | null; antes: unknown; despues: unknown; created_at: string }
 
@@ -23,6 +54,11 @@ export function ConectarClaude() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copiado, setCopiado] = useState('');
+  const [faltan, setFaltan] = useState<string[]>([]);
+  const [prueba, setPrueba] = useState<Paso[] | null>(null);
+  const [probando, setProbando] = useState(false);
+  useEffect(() => { void fetch(`${URL_MCP}?ruta=estado`).then((r) => r.json()).then((j: { faltan?: string[] }) => setFaltan(j.faltan ?? [])).catch(() => setFaltan([])); }, []);
+  const probar = async () => { setProbando(true); setPrueba(null); try { setPrueba(await probarConector()); } finally { setProbando(false); } };
 
   const cargar = async () => { const { data, error: e } = await supabase.rpc('mcp_mis_tokens'); if (e) setError(e.message); else setTokens((data ?? []) as Token[]); };
   useEffect(() => { void cargar(); }, []);
@@ -50,6 +86,22 @@ export function ConectarClaude() {
       {error && <p className="text-danger-600 text-[14px] mb-3" role="alert">{error}</p>}
       {vista === 'historial' ? <Historial /> : (
         <div className="grid gap-4">
+          {faltan.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-[14px] text-amber-900" role="alert">
+              <b>Servidor MCP mal configurado: falta {faltan.join(' y ')}.</b> Claude no podrá terminar de conectar hasta que se añada en Vercel (Settings → Environment Variables, en Production) y se vuelva a desplegar.
+              {faltan.includes('SUPABASE_LEGACY_JWT_SECRET') && <> El valor está en Supabase → Project Settings → JWT Keys → «Legacy JWT Secret».</>}
+            </div>
+          )}
+          <Widget title="Probar conexión">
+            <p className="text-[14px] text-ink-2">Llama al conector como lo hace Claude (initialize, lista de herramientas y get_overview) con tu usuario.</p>
+            <div className="mt-3"><Btn type="button" onClick={() => void probar()} disabled={probando}>{probando ? 'Probando…' : 'Probar conexión'}</Btn></div>
+            {prueba && (
+              <ul className="mt-3 space-y-1.5 text-[14px]">
+                {prueba.map((p) => <li key={p.nombre} className="flex gap-2 items-start"><Pill tone={p.ok ? 'positive' : 'negative'}>{p.ok ? 'OK' : 'Error'}</Pill><span><b>{p.nombre}</b> · <span className="break-all">{p.detalle}</span></span></li>)}
+                {prueba.every((p) => p.ok) && faltan.length > 0 && <li className="text-amber-800">La prueba usa tu sesión de la app; Claude seguirá fallando hasta que se añada {faltan.join(' y ')}.</li>}
+              </ul>
+            )}
+          </Widget>
           <Widget title="Dirección del conector">
             <div className="flex flex-wrap items-center gap-2">
               <code className="px-3 py-2 rounded-lg bg-black/5 text-[14px] break-all">{URL_MCP}</code>

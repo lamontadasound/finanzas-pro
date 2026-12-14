@@ -63450,23 +63450,44 @@ function servidor(ctx) {
   });
   return s;
 }
+var faltan = (cfg) => [...cfg.supabase ? [] : ["SUPABASE_URL / SUPABASE_ANON_KEY"], ...cfg.jwt ? [] : ["SUPABASE_LEGACY_JWT_SECRET"]];
+async function errorRpc(req, res, que) {
+  let id = null;
+  try {
+    const b = await cuerpo(req);
+    id = (Array.isArray(b) ? b[0]?.id : b?.id) ?? null;
+  } catch {
+  }
+  return json3(res, 200, { jsonrpc: "2.0", id, error: { code: -32603, message: `Servidor MCP mal configurado: falta ${que.join(" y ")} en Vercel (Settings \u2192 Environment Variables) y volver a desplegar.` } });
+}
+function estado(res) {
+  const cfg = configurado();
+  return json3(res, 200, { ok: cfg.supabase && cfg.jwt, faltan: faltan(cfg) });
+}
 async function mcp(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return void res.writeHead(204).end();
   const o = origen(req);
   const noAutorizado = (msg) => json3(res, 401, { error: "invalid_token", error_description: msg }, { "WWW-Authenticate": `Bearer resource_metadata="${o}/.well-known/oauth-protected-resource"` });
   const cfg = configurado();
-  if (!cfg.supabase) return json3(res, 503, { error: "Faltan las variables de Supabase en Vercel." });
   const auth = req.headers.authorization ?? "";
   const tk = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+  if (!cfg.supabase) return errorRpc(req, res, faltan(cfg));
   if (!tk) return noAutorizado("Falta el token. Conecta desde Claude o usa un token personal de \xABConectar con Claude\xBB.");
-  const { data, error: error51 } = await anonimo().rpc("mcp_resolver_token", { p_token: tk });
-  if (error51 || !data) return noAutorizado("Token no v\xE1lido, caducado o revocado.");
-  const u = data;
-  if (u.limite_superado) return json3(res, 429, { error: "Demasiadas llamadas: m\xE1ximo 120 por minuto. Espera un momento." }, { "Retry-After": "60" });
-  if (!cfg.jwt) return json3(res, 503, { error: "Falta SUPABASE_LEGACY_JWT_SECRET en Vercel (Settings \u2192 Environment Variables)." });
   if (req.method !== "POST") return json3(res, 405, { error: "Usa POST (servidor MCP sin sesi\xF3n)." }, { Allow: "POST, OPTIONS" });
-  const ctx = { db: clienteDeUsuario(sesionDeUsuario(u.user_id, u.email)), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
+  let ctx;
+  if (tk.split(".").length === 3) {
+    const { data: g, error: eg } = await anonimo().auth.getUser(tk);
+    if (eg || !g.user) return noAutorizado("Sesi\xF3n de la app no v\xE1lida o caducada. Vuelve a entrar.");
+    ctx = { db: clienteDeUsuario(tk), usuario: { id: g.user.id, nombre: g.user.user_metadata?.nombre ?? g.user.email ?? "", email: g.user.email ?? "" }, hoy: hoyISO() };
+  } else {
+    const { data, error: error51 } = await anonimo().rpc("mcp_resolver_token", { p_token: tk });
+    if (error51 || !data) return noAutorizado("Token no v\xE1lido, caducado o revocado.");
+    const u = data;
+    if (u.limite_superado) return json3(res, 429, { error: "Demasiadas llamadas: m\xE1ximo 120 por minuto. Espera un momento." }, { "Retry-After": "60" });
+    if (!cfg.jwt) return errorRpc(req, res, faltan(cfg));
+    ctx = { db: clienteDeUsuario(sesionDeUsuario(u.user_id, u.email)), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
+  }
   const s = servidor(ctx);
   const t = new StreamableHTTPServerTransport({ sessionIdGenerator: void 0, enableJsonResponse: true });
   res.on("close", () => {
@@ -63483,6 +63504,10 @@ async function handler(req, res) {
     if (ruta === "register") return await registrar(req, res);
     if (ruta === "as") return metadatosServidor(req, res);
     if (ruta === "pr") return metadatosRecurso(req, res);
+    if (ruta === "estado") {
+      cors(res);
+      return estado(res);
+    }
     return await mcp(req, res);
   } catch (e) {
     console.error("conector", e);

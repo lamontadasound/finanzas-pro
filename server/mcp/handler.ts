@@ -32,23 +32,46 @@ export function servidor(ctx: Contexto) {
   return s;
 }
 
+const faltan = (cfg: ReturnType<typeof configurado>) => [...(cfg.supabase ? [] : ['SUPABASE_URL / SUPABASE_ANON_KEY']), ...(cfg.jwt ? [] : ['SUPABASE_LEGACY_JWT_SECRET'])];
+
+/** Error JSON-RPC válido (en vez de un 503 suelto) cuando el servidor está mal configurado. */
+async function errorRpc(req: Peticion, res: ServerResponse, que: string[]) {
+  let id: unknown = null;
+  try { const b = await cuerpo(req) as { id?: unknown } | { id?: unknown }[]; id = (Array.isArray(b) ? b[0]?.id : b?.id) ?? null; } catch { /* sin cuerpo */ }
+  return json(res, 200, { jsonrpc: '2.0', id, error: { code: -32603, message: `Servidor MCP mal configurado: falta ${que.join(' y ')} en Vercel (Settings → Environment Variables) y volver a desplegar.` } });
+}
+
+/** Estado de la configuración, sin valores: lo usa la página «Conectar con Claude». */
+function estado(res: ServerResponse) {
+  const cfg = configurado();
+  return json(res, 200, { ok: cfg.supabase && cfg.jwt, faltan: faltan(cfg) });
+}
+
 async function mcp(req: Peticion, res: ServerResponse) {
   cors(res);
   if (req.method === 'OPTIONS') return void res.writeHead(204).end();
   const o = origen(req);
   const noAutorizado = (msg: string) => json(res, 401, { error: 'invalid_token', error_description: msg }, { 'WWW-Authenticate': `Bearer resource_metadata="${o}/.well-known/oauth-protected-resource"` });
   const cfg = configurado();
-  if (!cfg.supabase) return json(res, 503, { error: 'Faltan las variables de Supabase en Vercel.' });
   const auth = req.headers.authorization ?? '';
   const tk = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  if (!cfg.supabase) return errorRpc(req, res, faltan(cfg));
   if (!tk) return noAutorizado('Falta el token. Conecta desde Claude o usa un token personal de «Conectar con Claude».');
-  const { data, error } = await anonimo().rpc('mcp_resolver_token', { p_token: tk });
-  if (error || !data) return noAutorizado('Token no válido, caducado o revocado.');
-  const u = data as { user_id: string; email: string; nombre: string; limite_superado: boolean };
-  if (u.limite_superado) return json(res, 429, { error: 'Demasiadas llamadas: máximo 120 por minuto. Espera un momento.' }, { 'Retry-After': '60' });
-  if (!cfg.jwt) return json(res, 503, { error: 'Falta SUPABASE_LEGACY_JWT_SECRET en Vercel (Settings → Environment Variables).' });
   if (req.method !== 'POST') return json(res, 405, { error: 'Usa POST (servidor MCP sin sesión).' }, { Allow: 'POST, OPTIONS' });
-  const ctx: Contexto = { db: clienteDeUsuario(sesionDeUsuario(u.user_id, u.email)), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
+  let ctx: Contexto;
+  if (tk.split('.').length === 3) {
+    // Sesión de la propia app (botón «Probar conexión»): Supabase valida el JWT y se usa tal cual, con su RLS.
+    const { data: g, error: eg } = await anonimo().auth.getUser(tk);
+    if (eg || !g.user) return noAutorizado('Sesión de la app no válida o caducada. Vuelve a entrar.');
+    ctx = { db: clienteDeUsuario(tk), usuario: { id: g.user.id, nombre: (g.user.user_metadata?.nombre as string) ?? g.user.email ?? '', email: g.user.email ?? '' }, hoy: hoyISO() };
+  } else {
+    const { data, error } = await anonimo().rpc('mcp_resolver_token', { p_token: tk });
+    if (error || !data) return noAutorizado('Token no válido, caducado o revocado.');
+    const u = data as { user_id: string; email: string; nombre: string; limite_superado: boolean };
+    if (u.limite_superado) return json(res, 429, { error: 'Demasiadas llamadas: máximo 120 por minuto. Espera un momento.' }, { 'Retry-After': '60' });
+    if (!cfg.jwt) return errorRpc(req, res, faltan(cfg));
+    ctx = { db: clienteDeUsuario(sesionDeUsuario(u.user_id, u.email)), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
+  }
   const s = servidor(ctx);
   const t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => { void t.close(); void s.close(); });
@@ -63,6 +86,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
     if (ruta === 'register') return await registrar(req, res);
     if (ruta === 'as') return metadatosServidor(req, res);
     if (ruta === 'pr') return metadatosRecurso(req, res);
+    if (ruta === 'estado') { cors(res); return estado(res); }
     return await mcp(req, res);
   } catch (e) {
     console.error('conector', e);
