@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/build-conector.mjs",
     "lint": "eslint .",
     "test": "vitest run --maxWorkers=2",
     "preview": "vite preview",
     "test:db": "node scripts/test-database.mjs",
-    "activation:build": "node scripts/build-activation.mjs"
+    "activation:build": "node scripts/build-activation.mjs",
+    "build:conector": "node scripts/build-conector.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -48,12 +49,14 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.12.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
     "autoprefixer": "^10.5.0",
+    "esbuild": "0.28.2",
     "eslint": "^10.3.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",

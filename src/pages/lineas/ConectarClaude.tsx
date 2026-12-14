@@ -1,0 +1,191 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { PageHeader, Widget, Btn, Field, Pill } from '../../components/kit';
+import { Button2 } from '../../components/ui2/Button';
+import { supabase } from '../../lib/supabase';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useConfirmStore } from '../../store/useConfirmStore';
+
+const URL_MCP = `${window.location.origin}/api/mcp`;
+const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String(e.message) : 'No se pudo completar.');
+
+interface Token { id: string; tipo: 'oauth' | 'personal'; nombre: string; created_at: string; expira: string; ultimo_uso: string | null; revocado_en: string | null }
+interface Cambio { id: string; user_id: string; via: string; herramienta: string; entidad: string; entidad_id: string | null; antes: unknown; despues: unknown; created_at: string }
+
+/** «Conectar con Claude»: dirección del conector, pasos, tokens personales e Historial de cambios hechos con Claude. */
+export function ConectarClaude() {
+  const confirm = useConfirmStore((s) => s.show);
+  const [vista, setVista] = useState<'conectar' | 'historial'>('conectar');
+  const [tokens, setTokens] = useState<Token[]>([]);
+  const [nuevo, setNuevo] = useState<string | null>(null);
+  const [nombre, setNombre] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [copiado, setCopiado] = useState('');
+
+  const cargar = async () => { const { data, error: e } = await supabase.rpc('mcp_mis_tokens'); if (e) setError(e.message); else setTokens((data ?? []) as Token[]); };
+  useEffect(() => { void cargar(); }, []);
+
+  const copiar = async (texto: string, que: string) => { try { await navigator.clipboard.writeText(texto); setCopiado(que); setTimeout(() => setCopiado(''), 2000); } catch { setError('No se pudo copiar: selecciónalo y cópialo a mano.'); } };
+  const crear = async () => {
+    setBusy(true); setError('');
+    const { data, error: e } = await supabase.rpc('mcp_crear_token_personal', { p_nombre: nombre.trim() || 'Token personal' });
+    setBusy(false);
+    if (e) return setError(errorTexto(e));
+    setNuevo((data as { access_token: string }).access_token); setNombre(''); void cargar();
+  };
+  const revocar = (t: Token) => confirm(`«${t.nombre}» dejará de funcionar al momento. Si es la conexión de Claude, tendrás que volver a conectar.`, () => {
+    void supabase.rpc('mcp_revocar_token', { p_id: t.id }).then(({ error: e }) => { if (e) setError(errorTexto(e)); else void cargar(); });
+  }, { title: 'Revocar acceso', confirmLabel: 'Revocar' });
+
+  const activos = tokens.filter((t) => !t.revocado_en && new Date(t.expira) > new Date());
+  return (
+    <div className="page-stack">
+      <PageHeader title="Conectar con Claude" />
+      <div className="flex gap-2 mb-4">
+        <Btn type="button" variant={vista === 'conectar' ? undefined : 'ghost'} onClick={() => setVista('conectar')}>Conexión</Btn>
+        <Btn type="button" variant={vista === 'historial' ? undefined : 'ghost'} onClick={() => setVista('historial')}>Historial de cambios</Btn>
+      </div>
+      {error && <p className="text-danger-600 text-[14px] mb-3" role="alert">{error}</p>}
+      {vista === 'historial' ? <Historial /> : (
+        <div className="grid gap-4">
+          <Widget title="Dirección del conector">
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="px-3 py-2 rounded-lg bg-black/5 text-[14px] break-all">{URL_MCP}</code>
+              <Btn type="button" variant="ghost" onClick={() => copiar(URL_MCP, 'url')}>{copiado === 'url' ? 'Copiada' : 'Copiar'}</Btn>
+            </div>
+            <ol className="list-decimal pl-5 mt-4 space-y-1.5 text-[14px] text-ink-2">
+              <li>En Claude (web o app de escritorio) abre <b>Ajustes → Conectores → Añadir conector personalizado</b>.</li>
+              <li>Ponle de nombre <b>La Montada</b> y pega la dirección de arriba. Deja vacíos los campos de OAuth.</li>
+              <li>Pulsa <b>Conectar</b>: se abrirá esta app para que des permiso con tu usuario. Claude verá solo La Montada y con tus mismos permisos.</li>
+              <li>En un chat, activa el conector y pide, por ejemplo: «Hazme el resumen semanal de La Montada».</li>
+            </ol>
+            <p className="text-[13px] text-ink-3 mt-3">Claude no borra nada. Antes de guardar un cambio te lo enseña, y todo lo que cambia queda en «Historial de cambios».</p>
+          </Widget>
+
+          <Widget title="Token personal (Claude Code u otros clientes)">
+            <p className="text-[14px] text-ink-2 mb-3">Para clientes que no hacen el inicio de sesión de OAuth. Se usa como cabecera <code>Authorization: Bearer …</code> y dura un año.</p>
+            {nuevo ? (
+              <div className="rounded-xl border border-gold-500/40 bg-gold-50 p-3">
+                <p className="text-[14px] font-medium mb-2">Cópialo ahora: no se volverá a mostrar.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="px-3 py-2 rounded-lg bg-white text-[13px] break-all">{nuevo}</code>
+                  <Btn type="button" variant="ghost" onClick={() => copiar(nuevo, 'token')}>{copiado === 'token' ? 'Copiado' : 'Copiar'}</Btn>
+                  <Btn type="button" variant="ghost" onClick={() => setNuevo(null)}>Hecho</Btn>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field label="Nombre"><input className="input-form" placeholder="p. ej. Claude Code portátil" maxLength={80} value={nombre} onChange={(e) => setNombre(e.target.value)} /></Field>
+                <Button2 onClick={crear} disabled={busy}>{busy ? 'Generando…' : 'Generar token'}</Button2>
+              </div>
+            )}
+          </Widget>
+
+          <Widget title={`Accesos activos (${activos.length})`}>
+            {activos.length === 0 ? <p className="text-ink-3 text-[14px]">Ningún acceso activo.</p> : (
+              <div>{activos.map((t) => (
+                <div key={t.id} className="list-row flex-wrap">
+                  <div className="list-main"><b>{t.nombre}</b><small>{t.tipo === 'oauth' ? 'Conexión de Claude' : 'Token personal'} · creado {fecha(t.created_at)} · último uso {fecha(t.ultimo_uso)} · caduca {fecha(t.expira)}</small></div>
+                  <Pill tone={t.tipo === 'oauth' ? 'positive' : 'info'}>{t.tipo === 'oauth' ? 'Claude' : 'Personal'}</Pill>
+                  <Btn type="button" variant="ghost" onClick={() => revocar(t)}>Revocar</Btn>
+                </div>
+              ))}</div>
+            )}
+          </Widget>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const NOMBRES: Record<string, string> = {
+  create_event: 'Crear evento', update_event: 'Cambiar evento', register_payment: 'Apuntar cobro', close_event: 'Cerrar evento', create_expense: 'Crear gasto', mark_expense_paid: 'Marcar gasto pagado',
+  set_expense_partner: 'Socio del gasto', create_invoice_draft: 'Borrador de factura', link_invoice_to_event: 'Vincular factura', link_invoice_to_capital: 'Factura como capital', create_budget: 'Crear presupuesto',
+  create_lead: 'Crear lead', update_lead: 'Cambiar lead', create_client: 'Crear cliente', add_cash_balance: 'Apuntar saldo', register_partner_movement: 'Movimiento de socio', add_inventory_item: 'Alta de equipo',
+  update_inventory_item: 'Cambiar equipo', dismiss_alert: 'Descartar aviso',
+};
+const resumen = (v: unknown) => { if (v == null) return '—'; if (typeof v !== 'object') return String(v); return Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== null && x !== undefined && typeof x !== 'object').slice(0, 6).map(([k, x]) => `${k.replace(/_/g, ' ')}: ${x}`).join(' · '); };
+
+function Historial() {
+  const usuarios = useAuthStore((s) => s.profile);
+  const [filas, setFilas] = useState<Cambio[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+  const [abierto, setAbierto] = useState<string | null>(null);
+  useEffect(() => {
+    let activo = true;
+    void supabase.from('mcp_auditoria').select('*').order('created_at', { ascending: false }).limit(300).then(({ data, error: e }) => { if (!activo) return; if (e) setError(e.message); else setFilas((data ?? []) as Cambio[]); setCargando(false); });
+    return () => { activo = false; };
+  }, []);
+  const quien = useMemo(() => (id: string) => (id === usuarios?.id ? 'Tú' : 'Otro usuario'), [usuarios]);
+  return (
+    <Widget title="Cambios hechos con Claude">
+      {error && <p className="text-danger-600 text-[14px]" role="alert">{error}</p>}
+      {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : filas.length === 0 ? <p className="text-ink-3 text-[14px]">Todavía no hay cambios hechos con Claude.</p> : (
+        <div>{filas.map((f) => (
+          <div key={f.id} className="list-row flex-wrap cursor-pointer" onClick={() => setAbierto(abierto === f.id ? null : f.id)}>
+            <div className="list-main"><b>{NOMBRES[f.herramienta] ?? f.herramienta}</b><small>{fecha(f.created_at)} · {quien(f.user_id)} vía {f.via} · {f.entidad}{f.entidad_id ? ` ${f.entidad_id}` : ''}</small>
+              {abierto === f.id ? (
+                <div className="grid sm:grid-cols-2 gap-2 mt-2 text-[12px]">
+                  <div><div className="text-ink-3 mb-1">Antes</div><pre className="whitespace-pre-wrap break-all bg-black/5 rounded-lg p-2">{JSON.stringify(f.antes, null, 1) ?? '—'}</pre></div>
+                  <div><div className="text-ink-3 mb-1">Después</div><pre className="whitespace-pre-wrap break-all bg-black/5 rounded-lg p-2">{JSON.stringify(f.despues, null, 1)}</pre></div>
+                </div>
+              ) : <small className="block text-ink-3">{resumen(f.despues)}</small>}
+            </div>
+          </div>
+        ))}</div>
+      )}
+    </Widget>
+  );
+}
+
+/** Pantalla de permiso de OAuth: Claude la abre al conectar; el usuario ya ha iniciado sesión en la app. */
+export function AutorizarClaude() {
+  const [q] = useSearchParams();
+  const perfil = useAuthStore((s) => s.profile);
+  const p = { client_id: q.get('client_id') ?? '', redirect_uri: q.get('redirect_uri') ?? '', state: q.get('state'), challenge: q.get('code_challenge') ?? '', metodo: q.get('code_challenge_method') ?? 'S256', tipo: q.get('response_type') ?? '' };
+  const [cliente, setCliente] = useState<{ nombre: string; redirect_uris: string[] } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    sessionStorage.removeItem('volverTrasLogin');
+    if (p.tipo !== 'code' || !p.client_id || !p.redirect_uri || !p.challenge) { setError('Faltan datos en la petición de Claude. Vuelve a pulsar «Conectar» en Claude.'); return; }
+    if (p.metodo !== 'S256') { setError('Método de seguridad no admitido (se necesita S256).'); return; }
+    void supabase.rpc('mcp_cliente', { p_client_id: p.client_id }).then(({ data, error: e }) => {
+      if (e || !data) return setError('Esta conexión no está registrada. Vuelve a añadir el conector en Claude.');
+      const c = data as { nombre: string; redirect_uris: string[] };
+      if (!c.redirect_uris.includes(p.redirect_uri)) return setError('La dirección de vuelta no coincide con la registrada.');
+      setCliente(c);
+    });
+  }, [p.client_id, p.redirect_uri, p.challenge, p.metodo, p.tipo]);
+  const volver = (params: Record<string, string>) => { const u = new URL(p.redirect_uri); for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v); if (p.state) u.searchParams.set('state', p.state); window.location.assign(u.toString()); };
+  const permitir = async () => {
+    setBusy(true);
+    const { data, error: e } = await supabase.rpc('mcp_crear_codigo', { p_client_id: p.client_id, p_redirect_uri: p.redirect_uri, p_code_challenge: p.challenge });
+    if (e || !data) { setBusy(false); return setError(errorTexto(e)); }
+    volver({ code: String(data) });
+  };
+  return (
+    <div className="page-stack max-w-xl mx-auto">
+      <PageHeader title="Conectar Claude con La Montada" />
+      <Widget title={cliente ? `${cliente.nombre} quiere acceder` : 'Permiso'}>
+        {error ? <p className="text-danger-600 text-[14px]" role="alert">{error}</p> : !cliente ? <p className="text-ink-3 text-[14px]">Comprobando…</p> : (
+          <>
+            <p className="text-[14px] text-ink-2">Con tu usuario <b>{perfil?.nombre ?? perfil?.email}</b>, Claude podrá:</p>
+            <ul className="list-disc pl-5 mt-2 space-y-1 text-[14px] text-ink-2">
+              <li>Ver los datos de <b>La Montada</b> que tú puedes ver (eventos, cobros, gastos, facturas, caja, reparto, CRM, inventario).</li>
+              <li>Crear y cambiar registros con tus mismos permisos, enseñándote antes el cambio. <b>No puede borrar nada.</b></li>
+              <li>Todo lo que cambie quedará en el Historial de «Conectar con Claude», donde puedes revocar el acceso cuando quieras.</li>
+            </ul>
+            <div className="flex gap-2 mt-5">
+              <Button2 onClick={permitir} disabled={busy}>{busy ? 'Conectando…' : 'Permitir'}</Button2>
+              <Btn type="button" variant="ghost" onClick={() => volver({ error: 'access_denied' })}>Cancelar</Btn>
+            </div>
+          </>
+        )}
+      </Widget>
+    </div>
+  );
+}

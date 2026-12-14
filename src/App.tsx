@@ -40,6 +40,8 @@ const SoundContracts=lazy(()=>import('./pages/lineas/SoundContracts').then(m=>({
 const MontadaCaja=lazy(()=>import('./pages/lineas/MontadaCaja').then(m=>({default:m.MontadaCaja})));
 const VincularFacturas=lazy(()=>import('./pages/lineas/VincularFacturas').then(m=>({default:m.VincularFacturas})));
 const MontadaPanel=lazy(()=>import('./pages/lineas/MontadaPanel').then(m=>({default:m.MontadaPanel})));
+const ConectarClaude=lazy(()=>import('./pages/lineas/ConectarClaude').then(m=>({default:m.ConectarClaude})));
+const AutorizarClaude=lazy(()=>import('./pages/lineas/ConectarClaude').then(m=>({default:m.AutorizarClaude})));
 const MontadaMovimientos=lazy(()=>import('./pages/lineas/MontadaMovimientos').then(m=>({default:m.MontadaMovimientos})));
 const GenerateInvoices=lazy(()=>import('./pages/shared/GenerateInvoices').then(m=>({default:m.GenerateInvoices})));
 const SoundCRM = lazy(() => import('./pages/lineas/SoundCRM').then(m => ({default:m.SoundCRM})));
@@ -127,7 +129,11 @@ const RequireAuth = ({ children }: { children: ReactNode }) => {
   const status = useAuthStore((s) => s.status);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   if (status === 'loading') return <LoadingScreen />;
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (!isAuthenticated) {
+    // Al conectar Claude se vuelve a la pantalla de permiso después de iniciar sesión.
+    if (window.location.pathname.startsWith('/conectar-claude/')) sessionStorage.setItem('volverTrasLogin', window.location.pathname + window.location.search);
+    return <Navigate to="/login" replace />;
+  }
   return <DataLoader>{children}</DataLoader>;
 };
 
@@ -167,6 +173,8 @@ export default function App() {
                       <Route path="lineas/montada-sound/caja" element={<RequireLinea linea="montada_sound"><MontadaCaja/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/vincular-facturas" element={<RequireLinea linea="montada_sound"><VincularFacturas/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/panel" element={<RequireLinea linea="montada_sound"><MontadaPanel/></RequireLinea>}/>
+                      <Route path="lineas/montada-sound/conectar-claude" element={<RequireLinea linea="montada_sound"><ConectarClaude/></RequireLinea>}/>
+                      <Route path="conectar-claude/autorizar" element={<RequireLinea linea="montada_sound"><AutorizarClaude/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/movimientos" element={<RequireLinea linea="montada_sound"><MontadaMovimientos/></RequireLinea>}/>
                       <Route path="contabilidad/generar-facturas" element={<Navigate to="/contabilidad/facturas" replace />}/>
                       <Route path="lineas/montada-sound/generar-facturas" element={<RequireLinea linea="montada_sound"><GenerateInvoices linea="montada_sound"/></RequireLinea>}/>

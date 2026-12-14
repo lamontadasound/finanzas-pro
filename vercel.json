@@ -1,5 +1,12 @@
 {
+  "functions": { "api/mcp.js": { "maxDuration": 30 } },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/.well-known/oauth-authorization-server", "destination": "/api/mcp?ruta=as" },
+    { "source": "/.well-known/oauth-authorization-server/(.*)", "destination": "/api/mcp?ruta=as" },
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/mcp?ruta=pr" },
+    { "source": "/.well-known/oauth-protected-resource/(.*)", "destination": "/api/mcp?ruta=pr" },
+    { "source": "/api/oauth-token", "destination": "/api/mcp?ruta=token" },
+    { "source": "/api/oauth-register", "destination": "/api/mcp?ruta=register" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }

@@ -32,7 +32,7 @@ export const Login = () => {
       </div>
     );
   }
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) { const volver = sessionStorage.getItem('volverTrasLogin'); return <Navigate to={volver?.startsWith('/conectar-claude/') ? volver : '/'} replace />; }
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -41,7 +41,9 @@ export const Login = () => {
     if(!supabaseConfigured){setError('Falta conectar la base de datos financiera.');setLoading(false);return;}
     const result = await login(email, password);
     if (result.ok) {
-      navigate('/');
+      const volver = sessionStorage.getItem('volverTrasLogin');
+      sessionStorage.removeItem('volverTrasLogin');
+      navigate(volver?.startsWith('/conectar-claude/') ? volver : '/');
     } else {
       setError(result.error ?? 'Email o contraseña incorrectos.');
       setLoading(false);
