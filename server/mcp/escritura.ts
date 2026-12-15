@@ -12,7 +12,9 @@ import { aplicarCobro } from '../../src/lib/cobros';
 import { faltasDetalladas } from '../../src/lib/cierreEvento';
 import { validarSaldo, toDbSaldo } from '../../src/lib/caja';
 import { nuevoPresupuesto, validarPresupuesto, totalesPresupuesto } from '../../src/lib/presupuestos';
-import { eventoResumen, gastoEventoOut, gastoGeneralOut } from './lectura';
+import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, errorDeLead, errorDePerdida, escritoHoy, reabrir, type MotivoPerdida } from '../../src/lib/crm';
+import type { Lead } from '../../src/lib/soundLeads';
+import { eventoResumen, gastoEventoOut, gastoGeneralOut, leadOut } from './lectura';
 import type { Ingreso, Gasto, GastoEvento, MovimientoSocio, Equipo, Factura, PaymentMethod } from '../../src/types';
 
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -169,20 +171,43 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     });
   });
 
-  reg('create_lead', 'Apunta un contacto nuevo en el CRM (lead).', {
-    nombre: z.string().min(1).max(200), canal: z.string().min(1).max(60).describe('Instagram, Bodas.net, Web, Recomendación…'), fecha: Fecha.optional(), email: z.string().email().optional(), telefono: z.string().max(40).optional(),
-    atiende: z.string().max(80).optional().describe('Persona que lo atiende'), servicio: z.string().max(40).optional(), notas: z.string().max(2000).optional(),
+  // CRM: el Historial y las respuestas nunca llevan datos personales del lead.
+  const PERSONALES = ['nombre', 'email', 'telefono', 'nif', 'direccion', 'notas', 'motivo'];
+  const sinPersonales = (x: Record<string, unknown>) => { const p = Object.keys(x).filter((k) => PERSONALES.includes(k) && x[k]); return { ...Object.fromEntries(Object.entries(x).filter(([k]) => !PERSONALES.includes(k))), ...(p.length && { datos_personales_cambiados: p }) }; };
+  const CamposLead = {
+    canal_otro: z.string().max(60).optional().describe('Solo si el canal es «Otro»'), recomendado_por: z.string().max(120).optional().describe('¿Quién recomendó?'),
+    tipo_evento: z.enum(['alquiler', 'boda', 'corporativo', 'privado', 'otro']).optional(), fecha_evento: Fecha.optional(), zona: z.string().max(120).optional(), invitados: z.number().int().min(0).max(100_000).optional(), presupuesto: Euros.optional().describe('Presupuesto enviado'), notas: z.string().max(2000).optional(),
+  };
+  const aColumnas = (a: any): Partial<Lead> => ({ ...(a.canal !== undefined && { canal: a.canal }), ...(a.canal_otro !== undefined && { canal_otro: a.canal_otro.trim() }), ...(a.recomendado_por !== undefined && { recomendado_por: a.recomendado_por.trim() }), ...(a.servicios !== undefined && { servicios_ofrecidos: [...new Set(a.servicios as string[])] }), ...(a.tipo_evento !== undefined && { servicio: a.tipo_evento }), ...(a.fecha_evento !== undefined && { fecha_evento: a.fecha_evento }), ...(a.zona !== undefined && { zona: a.zona }), ...(a.invitados !== undefined && { invitados: a.invitados }), ...(a.presupuesto !== undefined && { presupuesto_importe: a.presupuesto }), ...(a.notas !== undefined && { notas: a.notas }), ...(a.atiende !== undefined && { contacto: a.atiende }) });
+  const buscarLead = async (d: Datos, id: string) => { const l = (await d.leads()).find((x) => x.id === id || String(x.numero) === id.replace(/^(lead\s*)?#/i, '')); if (!l) throw new Error('Lead no encontrado.'); if (l.anonimizado_en) throw new Error('Este lead ya es anónimo: no se puede cambiar.'); return l; };
+  const cambiarLead = (c: Contexto, h: string, a: any, l: Lead, cambio: Partial<Lead>) => { if (!Object.keys(cambio).length) throw new Error('No has indicado ningún cambio.');
+    const antes = Object.fromEntries(Object.keys(cambio).filter((k) => !PERSONALES.includes(k)).map((k) => [k, l[k as keyof Lead] ?? null]));
+    return escribir(c, h, a, { entidad: 'lead', entidadId: l.id, antes, despues: { lead: `Lead #${l.numero}`, ...sinPersonales(cambio) } }, async () => { await guardar('sound_leads', cambio, l.id); return { actualizado: true, ...leadOut({ ...l, ...cambio }, c.hoy) }; }); };
+  const IdLead = z.string().min(1).describe('id del lead o su número (123)');
+
+  reg('create_lead', 'Apunta un contacto nuevo en el CRM (lead). Son obligatorios quién atiende, el canal y qué pide.', {
+    nombre: z.string().min(1).max(200), atiende: z.enum(PERSONAS_CRM), canal: z.enum(CANALES), servicios: z.array(z.enum(SERVICIOS_PEDIDOS)).min(1).describe('Qué pide el cliente'), fecha: Fecha.optional(), hora: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe('Hora de entrada HH:MM'), email: z.string().email().optional(), telefono: z.string().max(40).optional(), ...CamposLead,
   }, async (a, c) => {
-    const l = { id: crypto.randomUUID(), nombre: a.nombre.trim(), email: a.email ?? '', telefono: a.telefono ?? '', contacto: a.atiende ?? '', nif: '', direccion: '', canal: a.canal.trim(), servicio: a.servicio ?? 'otro', estado: 'pendiente', motivo: '', notas: a.notas ?? '', fecha: a.fecha ?? c.hoy, cierre: null };
-    return escribir(c, 'create_lead', a, { entidad: 'lead', entidadId: l.id, despues: l }, async () => { await c.acceso.insertar('sound_leads', l); return { creado: true, lead: l }; });
+    const l: Lead = { id: crypto.randomUUID(), nombre: a.nombre.trim(), email: a.email ?? '', telefono: a.telefono ?? '', contacto: '', nif: '', direccion: '', canal: '', servicio: 'otro', estado: 'pendiente', motivo: '', notas: '', fecha: a.fecha ?? c.hoy, hora_entrada: a.hora ?? null, cierre: null, ...aColumnas(a) };
+    const mal = errorDeLead(l); if (mal) throw new Error(mal);
+    return escribir(c, 'create_lead', a, { entidad: 'lead', entidadId: l.id, despues: sinPersonales(l as unknown as Record<string, unknown>) }, async () => { const r = await c.acceso.insertar('sound_leads', l as unknown as Record<string, unknown>, 'id,numero'); return { creado: true, ...leadOut({ ...l, numero: r.numero as number }, c.hoy) }; });
   });
-  reg('update_lead', 'Cambia el estado o los datos de un lead (estado: pendiente, convertido, no_convertido; si no se convierte, indica el motivo).', {
-    id: z.string(), estado: z.enum(['pendiente', 'convertido', 'no_convertido']).optional(), motivo: z.string().max(300).optional(), notas: z.string().max(2000).optional(), atiende: z.string().max(80).optional(), precio_acordado: Euros.optional(),
+  reg('update_lead', 'Cambia los datos o el estado de un lead. Para marcarlo como perdido (no_convertido) hay que indicar motivo_perdida.', {
+    id: IdLead, estado: z.enum(['pendiente', 'convertido', 'no_convertido']).optional(), motivo_perdida: z.enum(Object.keys(MOTIVOS) as [MotivoPerdida, ...MotivoPerdida[]]).optional().describe(Object.entries(MOTIVOS).map(([k, v]) => `${k} = ${v}`).join('; ')), motivo_texto: z.string().max(300).optional().describe('Obligatorio si el motivo es «otro»'),
+    atiende: z.enum(PERSONAS_CRM).optional(), canal: z.enum(CANALES).optional(), servicios: z.array(z.enum(SERVICIOS_PEDIDOS)).min(1).optional(), precio_acordado: Euros.optional(), ...CamposLead,
   }, async (a, c, d) => {
-    const l = (await d.leads()).find((x) => x.id === a.id); if (!l) throw new Error('Lead no encontrado.');
-    if (a.estado === 'no_convertido' && !(a.motivo ?? l.motivo)) throw new Error('Indica el motivo de no conversión.');
-    const cambio: Record<string, unknown> = { ...(a.estado && { estado: a.estado, cierre: a.estado === 'pendiente' ? null : l.cierre ?? c.hoy }), ...(a.motivo !== undefined && { motivo: a.motivo }), ...(a.notas !== undefined && { notas: a.notas }), ...(a.atiende !== undefined && { contacto: a.atiende }), ...(a.precio_acordado !== undefined && { precio_acordado: a.precio_acordado }) };
-    return escribir(c, 'update_lead', a, { entidad: 'lead', entidadId: a.id, antes: Object.fromEntries(Object.keys(cambio).map((k) => [k, l[k] ?? null])), despues: cambio }, async () => { await guardar('sound_leads', cambio, a.id); return { actualizado: true }; });
+    const l = await buscarLead(d, a.id), estado = a.estado ?? l.estado;
+    if (a.motivo_perdida && estado !== 'no_convertido') throw new Error('El motivo de pérdida solo se pone al marcarlo como perdido.');
+    const motivo = a.motivo_perdida ?? l.motivo_perdida, texto = a.motivo_texto ?? l.motivo;
+    if (estado === 'no_convertido' && (a.estado || a.motivo_perdida)) { const mal = errorDePerdida(motivo, texto); if (mal) throw new Error(mal); }
+    if (a.canal === 'Otro' && !(a.canal_otro ?? l.canal_otro)?.trim()) throw new Error('Escribe cuál es el canal.');
+    return cambiarLead(c, 'update_lead', a, l, { ...aColumnas(a), ...(a.precio_acordado !== undefined && { precio_acordado: a.precio_acordado }),
+      ...(estado === 'no_convertido' && { ...(a.motivo_perdida && { motivo_perdida: a.motivo_perdida }), ...(a.motivo_texto !== undefined && { motivo: a.motivo_texto }) }),
+      ...(a.estado && a.estado !== l.estado && (a.estado === 'pendiente' ? reabrir(c.hoy) : { estado: a.estado, cierre: c.hoy, ...(a.estado === 'convertido' && { motivo: '', motivo_perdida: null }) })) });
+  });
+  reg('log_lead_contact', 'Botón «Escrito hoy»: apunta que hoy se ha escrito a un lead pendiente y reinicia los 7 días del aviso.', { id: IdLead }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id); if (l.estado !== 'pendiente') throw new Error('Ese lead ya está cerrado.');
+    return cambiarLead(c, 'log_lead_contact', a, l, escritoHoy(l, c.hoy, new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })));
   });
   reg('create_client', 'Crea un cliente en la Base de datos de La Montada.', { nombre: z.string().min(1).max(200) }, async (a, c) =>
     escribir(c, 'create_client', a, { entidad: 'cliente', despues: { nombre: a.nombre } }, async () => { const id = await c.acceso.crearCliente(a.nombre); return { creado: true, id, aviso: 'Completa sus datos en Base de datos.' }; }));

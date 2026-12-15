@@ -172,6 +172,7 @@ const NOMBRES: Record<string, string> = {
   set_expense_partner: 'Socio del gasto', create_invoice_draft: 'Borrador de factura', link_invoice_to_event: 'Vincular factura', link_invoice_to_capital: 'Factura como capital', create_budget: 'Crear presupuesto',
   create_lead: 'Crear lead', update_lead: 'Cambiar lead', create_client: 'Crear cliente', update_client: 'Rellenar ficha de cliente', add_cash_balance: 'Apuntar saldo', register_partner_movement: 'Movimiento de socio', add_inventory_item: 'Alta de equipo',
   update_inventory_item: 'Cambiar equipo', dismiss_alert: 'Descartar aviso',
+  delete_lead: 'Borrar lead', log_lead_contact: 'Lead: escrito hoy', crm_aviso: 'Aviso: volver a escribir', crm_ghosting: 'Lead perdido por ghosting', crm_preaviso_borrado: 'Aviso: se borran sus datos', crm_borrar_datos: 'Datos personales borrados', crm_migracion: 'CRM: paso a las listas nuevas',
 };
 const resumen = (v: unknown) => { if (v == null) return '—'; if (typeof v !== 'object') return String(v); return Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== null && x !== undefined && typeof x !== 'object').slice(0, 6).map(([k, x]) => `${k.replace(/_/g, ' ')}: ${x}`).join(' · '); };
 
@@ -186,11 +187,11 @@ function Historial() {
     void supabase.from('mcp_auditoria').select('*').order('created_at', { ascending: false }).limit(300).then(({ data, error: e }) => { if (!activo) return; if (e) setError(e.message); else setFilas((data ?? []) as Cambio[]); setCargando(false); });
     return () => { activo = false; };
   }, []);
-  const quien = useMemo(() => (id: string) => (id === usuarios?.id ? 'Tú' : 'Otro usuario'), [usuarios]);
+  const quien = useMemo(() => (id: string) => (!id ? 'La app' : id === usuarios?.id ? 'Tú' : 'Otro usuario'), [usuarios]);
   return (
-    <Widget title="Cambios hechos con Claude">
+    <Widget title="Cambios">
       {error && <p className="text-danger-600 text-[14px]" role="alert">{error}</p>}
-      {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : filas.length === 0 ? <p className="text-ink-3 text-[14px]">Todavía no hay cambios hechos con Claude.</p> : (
+      {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : filas.length === 0 ? <p className="text-ink-3 text-[14px]">Todavía no hay cambios.</p> : (
         <div>{filas.map((f) => (
           <div key={f.id} className="list-row flex-wrap cursor-pointer" onClick={() => setAbierto(abierto === f.id ? null : f.id)}>
             <div className="list-main"><b>{NOMBRES[f.herramienta] ?? f.herramienta}</b><small>{fecha(f.created_at)} · {quien(f.user_id)} vía {f.via} · {f.entidad}{f.entidad_id ? ` ${f.entidad_id}` : ''}</small>

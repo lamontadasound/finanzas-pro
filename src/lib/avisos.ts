@@ -5,11 +5,15 @@ import { pendienteDe } from './contabilidad';
 import { cobrosDeIngreso } from './cobros';
 import { estaCerrado } from './cierreEvento';
 import { diasEntre } from './caja';
+import { diasSinEscribir, fechaBorrado, nombreLead, seBorraPronto, tocaEscribir } from './crm';
+import type { Lead } from './soundLeads';
 
-export type TipoAviso = 'cobro_vencido' | 'gasto_pendiente' | 'importe_cero' | 'cobro_fecha' | 'evento_abierto' | 'factura_diferencia';
+export type TipoAviso = 'cobro_vencido' | 'gasto_pendiente' | 'importe_cero' | 'cobro_fecha' | 'evento_abierto' | 'factura_diferencia' | 'lead_volver' | 'lead_borrado';
 export interface Aviso { tipo: TipoAviso; id: string; titulo: string; detalle: string; dias?: number; importe?: number; ruta: string }
 
 export const TITULOS_AVISO: Record<TipoAviso, string> = {
+  lead_volver: 'Volver a escribir',
+  lead_borrado: 'Leads cuyos datos se borran pronto',
   cobro_vencido: 'Cobros vencidos',
   gasto_pendiente: 'Gastos pendientes de pago (más de 15 días)',
   importe_cero: 'Eventos con importe 0',
@@ -58,3 +62,13 @@ export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastos
 
 export const agruparAvisos = (as: Aviso[]) =>
   (Object.keys(TITULOS_AVISO) as TipoAviso[]).map((t) => ({ tipo: t, titulo: TITULOS_AVISO[t], avisos: as.filter((a) => a.tipo === t) })).filter((g) => g.avisos.length);
+
+/** Avisos del CRM. Con `persona`, solo los suyos; sin ella, todos. */
+export function avisosLeads(leads: Lead[], hoy: string, inicio: string | null, ruta: string, persona?: string): Aviso[] {
+  return leads.filter((l) => !persona || l.contacto === persona).flatMap((l): Aviso[] => {
+    const quien = l.contacto ? `atiende ${l.contacto}` : 'sin asignar', d = diasSinEscribir(l, hoy);
+    if (tocaEscribir(l, hoy)) return [{ tipo: 'lead_volver', id: l.id, titulo: `Volver a escribir a ${nombreLead(l)}`, detalle: `${dias(d)} sin escribirle · ${quien}`, dias: d, ruta: `${ruta}?vista=volver` }];
+    if (seBorraPronto(l, hoy, inicio)) return [{ tipo: 'lead_borrado', id: l.id, titulo: nombreLead(l), detalle: `Sus datos personales se borran el ${fechaBorrado(l, inicio)} · ${quien}`, ruta }];
+    return [];
+  }).sort((a, b) => (b.dias ?? 0) - (a.dias ?? 0));
+}

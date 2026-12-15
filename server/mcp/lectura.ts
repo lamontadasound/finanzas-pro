@@ -10,6 +10,8 @@ import { estadoCaja, diasEntre } from '../../src/lib/caja';
 import { calcularReparto, trimestre, trimestreDe, porcentajesVigentes } from '../../src/lib/repartoTrimestre';
 import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos, totalesMov } from '../../src/lib/movimientos';
 import { faltasDetalladas, estaCerrado } from '../../src/lib/cierreEvento';
+import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, diasSinEscribir, metricasCRM, respuesta, tocaEscribir, type GrupoCRM } from '../../src/lib/crm';
+import type { Lead } from '../../src/lib/soundLeads';
 import { calcularAvisos } from '../../src/lib/avisos';
 import { sinCapital, ingresosDeCapital } from '../../src/lib/aportaciones';
 import { soundResults, soundResultsDeSublinea, soundTrimestres } from '../../src/lib/resultados';
@@ -76,13 +78,22 @@ export async function panel(ctx: Contexto, d: Datos) {
   };
 }
 
+/** Un lead para Claude: nunca lleva nombre, teléfono, correo, NIF ni comentarios. */
+export const leadOut = (l: Lead, hoy: string) => ({
+  id: l.id, lead: `Lead #${l.numero}`, canal: l.canal === 'Otro' ? `Otro: ${l.canal_otro ?? ''}` : l.canal || null, recomendado_por: l.recomendado_por || null, entrada: l.fecha, hora_entrada: l.hora_entrada?.slice(0, 5) ?? null,
+  servicios: l.servicios_ofrecidos ?? [], tipo_evento: l.servicio, fecha_evento: l.fecha_evento ?? null, zona: l.zona || null, invitados: l.invitados ?? null, presupuesto: l.presupuesto_importe ?? null, precio_acordado: l.precio_acordado ?? null,
+  atiende: l.contacto || null, primera_respuesta: l.primer_contacto ?? null, primera_respuesta_horas: respuesta(l)?.horas ?? null, ultimo_contacto: l.ultimo_contacto ?? null, seguimientos: l.seguimientos ?? 0,
+  dias_sin_escribir: l.estado === 'pendiente' ? diasSinEscribir(l, hoy) : null, estado: l.estado === 'no_convertido' ? 'perdido' : l.estado, motivo_perdida: l.motivo_perdida ? MOTIVOS[l.motivo_perdida] : null, anonimo: !!l.anonimizado_en,
+});
+
 export async function avisosActivos(ctx: Contexto, d: Datos) {
   const ingresos = await eventosNegocio(d);
   const ids = new Set(ingresos.map((i) => i.id));
   const [gastos, gEv, fs, en, descartados] = await Promise.all([d.gastos(), d.gastosEvento(), d.facturas(), d.enlaces(), d.descartados()]);
   const facturasDe = (id: string) => { const s = new Set(en.filter((e) => e.ingreso_id === id).map((e) => e.factura_id)); return fs.filter((f) => (f.ingresoId === id || s.has(f.id)) && f.tipo === 'emitida' && f.estado !== 'borrador' && f.estado !== 'anulada'); };
   const m = '/lineas/montada-sound';
-  return calcularAvisos({ ingresos, gastos, gastosEvento: gEv.filter((g) => ids.has(g.ingresoId)), hoy: ctx.hoy, facturasDe, rutaEventos: `${m}/eventos`, rutaGastos: `${m}/gastos`, rutaGastosEvento: `${m}/gastos-eventos`, rutaPagos: `${m}/pagos` })
+  const deLeads = (await d.leads()).filter((l) => tocaEscribir(l, ctx.hoy)).map((l) => ({ tipo: 'lead_volver' as const, id: l.id, titulo: `Volver a escribir a Lead #${l.numero}`, detalle: `${diasSinEscribir(l, ctx.hoy)} días sin escribirle · ${l.contacto || 'sin asignar'}`, dias: diasSinEscribir(l, ctx.hoy), importe: undefined }));
+  return [...deLeads, ...calcularAvisos({ ingresos, gastos, gastosEvento: gEv.filter((g) => ids.has(g.ingresoId)), hoy: ctx.hoy, facturasDe, rutaEventos: `${m}/eventos`, rutaGastos: `${m}/gastos`, rutaGastosEvento: `${m}/gastos-eventos`, rutaPagos: `${m}/pagos` })]
     .map((a) => ({ id: `${a.tipo}:${a.id}`, tipo: a.tipo, titulo: a.titulo, detalle: a.detalle, dias: a.dias ?? null, importe: a.importe ?? null }))
     .filter((a) => !descartados.has(a.id));
 }
@@ -202,12 +213,16 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
     return ok({ ...c, eventos: ing.filter((i) => (i.cliente ?? '').toLowerCase().trim() === nombre).map(eventoResumen), facturas: fs.filter((f) => (f.cliente ?? '').toLowerCase().trim() === nombre).map((f) => ({ id: f.id, numero: f.numero, fecha: f.fecha, estado: f.estado, ...importe(f.baseImponible, f.importeIVA, f.total) })) });
   });
 
-  reg('list_leads', 'Contactos del CRM (leads) con estado, canal, quién lo atiende y fechas.', { estado: z.string().optional().describe('pendiente, convertido, no_convertido…'), canal: z.string().optional(), atiende: z.string().optional().describe('Persona que lo atiende'), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
-    async (a, _c, d) => ok(paginar((await d.leads()).filter((l: any) => (!a.estado || l.estado === a.estado) && contiene(l.canal, a.canal) && contiene(l.contacto, a.atiende) && enRango(l.fecha, a.desde, a.hasta)).sort((x: any, y: any) => String(y.fecha).localeCompare(String(x.fecha))), a.limit, a.cursor)));
-  reg('get_crm_stats', 'Conversión del CRM por canal y por persona que atiende en un periodo. El coste por canal no está disponible (la app no lo registra).', { desde: Fecha.optional(), hasta: Fecha.optional() }, async (a, _c, d) => {
-    const ls = (await d.leads()).filter((l: any) => enRango(l.fecha, a.desde, a.hasta)) as any[];
-    const grupo = (k: (l: any) => string) => [...ls.reduce((m, l) => { const g = m.get(k(l)) ?? { total: 0, convertidos: 0, importe: 0 }; g.total++; if (l.estado === 'convertido') { g.convertidos++; g.importe += Number(l.precio_acordado) || 0; } m.set(k(l), g); return m; }, new Map<string, { total: number; convertidos: number; importe: number }>())].map(([clave, g]) => ({ clave, ...g, importe: r2(g.importe), conversion_pct: g.total ? Math.round((g.convertidos / g.total) * 1000) / 10 : 0 }));
-    return ok({ total: ls.length, convertidos: ls.filter((l) => l.estado === 'convertido').length, por_canal: grupo((l) => l.canal || 'Sin canal'), quien_cierra: grupo((l) => (l.contacto || 'Sin asignar').trim()), coste_por_canal: 'no disponible' });
+  reg('list_leads', 'Leads del CRM SIN datos personales (aparecen como «Lead #123»): canal, quién recomendó, fechas, servicios pedidos, evento, zona, invitados, importes, responsable, seguimientos, estado y motivo de pérdida.', { estado: z.enum(['pendiente', 'convertido', 'no_convertido']).optional().describe('no_convertido = Perdido'), canal: z.enum(CANALES).optional(), servicio: z.enum(SERVICIOS_PEDIDOS).optional(), atiende: z.enum(PERSONAS_CRM).optional(), sin_asignar: z.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
+    async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor)));
+  reg('list_followups', 'Avisos de «Volver a escribir»: leads pendientes con 7 días o más sin escribirles, por responsable, sin datos personales.', { atiende: z.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
+    const ls = (await d.leads()).filter((l) => tocaEscribir(l, c.hoy) && (!a.atiende || l.contacto === a.atiende)).map((l) => leadOut(l, c.hoy)).sort((x, y) => (y.dias_sin_escribir ?? 0) - (x.dias_sin_escribir ?? 0));
+    return ok({ total: ls.length, por_persona: ls.reduce<Record<string, number>>((m, l) => { const k = l.atiende ?? 'Sin asignar'; m[k] = (m[k] ?? 0) + 1; return m; }, {}), leads: ls });
+  });
+  reg('get_crm_stats', 'Métricas del CRM en un periodo, contando los leads ya anónimos: leads por canal y mes; conversión por canal, servicio, persona y tiempo de primera respuesta (en horas); quién recomienda; motivos de pérdida; presupuesto medio ganado y perdido.', { desde: Fecha.optional(), hasta: Fecha.optional() }, async (a, _c, d) => {
+    const m = metricasCRM((await d.leads()).filter((l) => enRango(l.fecha, a.desde, a.hasta)));
+    const g = (x: GrupoCRM) => ({ clave: x.clave, leads: x.total, convertidos: x.convertidos, perdidos: x.perdidos, pendientes: x.pendientes, conversion_pct: x.conversion, importe_ganado: x.importe, importe_medio: x.importeMedio, primera_respuesta_horas: x.respuestaHoras });
+    return ok({ total: g(m.total), por_canal: m.canales.map(g), por_servicio: m.servicios.map(g), quien_cierra: m.personas.map(g), por_tiempo_de_respuesta: m.porRespuesta.map(g), quien_recomienda: m.recomendadores.map(g), leads_por_canal_y_mes: m.canalPorMes, motivos_de_perdida: m.motivos, presupuesto_medio: m.presupuestoMedio });
   });
 
   reg('get_cash', 'Caja: último saldo de cada cuenta, total y fecha del último apunte. Avisa de las cuentas sin actualizar en más de 7 días.', {}, async (_a, c, d) => { const e = estadoCaja(await d.cuentas(), await d.saldos(), c.hoy); return ok({ total: e.total, banco: e.banco, efectivo: e.efectivo, ultimo_apunte: e.ultimoApunte ?? null, cuentas: e.filas.map((f) => ({ id: f.cuenta.id, cuenta: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias: f.dias, sin_actualizar: f.desactualizada })) }); });
@@ -265,12 +280,13 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
       clientes: cl.filter((c) => contiene(`${(c.cliente as any)?.nombre} ${(c.cliente as any)?.email ?? ''}`, q)).slice(0, 15).map((c) => ({ id: c.cliente_id, nombre: (c.cliente as any)?.nombre })),
       facturas: fs.filter((f) => contiene(`${f.numero} ${f.cliente} ${f.concepto}`, q)).slice(0, 15).map((f) => ({ id: f.id, numero: f.numero, cliente: f.cliente, fecha: f.fecha, total: f.total })),
       gastos: [...g.map(gastoGeneralOut), ...ge.map(gastoEventoOut)].filter((x) => contiene(`${x.concepto} ${x.proveedor ?? ''}`, q)).slice(0, 15),
-      leads: ls.filter((l: any) => contiene(`${l.nombre} ${l.email ?? ''} ${l.notas ?? ''}`, q)).slice(0, 15).map((l: any) => ({ id: l.id, nombre: l.nombre, estado: l.estado, fecha: l.fecha })),
+      // Se puede buscar por el nombre, pero el resultado no lleva datos personales.
+      leads: ls.filter((l) => contiene(`${l.nombre} ${l.email} ${l.recomendado_por ?? ''} lead #${l.numero}`, q)).slice(0, 15).map((l) => leadOut(l, _c.hoy)),
     });
   });
 
-  reg('list_alerts', 'Avisos activos (cobros vencidos, gastos pendientes de más de 15 días, eventos a 0 €, cobros sin fecha o futuros, eventos sin cerrar, facturado distinto del evento). Los descartados con dismiss_alert no salen.', {}, async (_a, c, d) => ok(await avisosActivos(c, d)));
-  reg('list_tasks', 'Tareas de seguimiento.', { responsable: z.string().optional(), vencidas: z.boolean().optional() }, async () => noDisponible('la app todavía no tiene tareas. Usa list_alerts (eventos sin cerrar) y list_leads (siguiente contacto).'));
+  reg('list_alerts', 'Avisos activos (cobros vencidos, gastos pendientes de más de 15 días, eventos a 0 €, cobros sin fecha o futuros, eventos sin cerrar, facturado distinto del evento, leads a los que volver a escribir). Los descartados con dismiss_alert no salen.', {}, async (_a, c, d) => ok(await avisosActivos(c, d)));
+  reg('list_tasks', 'Tareas de seguimiento.', { responsable: z.string().optional(), vencidas: z.boolean().optional() }, async () => noDisponible('la app todavía no tiene tareas. Usa list_alerts (eventos sin cerrar) y list_followups (leads a los que volver a escribir).'));
   reg('list_attachments', 'Documentos adjuntos de un evento, gasto o factura.', { tipo: z.enum(['evento', 'gasto', 'cobro', 'factura', 'socio']), id: z.string() }, async (a, c) => {
     const tipo = a.tipo === 'evento' || a.tipo === 'cobro' ? 'ingreso' : a.tipo;
     return ok(await c.acceso.documentos(tipo, a.id));

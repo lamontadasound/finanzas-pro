@@ -1,5 +1,6 @@
 {
-  "functions": { "api/mcp.js": { "maxDuration": 30 } },
+  "functions": { "api/mcp.js": { "maxDuration": 30 }, "api/crm.js": { "maxDuration": 60 } },
+  "crons": [{ "path": "/api/crm", "schedule": "0 7 * * *" }],
   "rewrites": [
     { "source": "/.well-known/oauth-authorization-server", "destination": "/api/mcp?ruta=as" },
     { "source": "/.well-known/oauth-authorization-server/(.*)", "destination": "/api/mcp?ruta=as" },

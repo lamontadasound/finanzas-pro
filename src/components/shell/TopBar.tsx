@@ -106,7 +106,9 @@ const AvisosCobro = ({ space }: { space: Space }) => {
   const linea = space.linea;
   const verMontada = !linea || linea === 'montada_sound';
   const otros = ingresos.filter((i) => lineaDeIngreso(i) !== 'montada_sound' && lineas.includes(lineaDeIngreso(i)) && (!linea || lineaDeIngreso(i) === linea) && ['pendiente', 'parcial'].includes(i.estadoPago) && diasPendienteDe(i) >= 30).length;
-  const n = (verMontada ? avisos.length + recordatorios.length : 0) + otros;
+  // Los leads a los que volver a escribir cuentan como un solo aviso.
+  const deLeads = avisos.filter((a) => a.tipo === 'lead_volver').length;
+  const n = (verMontada ? avisos.length - Math.max(0, deLeads - 1) + recordatorios.length : 0) + otros;
   return (
     <div className="relative" ref={ref}>
       <button type="button" className="round-btn" aria-label={`${n} avisos`} aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>

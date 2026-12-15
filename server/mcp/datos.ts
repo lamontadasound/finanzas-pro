@@ -1,5 +1,6 @@
 // Carga de datos de La Montada con los permisos del usuario (ver acceso.ts)
 // y utilidades comunes de las herramientas.
+import type { Lead } from '../../src/lib/soundLeads';
 import type { Acceso } from './acceso';
 import { mapIngreso, mapGasto, mapGastoEvento, mapFactura, mapSocio, mapMovimientoSocio, mapEquipo } from '../../src/lib/dbMap';
 import { lineaDeIngreso, lineaDeGasto, lineaDeFactura } from '../../src/lib/contabilidad';
@@ -31,7 +32,7 @@ export class Datos {
   colchon = () => this.una('colchon', async () => Number((await this.acceso.leer('ajustes_linea', 'valor', { clave: 'colchon_caja' }))[0]?.valor ?? 5000) || 5000);
   enlaces = () => this.una('enlaces', async () => this.acceso.leer<{ factura_id: string; ingreso_id: string }>('factura_eventos', 'factura_id,ingreso_id'));
   equipo = () => this.una('equipo', async () => (await this.acceso.leer('equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
-  leads = () => this.una('leads', async () => this.acceso.leer<Record<string, unknown>>('sound_leads', '*', { eliminado: false }));
+  leads = () => this.una('leads', async () => (await this.acceso.leer<Lead>('sound_leads', '*', { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? '', canal: l.canal ?? '' })));
   presupuestos = () => this.una('presupuestos', async () => this.acceso.leer<Record<string, unknown>>('presupuestos', 'id,numero,linea_negocio,contenido,revision'));
   contratos = () => this.una('contratos', async () => this.acceso.leer<Record<string, unknown>>('sound_contracts'));
   clientes = () => this.una('clientes', async () => this.acceso.leer<Record<string, unknown>>('crm_sound_clientes', '*,cliente:clientes(*)', { eliminado_en: null, carpeta_cliente: true }));
