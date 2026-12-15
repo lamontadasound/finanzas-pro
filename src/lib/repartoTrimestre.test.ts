@@ -68,6 +68,19 @@ describe('reparto del trimestre', () => {
     expect(r.retirado).toEqual({ principal: 1000, casino: 1300, instalaciones: 0, sin: 1500 });
     expect(r.porTrimestre.map((q) => q.retirado)).toEqual([1000, 1300, 1500, 0]);
   });
+  it('en 2026 todo va a la deuda y desde 2027 solo se reparte lo que sobra de pagarla', () => {
+    const base = { generales: [], gastosEvento: [], socios: S, porcentajes: pcts, saldoCaja: 50000, colchon: 0,
+      ingresos: [ing('a', 'Boda', '2026-11-10', 10000), ing('b', 'Boda', '2027-02-10', 3000), ing('c', 'Boda', '2027-05-10', 4000)],
+      movimientos: [{ id: 'x', socioId: 'r', tipo: 'reparto_beneficio_cobrado', fecha: '2026-11-15', cantidad: 1000, concepto: 'Reparto' }] as MovimientoSocio[] };
+    const a26 = calcularAnio({ ...base, year: 2026, deuda: 5000 });
+    expect([a26.beneficio, a26.aDeuda, a26.totales.tocaTotal, a26.totales.retiradoTotal, a26.totales.pendiente, a26.deudaRestante]).toEqual([10000, 10000, 0, 1000, 0, 5000]);
+    const t1 = calcularReparto({ ...base, year: 2027, q: 1, deuda: 5000 }), t2 = calcularReparto({ ...base, year: 2027, q: 2, deuda: 5000 });
+    expect([t1.repartible, t1.deudaRestante, t1.pendienteTotal]).toEqual([0, 2000, 0]);
+    expect([t2.repartible, t2.aDeuda, t2.deudaRestante]).toEqual([2000, 2000, 0]);
+    expect(Object.fromEntries(t2.filas.map((f) => [f.socio.nombre, f.pendiente]))).toEqual({ Julia: 1000, Rodrigo: 400, Edu: 400, Marco: 200 });
+    expect(calcularAnio({ ...base, year: 2027, deuda: 5000 }).totales.tocaTotal).toBe(2000);
+    expect(calcularReparto({ ...base, year: 2027, q: 2, deuda: null }).pendienteTotal).toBe(0); // sin indicar la deuda no se reparte
+  });
   it('sin saldo en caja no se puede repartir', () => {
     const r = calcularReparto({ year: 2026, q: 4, ingresos: [ing('a', 'Boda', '2026-10-10', 1000)], generales: [], gastosEvento: [], socios: S, porcentajes: pcts, movimientos: [], saldoCaja: null, colchon: 5000 });
     expect([r.maximo, r.cabe]).toEqual([0, false]);

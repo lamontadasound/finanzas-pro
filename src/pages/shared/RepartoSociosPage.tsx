@@ -13,7 +13,7 @@ import { resolveLinea } from '../../config/resolveLinea';
 import { uid } from '../../utils/helpers';
 import { useDatosReparto } from '../../hooks/useDatosReparto';
 import { SUBLINEAS, labelSublinea, type SublineaId } from '../../lib/sublineas';
-import { asignacionesDe, calcularAnio, trimestreDe, type AsignacionReparto, type ClaveRetirado } from '../../lib/repartoTrimestre';
+import { ANIO_SIN_REPARTO, asignacionesDe, calcularAnio, trimestreDe, type AsignacionReparto, type ClaveRetirado } from '../../lib/repartoTrimestre';
 import type { MovimientoSocio, MovimientoSocioTipo } from '../../types';
 
 const euro = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -35,6 +35,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
   const [year, setYear] = useState(today.getFullYear());
   const [vista, setVista] = useState<'anual' | 'trimestre'>('anual');
   const [showHistory, setShowHistory] = useState(false);
+  const [editDeuda, setEditDeuda] = useState<string | null>(null);
   const [form, setForm] = useState<Form | null>(null); const [editing, setEditing] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const start = `${year}-01-01`, end = `${year}-12-31`;
   const inPeriod = (date: string) => date >= start && date <= end;
@@ -46,10 +47,10 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
 
   // Mismo cálculo que la vista del trimestre: la suma de los cuatro trimestres.
   const anual = useMemo(() => calcularAnio({
-    year, socios, porcentajes: datos.porcentajes, colchon: datos.colchon, saldoCaja: datos.saldoCaja, asignaciones: datos.asignaciones,
+    year, socios, porcentajes: datos.porcentajes, colchon: datos.colchon, saldoCaja: datos.saldoCaja, asignaciones: datos.asignaciones, deuda: sound ? datos.deuda : undefined,
     ingresos: sinCapital(store.ingresos.filter((i) => resolveLinea(i) === linea), store.movimientosSocios),
     generales: store.gastos.filter((g) => resolveLinea(g) === linea), gastosEvento: store.gastosEvento, movimientos: movements,
-  }), [year, socios, datos.porcentajes, datos.colchon, datos.saldoCaja, datos.asignaciones, store.ingresos, store.gastos, store.gastosEvento, movements, store.movimientosSocios, linea]);
+  }), [year, socios, datos.porcentajes, datos.colchon, datos.saldoCaja, datos.asignaciones, datos.deuda, sound, store.ingresos, store.gastos, store.gastosEvento, movements, store.movimientosSocios, linea]);
 
   // Solo las columnas con algo que mostrar (Audiovisual siempre).
   const cols = COLUMNAS.filter((c) => c.id === 'principal' || Math.abs(anual.totales.retirado[c.id] ?? 0) > 0.004 || (c.id !== 'sin' && Math.abs(anual.totales.toca[c.id as SublineaId] ?? 0) > 0.004));
@@ -116,6 +117,13 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar el movimiento.'); } finally { setBusy(false); }
   };
 
+  const guardarDeuda = async () => {
+    const v = Number((editDeuda ?? '').replace(',', '.'));
+    if (editDeuda?.trim() === '' || !Number.isFinite(v) || v < 0) { setError('Escribe un importe de 0 € o más.'); return; }
+    setBusy(true); setError('');
+    try { await datos.guardarDeuda(r2(v)); setEditDeuda(null); } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la deuda.'); } finally { setBusy(false); }
+  };
+
   const selector = sound && <Segmented id="reparto-vista" value={vista} onChange={setVista} options={[{ value: 'anual' as const, label: 'Movimientos del año' }, { value: 'trimestre' as const, label: 'Reparto del trimestre' }]} />;
   if (sound && vista === 'trimestre') return <div className="space-y-6"><PageHeader title="Reparto" />{selector}{datos.cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : <RepartoTrimestre datos={datos} />}</div>;
 
@@ -124,7 +132,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     <td className="num text-right px-2 py-2 align-top">
       {toca !== null && <span className="block">{euro(toca)}</span>}
       <small className="block text-ink-3">ret. {euro(ret)}</small>
-      <small className={`block font-medium ${(toca ?? 0) - ret < 0 ? 'text-[#c0392b]' : ''}`}>pend. {euro(r2((toca ?? 0) - ret))}</small>
+      {!anual.sinReparto && <small className={`block font-medium ${(toca ?? 0) - ret < 0 ? 'text-[#c0392b]' : ''}`}>pend. {euro(r2((toca ?? 0) - ret))}</small>}
     </td>
   );
 
@@ -137,11 +145,25 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
       <p className="text-4xl font-semibold mt-2">{euro(anual.beneficio)}</p>
       <p className="text-sm opacity-75 mt-2">{anual.trimestres.map((q) => `T${q.q} ${euro(q.beneficio)}`).join(' · ')}</p>
       <div className="flex flex-wrap gap-6 mt-5 text-sm">
+        {anual.aDeuda !== 0 && <span>Para la deuda: <b>{euro(anual.aDeuda)}</b></span>}
         <span>Le toca a los socios: <b>{euro(t.tocaTotal)}</b></span>
         <span>Retirado: <b>{euro(t.retiradoTotal)}</b></span>
         <span>Pendiente de repartir: <b>{euro(t.pendiente)}</b></span>
       </div>
     </section>
+    {sound && year >= ANIO_SIN_REPARTO && <section className="widget p-5" aria-label="Deuda de la empresa">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="font-semibold">Deuda de la empresa</h2>
+          <p className="text-2xl font-semibold mt-1">{anual.deudaRestante === null ? 'Sin indicar' : euro(anual.deudaRestante)}</p>
+          <p className="text-sm text-gray-500 mt-1">{anual.sinReparto ? `En ${year} no hay reparto: el beneficio paga la inversión. Desde 2027 se reparte entre los cuatro socios, cuando la deuda llegue a cero.` : anual.deudaRestante === null ? 'Hasta que se indique la deuda no se reparte nada.' : anual.deudaRestante > 0 ? 'El beneficio va a la deuda hasta que llegue a cero.' : 'Deuda pagada: lo que sobra se reparte entre los socios.'}</p></div>
+        {auth.canEditLinea(linea) && editDeuda === null && <Button size="sm" variant="secondary" onClick={() => { setError(''); setEditDeuda(datos.deuda === null ? '' : String(datos.deuda)); }}>{datos.deuda === null ? 'Indicar deuda' : 'Cambiar'}</Button>}
+      </div>
+      {editDeuda !== null && <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void guardarDeuda(); }}>
+        <label className="text-sm">Deuda que queda al cerrar 2026 (€)<input autoFocus inputMode="decimal" className="input-form mt-1" value={editDeuda} onChange={(e) => setEditDeuda(e.target.value)} /></label>
+        <Button type="submit" disabled={busy}>Guardar</Button><Button type="button" variant="secondary" disabled={busy} onClick={() => setEditDeuda(null)}>Cancelar</Button>
+        {error && <p role="alert" className="w-full text-sm text-red-600">{error}</p>}
+      </form>}
+    </section>}
     <p className="text-sm text-gray-500">Beneficio = ingresos sin IVA de los eventos del año − sus gastos (en la fecha del evento) − gastos generales del año. Es el mismo criterio que en Resultados, Panel y la vista del trimestre. «Pendiente» es lo que le toca a cada socio menos lo que ha retirado, contando también lo retirado de más.</p>
 
     {sound && <section className="widget p-5">
@@ -153,7 +175,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
             {anual.filas.map((f) => (
               <tr key={f.socio.id} className="border-t border-black/5">
                 <td className="py-2 px-2 font-medium align-top">{f.socio.nombre}
-                  <small className="block font-normal text-ink-3">acumulado {f.porTrimestre.map((q) => `T${q.q} ${euro(q.acumulado)}`).join(' · ')}</small>
+                  {!anual.sinReparto && <small className="block font-normal text-ink-3">acumulado {f.porTrimestre.map((q) => `T${q.q} ${euro(q.acumulado)}`).join(' · ')}</small>}
                 </td>
                 {cols.map((c) => celda(c.id === 'sin' ? null : f.toca[c.id as SublineaId], f.retirado[c.id]))}
                 <td className="num text-right px-2 py-2 align-top font-semibold"><span className="block">{euro(f.tocaTotal)}</span><small className="block text-ink-3 font-normal">ret. {euro(f.retiradoTotal)}</small><small className={`block ${f.pendiente < 0 ? 'text-[#c0392b]' : ''}`}>{f.pendiente < 0 ? `retirado de más ${euro(-f.pendiente)}` : `pend. ${euro(f.pendiente)}`}</small></td>
@@ -175,7 +197,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
     <div className="grid md:grid-cols-3 gap-4">{active.map((s) => {
       const f = anual.filas.find((x) => x.socio.id === s.id); const c = capitalDe(s.id);
       return <section key={s.id} className="widget p-5 space-y-4"><h2 className="font-semibold text-lg">{s.nombre}</h2>
-        <div><p className="text-xs text-gray-500">Retirado en repartos de {year}</p><p className="text-3xl font-semibold mt-1">{euro(f?.retiradoTotal ?? 0)}</p>{f && <p className={`text-sm mt-1 ${f.pendiente < 0 ? 'text-[#c0392b]' : 'text-gray-500'}`}>{f.pendiente < 0 ? `Retirado de más: ${euro(-f.pendiente)}` : `Pendiente: ${euro(f.pendiente)}`}</p>}</div>
+        <div><p className="text-xs text-gray-500">Retirado en repartos de {year}</p><p className="text-3xl font-semibold mt-1">{euro(f?.retiradoTotal ?? 0)}</p>{f && !anual.sinReparto && <p className={`text-sm mt-1 ${f.pendiente < 0 ? 'text-[#c0392b]' : 'text-gray-500'}`}>{f.pendiente < 0 ? `Retirado de más: ${euro(-f.pendiente)}` : `Pendiente: ${euro(f.pendiente)}`}</p>}</div>
         {sound && <dl className="text-sm space-y-2 border-t pt-4">
           <div className="flex justify-between"><dt>Aportación total</dt><dd>{euro(c.aportadoTotal)}</dd></div>
           {c.retiradoTotal !== 0 && <div className="flex justify-between"><dt>Capital retirado</dt><dd>{euro(c.retiradoTotal)}</dd></div>}
@@ -183,7 +205,7 @@ function RepartoBody({ linea }: { linea: 'montada_sound' | 'montada_installation
           {c.pendienteTotal !== 0 && <div className="flex justify-between text-amber-700"><dt>Comprometido pendiente</dt><dd>{euro(c.pendienteTotal)}</dd></div>}
           {c.aportado !== 0 && <p className="text-xs text-gray-500">De la aportación total, {euro(c.aportado)} en {year}.</p>}
         </dl>}
-        {auth.canCreateLinea(linea) && <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => newMovement(s.id)} icon={<Plus size={14} />}>Registrar reparto</Button>{sound && <><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'aportacion_personal')}>Aportar capital</Button><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'reintegro_aportacion')}>Retirar capital</Button></>}</div>}
+        {auth.canCreateLinea(linea) && <div className="flex flex-wrap gap-2">{!anual.sinReparto && <Button size="sm" onClick={() => newMovement(s.id)} icon={<Plus size={14} />}>Registrar reparto</Button>}{sound && <><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'aportacion_personal')}>Aportar capital</Button><Button size="sm" variant="secondary" onClick={() => newMovement(s.id, 'reintegro_aportacion')}>Retirar capital</Button></>}</div>}
       </section>;
     })}</div>
     {active.length === 0 && <p className="rounded-2xl bg-white p-5">No hay socios activos configurados para esta línea.</p>}

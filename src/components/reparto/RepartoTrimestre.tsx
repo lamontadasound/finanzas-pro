@@ -27,7 +27,7 @@ export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosR
   const actual = trimestreDe(hoy());
   const [year, setYear] = useState(actual.year);
   const [q, setQ] = useState<Q>(actual.q);
-  const { porcentajes, setPorcentajes, colchon, setColchon, saldoCaja, asignaciones, cargando, guardarAsignaciones } = datos;
+  const { porcentajes, setPorcentajes, colchon, setColchon, deuda, saldoCaja, asignaciones, cargando, guardarAsignaciones } = datos;
   const [error, setError] = useState(datos.error);
   const [busy, setBusy] = useState(false);
   const [registro, setRegistro] = useState<{ fecha: string; nota: string; importes: Record<string, number> } | null>(null);
@@ -36,12 +36,12 @@ export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosR
 
   const socios = useMemo(() => store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound' && s.activo !== false), [store.socios]);
   const r = useMemo(() => calcularReparto({
-    year, q, socios, porcentajes, colchon, saldoCaja,
+    year, q, socios, porcentajes, colchon, saldoCaja, deuda,
     ingresos: sinCapital(store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound'), store.movimientosSocios),
     generales: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'),
     gastosEvento: store.gastosEvento,
     movimientos: store.movimientosSocios, asignaciones,
-  }), [year, q, socios, porcentajes, colchon, saldoCaja, asignaciones, store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios]);
+  }), [year, q, socios, porcentajes, colchon, saldoCaja, deuda, asignaciones, store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios]);
   const vigentes = porcentajesVigentes(porcentajes, r.fin);
   const nombre = (id: string) => store.socios.find((s) => s.id === id)?.nombre ?? '¿?';
   const years = [...new Set([actual.year, actual.year - 1, actual.year - 2, ...store.ingresos.map((i) => +i.fechaEvento?.slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
@@ -122,8 +122,10 @@ export function RepartoTrimestre({ datos }: { datos: ReturnType<typeof useDatosR
             <div className="flex justify-between"><dt className="text-ink-3">Saldo de Caja</dt><dd className="num font-semibold">{saldoCaja === null ? 'sin saldos apuntados' : eur(saldoCaja)}</dd></div>
             <div className="flex justify-between items-center"><dt className="text-ink-3">Colchón mínimo</dt><dd className="num flex items-center gap-2">{eur(colchon)}{canEdit && <Btn type="button" variant="ghost" onClick={() => { setError(''); setEditColchon(colchon); }}>Cambiar</Btn>}</dd></div>
             <div className="flex justify-between border-t border-black/5 pt-2"><dt>Máximo repartible</dt><dd className="num font-semibold">{eur(r.maximo)}</dd></div>
+            {r.aDeuda !== 0 && <div className="flex justify-between"><dt>Beneficio para la deuda</dt><dd className="num font-semibold">{eur(r.aDeuda)}</dd></div>}
             <div className="flex justify-between"><dt>Pendiente de repartir</dt><dd className="num font-semibold">{eur(r.pendienteTotal)}</dd></div>
           </dl>
+          {r.sinReparto && <div className="banner banner-warn mt-4 text-[13.5px]">En {year} no hay reparto: el beneficio paga la inversión.</div>}
           {saldoCaja === null ? <div className="banner banner-warn mt-4 text-[13.5px]">Apunta los saldos en Caja para saber cuánto se puede repartir.</div>
             : !r.cabe ? <div className="banner banner-warn mt-4 text-[13.5px]">No hay caja suficiente para repartir todo lo pendiente sin bajar del colchón: como máximo {eur(r.maximo)}.</div> : null}
           {canCreate && <Btn type="button" variant="primary" className="mt-4 w-full" disabled={!(r.pendienteTotal > 0) || !(r.maximo > 0)} onClick={abrirRegistro}>Registrar reparto del trimestre</Btn>}

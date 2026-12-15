@@ -5,7 +5,7 @@ import type { Acceso } from './acceso';
 import { mapIngreso, mapGasto, mapGastoEvento, mapFactura, mapSocio, mapMovimientoSocio, mapEquipo } from '../../src/lib/dbMap';
 import { lineaDeIngreso, lineaDeGasto, lineaDeFactura } from '../../src/lib/contabilidad';
 import { mapCuenta, mapSaldo, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../src/lib/caja';
-import { mapAsignacion, mapPorcentaje, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../src/lib/repartoTrimestre';
+import { CLAVE_DEUDA, leerDeuda, mapAsignacion, mapPorcentaje, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../src/lib/repartoTrimestre';
 import type { Ingreso, Gasto, GastoEvento, Factura, Socio, MovimientoSocio, Equipo } from '../../src/types';
 
 export interface Usuario { id: string; nombre: string; email: string }
@@ -30,6 +30,7 @@ export class Datos {
   porcentajes = () => this.una('porcentajes', async () => (await this.acceso.leer<RawPorcentaje>('reparto_sublineas', 'sublinea,socio_id,porcentaje,desde')).map(mapPorcentaje) as PorcentajeSublinea[]);
   asignaciones = () => this.una('asignaciones', async () => (await this.acceso.leer<RawAsignacion>('reparto_asignaciones', 'movimiento_id,anio,trimestre,sublinea,importe')).map(mapAsignacion) as AsignacionReparto[]);
   colchon = () => this.una('colchon', async () => Number((await this.acceso.leer('ajustes_linea', 'valor', { clave: 'colchon_caja' }))[0]?.valor ?? 5000) || 5000);
+  deuda = () => this.una('deuda', async () => leerDeuda((await this.acceso.leer('ajustes_linea', 'valor', { clave: CLAVE_DEUDA }))[0]?.valor));
   enlaces = () => this.una('enlaces', async () => this.acceso.leer<{ factura_id: string; ingreso_id: string }>('factura_eventos', 'factura_id,ingreso_id'));
   equipo = () => this.una('equipo', async () => (await this.acceso.leer('equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
   leads = () => this.una('leads', async () => (await this.acceso.leer<Lead>('sound_leads', '*', { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? '', canal: l.canal ?? '' })));

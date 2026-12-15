@@ -1,4 +1,4 @@
-import {afterEach,describe,it,expect,vi} from 'vitest';
+import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 import {render,screen,fireEvent,cleanup,waitFor} from '@testing-library/react';
 import {RepartoSociosPage} from './RepartoSociosPage';
 const movements=vi.hoisted(()=>[] as Array<{id:string;socioId:string;tipo:string;fecha:string;cantidad:number;concepto:string}>);
@@ -7,7 +7,8 @@ const socios=[{id:'js',nombre:'Julia',lineaNegocio:'montada_sound',activo:true},
 vi.mock('../../store/useStore',()=>({useStore:()=>({socios,ingresos:[],gastos:[],gastosEvento:[],movimientosSocios:movements,addMovimientoSocio:(...a:unknown[])=>add(...a),updateMovimientoSocio:vi.fn(),deleteMovimientoSocio:vi.fn()})}));
 vi.mock('../../store/useAuthStore',()=>({useAuthStore:()=>({canCreateLinea:()=>true,canEditLinea:()=>true,canDeleteLinea:()=>true})}));
 vi.mock('../../store/useConfirmStore',()=>({useConfirmStore:()=>vi.fn()}));
-afterEach(()=>{cleanup();movements.length=0;add.mockReset().mockResolvedValue(true);});
+beforeEach(()=>{vi.useFakeTimers({toFake:['Date'],now:new Date('2027-03-01T12:00:00Z')});});
+afterEach(()=>{vi.useRealTimers();cleanup();movements.length=0;add.mockReset().mockResolvedValue(true);});
 describe('Reparto por importes',()=>{
  it('Installations ofrece un año completo y no capital',()=>{
  render(<RepartoSociosPage linea="montada_installations"/>);
@@ -29,4 +30,13 @@ it('incluye enero y diciembre del año, excluyendo años anteriores',()=>{
  render(<RepartoSociosPage/>);
  expect(screen.getByRole('button',{name:'Editar ene'})).toBeTruthy();expect(screen.getByRole('button',{name:'Editar dic'})).toBeTruthy();expect(screen.queryByRole('button',{name:'Editar old'})).toBeNull();
  expect(screen.getByText('Retirado:').textContent).toContain('300,00');
+});
+
+it('en 2026 no hay reparto: nada pendiente y sin botón de registrar',()=>{
+ vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
+ movements.push({id:'r',fecha:'2026-09-13',cantidad:150,socioId:'js',tipo:'reparto_beneficio_cobrado',concepto:'r'});
+ render(<RepartoSociosPage/>);
+ expect(screen.getByText('Pendiente de repartir:').textContent).toContain('0,00');
+ expect(screen.queryByText('Registrar reparto')).toBeNull();expect(screen.queryByText(/de más:/)).toBeNull();
+ expect(screen.getByText(/En 2026 no hay reparto/)).toBeTruthy();
 });

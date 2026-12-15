@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { estadoCaja, mapCuenta, mapSaldo, type RawCuenta, type RawSaldo } from '../lib/caja';
-import { mapAsignacion, mapPorcentaje, toDbAsignacion, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../lib/repartoTrimestre';
+import { CLAVE_DEUDA, leerDeuda, mapAsignacion, mapPorcentaje, toDbAsignacion, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../lib/repartoTrimestre';
 
 const hoy = () => new Date().toISOString().slice(0, 10);
 
@@ -9,6 +9,7 @@ const hoy = () => new Date().toISOString().slice(0, 10);
 export function useDatosReparto() {
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
   const [colchon, setColchon] = useState(5000);
+  const [deuda, setDeuda] = useState<number | null>(null);
   const [saldoCaja, setSaldoCaja] = useState<number | null>(null);
   const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -27,12 +28,14 @@ export function useDatosReparto() {
       supabase.from('cuentas_caja').select('*').eq('linea', 'montada_sound'),
       supabase.from('saldos_caja').select('*'),
       supabase.from('reparto_asignaciones').select('movimiento_id,anio,trimestre,sublinea,importe'),
-    ]).then(([p, a, c, s, r]) => {
+      supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', CLAVE_DEUDA).maybeSingle(),
+    ]).then(([p, a, c, s, r, de]) => {
       if (!activo) return;
-      const err = p.error ?? a.error ?? c.error ?? s.error ?? r.error;
+      const err = p.error ?? a.error ?? c.error ?? s.error ?? r.error ?? de.error;
       if (err) setError(err.message);
       setPorcentajes((p.data ?? []).map((x) => mapPorcentaje(x as RawPorcentaje)));
       if (a.data && Number.isFinite(Number(a.data.valor))) setColchon(Number(a.data.valor));
+      setDeuda(leerDeuda(de.data?.valor));
       const saldos = (s.data ?? []).map((x) => mapSaldo(x as RawSaldo));
       setSaldoCaja(saldos.length ? estadoCaja((c.data ?? []).map((x) => mapCuenta(x as RawCuenta)), saldos, hoy()).total : null);
       setAsignaciones((r.data ?? []).map((x) => mapAsignacion(x as RawAsignacion)));
@@ -52,5 +55,12 @@ export function useDatosReparto() {
     setAsignaciones((old) => [...old.filter((a) => a.movimientoId !== movimientoId), ...filas.map((f) => ({ ...f, movimientoId }))]);
   }, []);
 
-  return { porcentajes, setPorcentajes, colchon, setColchon, saldoCaja, asignaciones, cargando, error, recargarAsignaciones, guardarAsignaciones };
+  /** Deuda que queda al cerrar 2026: hasta pagarla no hay reparto. */
+  const guardarDeuda = useCallback(async (valor: number) => {
+    const { error: e } = await supabase.from('ajustes_linea').upsert({ linea: 'montada_sound', clave: CLAVE_DEUDA, valor, updated_at: new Date().toISOString() });
+    if (e) throw new Error(`No se pudo guardar la deuda: ${e.message}`);
+    setDeuda(valor);
+  }, []);
+
+  return { porcentajes, setPorcentajes, colchon, setColchon, deuda, guardarDeuda, saldoCaja, asignaciones, cargando, error, recargarAsignaciones, guardarAsignaciones };
 }

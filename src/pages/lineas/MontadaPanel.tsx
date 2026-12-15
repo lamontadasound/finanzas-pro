@@ -12,7 +12,7 @@ import { pendienteDe } from '../../lib/contabilidad';
 import { sinCapital } from '../../lib/aportaciones';
 import { resultadosPorSublinea, type FiltroSublinea } from '../../lib/sublineas';
 import { estadoCaja, mapCuenta, mapSaldo, diasEntre, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../lib/caja';
-import { calcularReparto, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
+import { CLAVE_DEUDA, calcularReparto, leerDeuda, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
 import { gastoEventoConIVA } from '../../lib/ingresoRentabilidad';
 
 const m = '/lineas/montada-sound';
@@ -33,6 +33,7 @@ export function MontadaPanel() {
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
   const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
   const [colchon, setColchon] = useState(5000);
+  const [deuda, setDeuda] = useState<number | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -42,12 +43,14 @@ export function MontadaPanel() {
       supabase.from('reparto_sublineas').select('sublinea,socio_id,porcentaje,desde'),
       supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(),
       supabase.from('reparto_asignaciones').select('movimiento_id,anio,trimestre,sublinea,importe'),
-    ]).then(([c, s, p, a, ra]) => {
+      supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', CLAVE_DEUDA).maybeSingle(),
+    ]).then(([c, s, p, a, ra, de]) => {
       if (!vivo) return;
       setCuentas((c.data ?? []).map((r) => mapCuenta(r as RawCuenta)));
       setSaldos((s.data ?? []).map((r) => mapSaldo(r as RawSaldo)));
       setPorcentajes((p.data ?? []).map((r) => mapPorcentaje(r as RawPorcentaje)));
       setAsignaciones((ra.data ?? []).map((r) => mapAsignacion(r as RawAsignacion)));
+      setDeuda(leerDeuda(de.data?.valor));
       if (a.data && Number.isFinite(Number(a.data.valor))) setColchon(Number(a.data.valor));
     });
     return () => { vivo = false; };
@@ -80,7 +83,7 @@ export function MontadaPanel() {
     const proximos = ingresos.filter((i) => i.fechaEvento.slice(0, 10) >= hoy && i.fechaEvento.slice(0, 10) <= masDias(hoy, 14)).sort((a, b) => a.fechaEvento.localeCompare(b.fechaEvento));
 
     const reparto = calcularReparto({
-      year: t.year, q: t.q, ingresos, generales, gastosEvento: store.gastosEvento, porcentajes, colchon,
+      year: t.year, q: t.q, ingresos, generales, gastosEvento: store.gastosEvento, porcentajes, colchon, deuda,
       socios: store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'),
       movimientos: store.movimientosSocios, saldoCaja: saldos.length ? caja.total : null, asignaciones,
     });
@@ -90,7 +93,7 @@ export function MontadaPanel() {
       trimestre: tq.etiqueta, benT: beneficio(tq.inicio, tq.fin), benA: beneficio(`${t.year}-01-01`, `${t.year}-12-31`), anio: t.year,
       cartera: { n: cartera.length, base: cartera.reduce((a, i) => a + i.baseImponible, 0) }, proximos, reparto,
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cuentas, saldos, porcentajes, asignaciones, colchon, sub, hoy]);
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cuentas, saldos, porcentajes, asignaciones, colchon, deuda, sub, hoy]);
 
   const tarjeta = 'd-4 flex flex-col';
   const ir = (to: string, texto: string) => <Link to={to} className="mt-auto pt-3 text-[13px] text-ink-3 hover:underline">{texto} →</Link>;
@@ -140,12 +143,12 @@ export function MontadaPanel() {
         </Widget>
 
         <Widget className={tarjeta} title={`Reparto pendiente · ${d.trimestre}`} delay={0.12}>
-          {d.reparto.filas.length === 0 ? <p className="text-[13.5px] text-ink-3">Sin porcentajes configurados.</p> : (
+          {d.reparto.sinReparto ? <><p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={0} /></p><p className="text-[13.5px] text-ink-3 mt-1">En {d.anio} no hay reparto. El beneficio del trimestre, {eur(d.reparto.aDeuda)}, va a la deuda.</p></> : d.reparto.filas.length === 0 ? <p className="text-[13.5px] text-ink-3">Sin porcentajes configurados.</p> : (
             <dl className="space-y-1 text-[13.5px]">{d.reparto.filas.map((f) => (
               <div key={f.socio.id} className="flex justify-between gap-3"><dt>{f.socio.nombre}</dt><dd className="num font-semibold">{eur(f.pendiente)}</dd></div>
             ))}</dl>
           )}
-          <p className="text-[12.5px] text-ink-3 mt-2">Máximo repartible con el colchón: <span className="num">{eur(d.reparto.maximo)}</span></p>
+          {!d.reparto.sinReparto && <p className="text-[12.5px] text-ink-3 mt-2">Máximo repartible con el colchón: <span className="num">{eur(d.reparto.maximo)}</span></p>}
           {ir(`${m}/reparto-socios`, 'Reparto')}
         </Widget>
 
