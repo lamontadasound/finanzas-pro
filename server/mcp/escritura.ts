@@ -30,11 +30,10 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
   const reg = (name: string, description: string, inputSchema: Record<string, z.ZodTypeAny>, fn: (a: any, c: Contexto, d: Datos) => Promise<Respuesta>) =>
     server.registerTool(name, { description, inputSchema: { ...inputSchema, ...Comunes }, annotations: { readOnlyHint: false, destructiveHint: false } }, async (a: any) => {
       const c = ctx();
-      try { return await fn(a, c, new Datos(c.db)); } catch (e) { return fallo(e instanceof Error ? e.message : String(e)); }
+      try { return await fn(a, c, new Datos(c.acceso)); } catch (e) { return fallo(e instanceof Error ? e.message : String(e)); }
     });
   const guardar = async (tabla: string, fila: object, id?: string) => {
-    const q = id ? ctx().db.from(tabla).update(fila).eq('id', id) : ctx().db.from(tabla).insert(fila);
-    const { error } = await q; if (error) throw new Error(`No se pudo guardar (${tabla}): ${error.message}`);
+    if (id) await ctx().acceso.actualizar(tabla, id, fila as Record<string, unknown>); else await ctx().acceso.insertar(tabla, fila as Record<string, unknown>);
   };
   const evento = async (d: Datos, id: string) => { const i = (await d.ingresos()).find((x) => x.id === id); if (!i) throw new Error('Evento no encontrado en La Montada o sin permiso.'); return i; };
   const cuentaValida = async (d: Datos, cuenta?: string) => { if (!cuenta) return undefined; const cs = await d.cuentas(); const x = cs.find((k) => k.id === cuenta || k.nombre.toLowerCase() === cuenta.toLowerCase()); if (!x) throw new Error(`Cuenta «${cuenta}» no encontrada. Cuentas: ${cs.map((k) => k.nombre).join(', ')}`); return x.id; };
@@ -143,7 +142,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     const nuevos = a.evento_ids.filter((id: string) => !ya.has(id));
     if (!nuevos.length) return ok({ ya_vinculada: true });
     return escribir(c, 'link_invoice_to_event', a, { entidad: 'factura', entidadId: a.factura_id, antes: [...ya], despues: [...ya, ...nuevos] }, async () => {
-      const { error } = await c.db.from('factura_eventos').insert(nuevos.map((ingreso_id: string) => ({ factura_id: a.factura_id, ingreso_id }))); if (error) throw new Error(error.message); return { vinculados: nuevos };
+      for (const ingreso_id of nuevos) await c.acceso.insertar('factura_eventos', { factura_id: a.factura_id, ingreso_id }); return { vinculados: nuevos };
     });
   });
 
@@ -162,7 +161,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
       conceptos: a.conceptos.map((k: { descripcion: string; detalle?: string; cantidad: number; precio: number | null }) => ({ id: uid(), descripcion: k.descripcion, detalle: k.detalle, cantidad: k.cantidad, precio: k.precio })) };
     const err = validarPresupuesto(p); if (err) throw new Error(err);
     return escribir(c, 'create_budget', a, { entidad: 'presupuesto', despues: { titulo: p.titulo, cliente: p.cliente, ...totalesPresupuesto(p) } }, async () => {
-      const { data, error } = await c.db.from('presupuestos').insert({ linea_negocio: 'montada_sound', contenido: p }).select('id,numero').single(); if (error) throw new Error(error.message);
+      const data = await c.acceso.insertar('presupuestos', { linea_negocio: 'montada_sound', contenido: p }, 'id,numero');
       return { creado: true, id: data.id, numero: data.numero, totales: totalesPresupuesto(p) };
     });
   });
@@ -172,7 +171,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     atiende: z.string().max(80).optional().describe('Persona que lo atiende'), servicio: z.string().max(40).optional(), notas: z.string().max(2000).optional(),
   }, async (a, c) => {
     const l = { id: crypto.randomUUID(), nombre: a.nombre.trim(), email: a.email ?? '', telefono: a.telefono ?? '', contacto: a.atiende ?? '', nif: '', direccion: '', canal: a.canal.trim(), servicio: a.servicio ?? 'otro', estado: 'pendiente', motivo: '', notas: a.notas ?? '', fecha: a.fecha ?? c.hoy, cierre: null };
-    return escribir(c, 'create_lead', a, { entidad: 'lead', entidadId: l.id, despues: l }, async () => { const { error } = await c.db.from('sound_leads').insert(l); if (error) throw new Error(error.message); return { creado: true, lead: l }; });
+    return escribir(c, 'create_lead', a, { entidad: 'lead', entidadId: l.id, despues: l }, async () => { await c.acceso.insertar('sound_leads', l); return { creado: true, lead: l }; });
   });
   reg('update_lead', 'Cambia el estado o los datos de un lead (estado: pendiente, convertido, no_convertido; si no se convierte, indica el motivo).', {
     id: z.string(), estado: z.enum(['pendiente', 'convertido', 'no_convertido']).optional(), motivo: z.string().max(300).optional(), notas: z.string().max(2000).optional(), atiende: z.string().max(80).optional(), precio_acordado: Euros.optional(),
@@ -183,14 +182,14 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     return escribir(c, 'update_lead', a, { entidad: 'lead', entidadId: a.id, antes: Object.fromEntries(Object.keys(cambio).map((k) => [k, l[k] ?? null])), despues: cambio }, async () => { await guardar('sound_leads', cambio, a.id); return { actualizado: true }; });
   });
   reg('create_client', 'Crea un cliente en la Base de datos de La Montada.', { nombre: z.string().min(1).max(200) }, async (a, c) =>
-    escribir(c, 'create_client', a, { entidad: 'cliente', despues: { nombre: a.nombre } }, async () => { const { data, error } = await c.db.rpc('crear_carpeta_sound', { p_nombre: a.nombre.trim() }); if (error) throw new Error(error.message); return { creado: true, id: data, aviso: 'Completa sus datos en Base de datos.' }; }));
+    escribir(c, 'create_client', a, { entidad: 'cliente', despues: { nombre: a.nombre } }, async () => { const id = await c.acceso.crearCliente(a.nombre); return { creado: true, id, aviso: 'Completa sus datos en Base de datos.' }; }));
 
   // ── Caja y socios ──────────────────────────────────────────────────────────
   reg('add_cash_balance', 'Apunta el saldo real de una cuenta (CaixaBank, Efectivo…) en una fecha. Es una foto del saldo, no un movimiento.', { cuenta: z.string(), fecha: Fecha, importe: z.number().finite().min(-1_000_000).max(10_000_000), nota: z.string().max(300).optional() }, async (a, c, d) => {
     const cuentas = await d.cuentas(), id = await cuentaValida(d, a.cuenta) as string, e = { cuentaId: id, fecha: a.fecha, importe: a.importe, nota: a.nota ?? '' };
     const err = validarSaldo(e, cuentas, c.hoy); if (err) throw new Error(err);
     return escribir(c, 'add_cash_balance', a, { entidad: 'saldo_caja', despues: { cuenta: cuentas.find((x) => x.id === id)?.nombre, fecha: a.fecha, importe: r2(a.importe) } }, async () => {
-      const { data, error } = await c.db.from('saldos_caja').insert({ ...toDbSaldo(e), created_by: c.usuario.id }).select('id').single(); if (error) throw new Error(error.message); return { apuntado: true, id: data.id };
+      const data = await c.acceso.insertar('saldos_caja', toDbSaldo(e) as Record<string, unknown>, 'id'); return { apuntado: true, id: data.id };
     });
   });
 
@@ -221,7 +220,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
 
   // ── Avisos y lo que no existe en la app ────────────────────────────────────
   reg('dismiss_alert', 'Descarta un aviso (por su id de list_alerts) para que deje de salir en el conector.', { aviso_id: z.string().min(3).max(200) }, async (a, c) =>
-    escribir(c, 'dismiss_alert', a, { entidad: 'aviso', entidadId: a.aviso_id, despues: { descartado: true } }, async () => { const { error } = await c.db.from('avisos_descartados').upsert({ user_id: c.usuario.id, aviso_id: a.aviso_id }); if (error) throw new Error(error.message); return { descartado: true }; }));
+    escribir(c, 'dismiss_alert', a, { entidad: 'aviso', entidadId: a.aviso_id, despues: { descartado: true } }, async () => { await c.acceso.descartar(a.aviso_id); return { descartado: true }; }));
   reg('complete_task', 'Marca una tarea como hecha.', { id: z.string() }, async () => noDisponible('la app todavía no tiene tareas.'));
   reg('create_contract_draft', 'Borrador de contrato.', { plantilla: z.string(), cliente: z.string() }, async () => noDisponible('los contratos se rellenan en la app (Contratos), con su plantilla y plazos; desde aquí todavía no.'));
   reg('create_budget_pdf', 'PDF de un presupuesto.', { id: z.string() }, async () => noDisponible('el PDF se genera en el navegador desde Presupuestos → Descargar PDF.'));

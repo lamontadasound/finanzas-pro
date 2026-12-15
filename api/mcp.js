@@ -61445,24 +61445,23 @@ function shouldShowDeprecationWarning() {
 if (shouldShowDeprecationWarning()) console.warn("\u26A0\uFE0F  Node.js 18 and below are deprecated and will no longer be supported in future versions of @supabase/supabase-js. Please upgrade to Node.js 20 or later. For more information, visit: https://github.com/orgs/supabase/discussions/37217");
 
 // server/mcp/entorno.ts
-import { createHmac } from "node:crypto";
 var SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
 var SUPABASE_ANON = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
-var JWT_SECRET = process.env.SUPABASE_LEGACY_JWT_SECRET || "";
-var configurado = () => ({ supabase: !!(SUPABASE_URL && SUPABASE_ANON), jwt: !!JWT_SECRET });
-var anonimo = () => createClient(SUPABASE_URL, SUPABASE_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
-var b64url = (b) => Buffer.from(b).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function sesionDeUsuario(userId, email3) {
-  const ahora = Math.floor(Date.now() / 1e3);
-  const cab = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
-  const cuerpo2 = b64url(JSON.stringify({ sub: userId, role: "authenticated", aud: "authenticated", email: email3, iat: ahora, exp: ahora + 600, iss: `${SUPABASE_URL}/auth/v1` }));
-  const firma = b64url(createHmac("sha256", JWT_SECRET).update(`${cab}.${cuerpo2}`).digest());
-  return `${cab}.${cuerpo2}.${firma}`;
+var CLAVE_SECRETA = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "").trim();
+function esClaveSecreta(k) {
+  if (k.startsWith("sb_secret_")) return true;
+  try {
+    return JSON.parse(Buffer.from(k.split(".")[1] ?? "", "base64url").toString()).role === "service_role";
+  } catch {
+    return false;
+  }
 }
-var clienteDeUsuario = (jwt2) => createClient(SUPABASE_URL, SUPABASE_ANON, {
-  auth: { persistSession: false, autoRefreshToken: false },
-  global: { headers: { Authorization: `Bearer ${jwt2}` } }
-});
+var faltan = () => [
+  ...SUPABASE_URL && SUPABASE_ANON ? [] : ["SUPABASE_URL / SUPABASE_ANON_KEY"],
+  ...esClaveSecreta(CLAVE_SECRETA) ? [] : [CLAVE_SECRETA ? "SUPABASE_SERVICE_ROLE_KEY (la que hay no es una clave secreta)" : "SUPABASE_SERVICE_ROLE_KEY"]
+];
+var anonimo = () => createClient(SUPABASE_URL, SUPABASE_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
+var servicio = () => createClient(SUPABASE_URL, CLAVE_SECRETA, { auth: { persistSession: false, autoRefreshToken: false } });
 var origen = (req) => {
   const host = req.headers["x-forwarded-host"] || req.headers.host || "finanzas-pro10.vercel.app";
   const proto = req.headers["x-forwarded-proto"] || (host.startsWith("localhost") ? "http" : "https");
@@ -61500,6 +61499,201 @@ function parsear(texto, tipo) {
     return Object.fromEntries(new URLSearchParams(texto));
   }
 }
+
+// server/mcp/acceso.ts
+var LINEA = "montada_sound";
+var CAMPO = { view: "can_view", create: "can_create", edit: "can_edit" };
+var esAdmin = (p) => p.activo && p.admin;
+var permisoLinea = (p, a) => p.activo && (p.admin || p.linea?.[CAMPO[a]] === true);
+var permisoSeccion = (p, seccion, a) => permisoLinea(p, a) && (p.admin || !!p.linea && (p.linea.secciones === null || p.linea.secciones.includes(seccion)));
+var permisoContabilidad = (p, a) => p.activo && (p.admin || p.contabilidad?.[CAMPO[a]] === true);
+var RESULTADOS = ["resumen", "informes", "resultados"];
+var REGLAS = {
+  ingresos: { ver: ["ingresos", "pagos", "facturas", ...RESULTADOS], escribir: "ingresos", acciones: ["create", "edit"], columnaLinea: "linea_negocio" },
+  gastos: { ver: ["gastos", ...RESULTADOS], escribir: "gastos", acciones: ["create", "edit"], columnaLinea: "linea_negocio" },
+  gastos_evento: { ver: ["gastos_eventos", "ingresos", ...RESULTADOS], escribir: "gastos_eventos", acciones: ["create", "edit"], columnaLinea: "linea_negocio" },
+  facturas: { ver: ["facturas", ...RESULTADOS], escribir: "facturas", acciones: ["create"], columnaLinea: "linea_negocio", contabilidad: true },
+  equipo: { ver: ["inversiones", ...RESULTADOS], escribir: "inversiones", acciones: ["create", "edit"], columnaLinea: "linea_negocio" },
+  socios: { ver: ["reparto_socios", ...RESULTADOS], columnaLinea: "linea_negocio" },
+  movimientos_socios: { ver: ["reparto_socios", ...RESULTADOS], escribir: null, acciones: ["create", "edit"] },
+  reparto_asignaciones: { ver: ["reparto_socios", ...RESULTADOS] },
+  reparto_sublineas: { ver: [] },
+  cuentas_caja: { ver: [], columnaLinea: "linea" },
+  saldos_caja: { ver: [], escribir: null, acciones: ["create"] },
+  ajustes_linea: { ver: [], columnaLinea: "linea" },
+  factura_eventos: { ver: [], escribir: null, acciones: ["create"] },
+  sound_leads: { ver: ["crm"], escribir: "crm", acciones: ["create", "edit"] },
+  presupuestos: { ver: ["presupuestos"], escribir: "presupuestos", acciones: ["create"], columnaLinea: "linea_negocio" },
+  sound_contracts: { ver: ["contratos"] },
+  crm_sound_clientes: { ver: ["clientes"] }
+};
+var PADRES = {
+  gastos_evento: [{ columna: "ingreso_id", tabla: "ingresos" }],
+  facturas: [{ columna: "ingreso_id", tabla: "ingresos", opcional: true }],
+  movimientos_socios: [{ columna: "socio_id", tabla: "socios" }, { columna: "factura_id", tabla: "facturas", opcional: true }, { columna: "ingreso_id", tabla: "ingresos", opcional: true }],
+  reparto_asignaciones: [{ columna: "movimiento_id", tabla: "movimientos_socios" }],
+  saldos_caja: [{ columna: "cuenta_id", tabla: "cuentas_caja" }],
+  factura_eventos: [{ columna: "factura_id", tabla: "facturas" }, { columna: "ingreso_id", tabla: "ingresos" }]
+};
+var PADRE_LECTURA = { gastos_evento: ["ingreso_id"], movimientos_socios: ["socio_id"], reparto_asignaciones: ["movimiento_id"], saldos_caja: ["cuenta_id"], factura_eventos: ["factura_id", "ingreso_id"] };
+var regla = (tabla) => {
+  const r = Object.hasOwn(REGLAS, tabla) ? REGLAS[tabla] : void 0;
+  if (!r) throw new Error(`Tabla no permitida en el conector: ${tabla}`);
+  return r;
+};
+var puedeVer = (p, tabla) => {
+  const r = regla(tabla);
+  return permisoLinea(p, "view") && (r.ver.length === 0 || r.ver.some((s) => permisoSeccion(p, s, "view")) || !!r.contabilidad && permisoContabilidad(p, "view"));
+};
+var puedeEscribir = (p, tabla, a) => {
+  const r = regla(tabla);
+  if (r.escribir === void 0 || !r.acciones?.includes(a) || !permisoLinea(p, a)) return false;
+  return r.escribir === null || permisoSeccion(p, r.escribir, a) || !!r.contabilidad && permisoContabilidad(p, a);
+};
+var CAMPOS_FACTURA_EMITIDA = ["numero_secuencial", "emisor_snapshot", "cliente_snapshot", "drive_file_id", "drive_folder_id", "drive_link", "drive_nombre_archivo", "drive_fecha_subida", "drive_subido_por"];
+async function cargarPermisos(db, userId) {
+  const flags = "can_view,can_create,can_edit";
+  const [perfil, linea, modulo] = await Promise.all([
+    db.from("profiles").select("rol,activo").eq("id", userId).maybeSingle(),
+    db.from("user_line_permissions").select(`${flags},secciones`).eq("user_id", userId).eq("linea_negocio", LINEA).maybeSingle(),
+    db.from("user_module_permissions").select(flags).eq("user_id", userId).eq("modulo", "contabilidad").maybeSingle()
+  ]);
+  const error51 = perfil.error ?? linea.error ?? modulo.error;
+  if (error51) throw new Error(`No se pudieron leer los permisos: ${error51.message}`);
+  return { userId, activo: perfil.data?.activo === true, admin: perfil.data?.rol === "admin", linea: linea.data ?? null, contabilidad: modulo.data ?? null };
+}
+var Acceso = class {
+  #db;
+  #visibles = /* @__PURE__ */ new Map();
+  permisos;
+  constructor(db, permisos) {
+    this.#db = db;
+    this.permisos = permisos;
+  }
+  get #uid() {
+    return this.permisos.userId;
+  }
+  async #todo(tabla, select, iguales) {
+    const out = [];
+    for (let desde = 0; ; desde += 1e3) {
+      let q = this.#db.from(tabla).select(select).range(desde, desde + 999);
+      for (const [k, v] of Object.entries(iguales)) q = v === null ? q.is(k, null) : q.eq(k, v);
+      const { data, error: error51 } = await q;
+      if (error51) throw new Error(`${tabla}: ${error51.message}`);
+      out.push(...data ?? []);
+      if (!data || data.length < 1e3) return out;
+    }
+  }
+  /** Ids visibles de una tabla padre. */
+  #ids(tabla) {
+    if (!this.#visibles.has(tabla)) this.#visibles.set(tabla, this.leer(tabla, ["id", ...PADRE_LECTURA[tabla] ?? [], ...tabla === "facturas" ? ["ingreso_id"] : []].join(",")).then((xs) => new Set(xs.map((x) => String(x.id)))));
+    return this.#visibles.get(tabla);
+  }
+  /** Filas de La Montada que el usuario puede ver. Sin permiso, ninguna (igual que el RLS). */
+  async leer(tabla, select = "*", iguales = {}) {
+    const r = regla(tabla);
+    if (!puedeVer(this.permisos, tabla)) return [];
+    let filas = await this.#todo(tabla, select, { ...iguales, ...r.columnaLinea ? { [r.columnaLinea]: LINEA } : {} });
+    for (const columna of PADRE_LECTURA[tabla] ?? []) {
+      const ids = await this.#ids(PADRES[tabla].find((x) => x.columna === columna).tabla);
+      filas = filas.filter((f) => ids.has(String(f[columna])));
+    }
+    if (tabla === "facturas" && !esAdmin(this.permisos) && filas.some((f) => f.ingreso_id)) {
+      const ids = await this.#ids("ingresos");
+      filas = filas.filter((f) => !f.ingreso_id || ids.has(String(f.ingreso_id)));
+    }
+    return filas;
+  }
+  /** Comprueba permiso, línea y registros padre antes de escribir. */
+  async #validar(tabla, fila, a) {
+    const r = regla(tabla);
+    if (!puedeEscribir(this.permisos, tabla, a)) throw new Error(`Tu usuario no tiene permiso para ${a === "create" ? "crear" : "cambiar"} esto en La Montada.`);
+    if (r.columnaLinea && (a === "create" || r.columnaLinea in fila) && (fila[r.columnaLinea] ?? LINEA) !== LINEA) throw new Error("El conector solo escribe en La Montada.");
+    if ("area" in fila && fila.area !== "montada") throw new Error("El conector solo escribe en La Montada.");
+    for (const p of PADRES[tabla] ?? []) {
+      if (a === "edit" && !(p.columna in fila)) continue;
+      const v = fila[p.columna];
+      if (v === null || v === void 0 || v === "") {
+        if (p.opcional) continue;
+        throw new Error(`Falta ${p.columna}.`);
+      }
+      if (!(await this.#ids(p.tabla)).has(String(v))) throw new Error("El registro al que se vincula no es de La Montada o no tienes permiso.");
+    }
+    if (tabla === "facturas" && (fila.estado !== "borrador" || CAMPOS_FACTURA_EMITIDA.some((c) => fila[c] !== null && fila[c] !== void 0))) throw new Error("Desde el conector solo se crean facturas en borrador.");
+  }
+  async insertar(tabla, fila, select) {
+    await this.#validar(tabla, fila, "create");
+    const r = regla(tabla);
+    const completa = { ...fila, ...r.columnaLinea ? { [r.columnaLinea]: LINEA } : {}, ...tabla === "presupuestos" || tabla === "saldos_caja" ? { created_by: this.#uid } : {} };
+    const q = this.#db.from(tabla).insert(completa);
+    const { data, error: error51 } = select ? await q.select(select).single() : await q;
+    if (error51) throw new Error(`No se pudo guardar (${tabla}): ${error51.message}`);
+    return data ?? {};
+  }
+  async actualizar(tabla, id, cambio) {
+    await this.#validar(tabla, cambio, "edit");
+    if (!(await this.#ids(tabla)).has(id)) throw new Error("Registro no encontrado en La Montada o sin permiso.");
+    const r = regla(tabla);
+    if ("id" in cambio && cambio.id !== id) throw new Error("No se puede cambiar el id de un registro.");
+    let q = this.#db.from(tabla).update(cambio).eq("id", id);
+    if (r.columnaLinea) q = q.eq(r.columnaLinea, LINEA);
+    const { data, error: error51 } = await q.select("id");
+    if (error51) throw new Error(`No se pudo guardar (${tabla}): ${error51.message}`);
+    if (!data?.length) throw new Error("No se ha guardado: el registro ya no existe o no es de La Montada.");
+  }
+  /** Igual que la función crear_carpeta_sound de la app, que necesita una sesión de usuario. */
+  async crearCliente(nombre) {
+    const limpio = nombre.trim();
+    if (!permisoSeccion(this.permisos, "clientes", "create")) throw new Error("Tu usuario no tiene permiso para crear clientes.");
+    if (limpio.length < 1 || limpio.length > 200) throw new Error("Indica el nombre (m\xE1ximo 200 letras).");
+    const id = crypto.randomUUID();
+    const a = await this.#db.from("clientes").insert({ id, nombre: limpio });
+    if (a.error) throw new Error(a.error.message);
+    const b = await this.#db.from("crm_sound_clientes").insert({ cliente_id: id, carpeta_cliente: true });
+    if (b.error) {
+      await this.#db.from("clientes").delete().eq("id", id);
+      throw new Error(b.error.message);
+    }
+    return id;
+  }
+  /** Documentos de un evento, gasto o factura: hace falta ver el registro y tener su sección. */
+  async documentos(tipo, id) {
+    const d = { ingreso: ["ingresos", "ingresos"], gasto: ["gastos", "gastos"], factura: ["facturas", "facturas"] }[tipo];
+    if (!d || !permisoSeccion(this.permisos, d[1], "view") || !(await this.#ids(d[0])).has(id)) return [];
+    return this.#todo("documentos", "id,nombre,tipo,fecha_subida,subido_por_nombre,entity_type,entity_id", { entity_type: tipo, entity_id: id });
+  }
+  // ── Historial, idempotencia y avisos: siempre con el usuario del token ──────
+  async historial(f) {
+    if (!permisoLinea(this.permisos, "view")) return [];
+    let q = this.#db.from("mcp_auditoria").select("*").order("created_at", { ascending: false }).limit(1e3);
+    if (f.entidad) q = q.eq("entidad", f.entidad);
+    if (f.id) q = q.eq("entidad_id", f.id);
+    if (f.desde) q = q.gte("created_at", f.desde);
+    const { data, error: error51 } = await q;
+    if (error51) throw new Error(error51.message);
+    return data ?? [];
+  }
+  async apuntarHistorial(x) {
+    const { error: error51 } = await this.#db.from("mcp_auditoria").insert({ ...x, user_id: this.#uid, via: "Claude" });
+    if (error51) console.error("conector: historial", error51.message);
+    return !error51;
+  }
+  async repetida(clave) {
+    const { data, error: error51 } = await this.#db.from("mcp_idempotencia").select("resultado").eq("user_id", this.#uid).eq("clave", clave).maybeSingle();
+    if (error51) throw new Error(`No se pudo comprobar si la operaci\xF3n estaba repetida: ${error51.message}`);
+    return data;
+  }
+  async recordar(clave, herramienta, resultado) {
+    await this.#db.from("mcp_idempotencia").insert({ user_id: this.#uid, clave, herramienta, resultado });
+  }
+  async descartados() {
+    return new Set((await this.#todo("avisos_descartados", "aviso_id", { user_id: this.#uid })).map((r) => String(r.aviso_id)));
+  }
+  async descartar(avisoId) {
+    const { error: error51 } = await this.#db.from("avisos_descartados").upsert({ user_id: this.#uid, aviso_id: avisoId });
+    if (error51) throw new Error(error51.message);
+  }
+};
 
 // server/mcp/oauth.ts
 function metadatosServidor(req, res) {
@@ -62194,55 +62388,40 @@ function calcularReparto(opts) {
 // server/mcp/datos.ts
 var r24 = (n) => Math.round((Number(n) || 0) * 100) / 100 || 0;
 var hoyISO = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-async function todo(db, tabla, select = "*", mod) {
-  const out = [];
-  for (let desde = 0; ; desde += 1e3) {
-    let q = db.from(tabla).select(select).range(desde, desde + 999);
-    if (mod) q = mod(q);
-    const { data, error: error51 } = await q;
-    if (error51) throw new Error(`${tabla}: ${error51.message}`);
-    out.push(...data ?? []);
-    if (!data || data.length < 1e3) return out;
-  }
-}
 var Datos = class {
-  constructor(db) {
-    this.db = db;
+  constructor(acceso) {
+    this.acceso = acceso;
   }
-  db;
+  acceso;
   cache = /* @__PURE__ */ new Map();
   una(k, f) {
     if (!this.cache.has(k)) this.cache.set(k, f());
     return this.cache.get(k);
   }
-  ingresosTodos = () => this.una("ingresosTodos", async () => (await todo(this.db, "ingresos")).map((r) => mapIngreso(r)));
-  ingresos = () => this.una("ingresos", async () => (await this.ingresosTodos()).filter((i) => lineaDeIngreso(i) === "montada_sound"));
-  gastos = () => this.una("gastos", async () => (await todo(this.db, "gastos")).map((r) => mapGasto(r)).filter((g) => lineaDeGasto(g) === "montada_sound"));
+  ingresos = () => this.una("ingresos", async () => (await this.acceso.leer("ingresos")).map((r) => mapIngreso(r)).filter((i) => lineaDeIngreso(i) === "montada_sound"));
+  gastos = () => this.una("gastos", async () => (await this.acceso.leer("gastos")).map((r) => mapGasto(r)).filter((g) => lineaDeGasto(g) === "montada_sound"));
   gastosEvento = () => this.una("gastosEvento", async () => {
     const ids = new Set((await this.ingresos()).map((i) => i.id));
-    return (await todo(this.db, "gastos_evento")).map((r) => mapGastoEvento(r)).filter((g) => ids.has(g.ingresoId));
+    return (await this.acceso.leer("gastos_evento")).map((r) => mapGastoEvento(r)).filter((g) => ids.has(g.ingresoId));
   });
-  facturas = () => this.una("facturas", async () => (await todo(this.db, "facturas")).map((r) => mapFactura(r)).filter((f) => lineaDeFactura(f) === "montada_sound"));
-  socios = () => this.una("socios", async () => (await todo(this.db, "socios")).map((r) => mapSocio(r)).filter((s) => (s.lineaNegocio ?? "montada_sound") === "montada_sound"));
+  facturas = () => this.una("facturas", async () => (await this.acceso.leer("facturas")).map((r) => mapFactura(r)).filter((f) => lineaDeFactura(f) === "montada_sound"));
+  socios = () => this.una("socios", async () => (await this.acceso.leer("socios")).map((r) => mapSocio(r)).filter((s) => (s.lineaNegocio ?? "montada_sound") === "montada_sound"));
   movimientos = () => this.una("movimientos", async () => {
     const ids = new Set((await this.socios()).map((s) => s.id));
-    return (await todo(this.db, "movimientos_socios")).map((r) => mapMovimientoSocio(r)).filter((m) => ids.has(m.socioId));
+    return (await this.acceso.leer("movimientos_socios")).map((r) => mapMovimientoSocio(r)).filter((m) => ids.has(m.socioId));
   });
-  cuentas = () => this.una("cuentas", async () => (await todo(this.db, "cuentas_caja", "*", (q) => q.eq("linea", "montada_sound"))).map(mapCuenta));
-  saldos = () => this.una("saldos", async () => (await todo(this.db, "saldos_caja")).map(mapSaldo));
-  porcentajes = () => this.una("porcentajes", async () => (await todo(this.db, "reparto_sublineas", "sublinea,socio_id,porcentaje,desde")).map(mapPorcentaje));
-  asignaciones = () => this.una("asignaciones", async () => (await todo(this.db, "reparto_asignaciones", "movimiento_id,anio,trimestre,sublinea,importe")).map(mapAsignacion));
-  colchon = () => this.una("colchon", async () => {
-    const { data } = await this.db.from("ajustes_linea").select("valor").eq("linea", "montada_sound").eq("clave", "colchon_caja").maybeSingle();
-    return Number(data?.valor ?? 5e3) || 5e3;
-  });
-  enlaces = () => this.una("enlaces", async () => todo(this.db, "factura_eventos", "factura_id,ingreso_id"));
-  equipo = () => this.una("equipo", async () => (await todo(this.db, "equipo")).map((r) => mapEquipo(r)).filter((e) => e.area === "montada"));
-  leads = () => this.una("leads", async () => todo(this.db, "sound_leads", "*", (q) => q.eq("eliminado", false)));
-  presupuestos = () => this.una("presupuestos", async () => todo(this.db, "presupuestos", "id,numero,linea_negocio,contenido,revision", (q) => q.eq("linea_negocio", "montada_sound")));
-  contratos = () => this.una("contratos", async () => todo(this.db, "sound_contracts"));
-  clientes = () => this.una("clientes", async () => todo(this.db, "crm_sound_clientes", "*,cliente:clientes(*)", (q) => q.is("eliminado_en", null).eq("carpeta_cliente", true)));
-  descartados = (uid2) => this.una("descartados", async () => new Set((await todo(this.db, "avisos_descartados", "aviso_id", (q) => q.eq("user_id", uid2))).map((r) => r.aviso_id)));
+  cuentas = () => this.una("cuentas", async () => (await this.acceso.leer("cuentas_caja")).map(mapCuenta));
+  saldos = () => this.una("saldos", async () => (await this.acceso.leer("saldos_caja")).map(mapSaldo));
+  porcentajes = () => this.una("porcentajes", async () => (await this.acceso.leer("reparto_sublineas", "sublinea,socio_id,porcentaje,desde")).map(mapPorcentaje));
+  asignaciones = () => this.una("asignaciones", async () => (await this.acceso.leer("reparto_asignaciones", "movimiento_id,anio,trimestre,sublinea,importe")).map(mapAsignacion));
+  colchon = () => this.una("colchon", async () => Number((await this.acceso.leer("ajustes_linea", "valor", { clave: "colchon_caja" }))[0]?.valor ?? 5e3) || 5e3);
+  enlaces = () => this.una("enlaces", async () => this.acceso.leer("factura_eventos", "factura_id,ingreso_id"));
+  equipo = () => this.una("equipo", async () => (await this.acceso.leer("equipo")).map((r) => mapEquipo(r)).filter((e) => e.area === "montada"));
+  leads = () => this.una("leads", async () => this.acceso.leer("sound_leads", "*", { eliminado: false }));
+  presupuestos = () => this.una("presupuestos", async () => this.acceso.leer("presupuestos", "id,numero,linea_negocio,contenido,revision"));
+  contratos = () => this.una("contratos", async () => this.acceso.leer("sound_contracts"));
+  clientes = () => this.una("clientes", async () => this.acceso.leer("crm_sound_clientes", "*,cliente:clientes(*)", { eliminado_en: null, carpeta_cliente: true }));
+  descartados = () => this.una("descartados", () => this.acceso.descartados());
   /** Facturas emitidas (no borradores ni anuladas) de un evento: enlace directo o tabla factura_eventos. */
   async facturasDe(ingresoId, soloFiscales = true) {
     const [fs, en] = await Promise.all([this.facturas(), this.enlaces()]);
@@ -62268,12 +62447,13 @@ async function escribir(ctx, herramienta, o, plan, aplicar) {
   if (o.dry_run) return ok({ dry_run: true, haria: { herramienta, entidad: plan.entidad, id: plan.entidadId ?? null, antes: plan.antes ?? null, despues: plan.despues }, aviso: "No se ha guardado nada." });
   const clave = o.idempotency_key?.trim();
   if (clave) {
-    const { data } = await ctx.db.from("mcp_idempotencia").select("resultado").eq("user_id", ctx.usuario.id).eq("clave", clave).maybeSingle();
+    const data = await ctx.acceso.repetida(clave);
     if (data) return ok({ repetido: true, aviso: "Esta clave de idempotencia ya se us\xF3: no se ha vuelto a guardar.", resultado: data.resultado });
   }
   const resultado = await aplicar();
-  await ctx.db.from("mcp_auditoria").insert({ user_id: ctx.usuario.id, via: "Claude", herramienta, entidad: plan.entidad, entidad_id: plan.entidadId ?? resultado?.id ?? null, antes: plan.antes ?? null, despues: plan.despues });
-  if (clave) await ctx.db.from("mcp_idempotencia").insert({ user_id: ctx.usuario.id, clave, herramienta, resultado });
+  const apuntado = await ctx.acceso.apuntarHistorial({ herramienta, entidad: plan.entidad, entidad_id: plan.entidadId ?? resultado?.id ?? null, antes: plan.antes ?? null, despues: plan.despues });
+  if (clave) await ctx.acceso.recordar(clave, herramienta, resultado);
+  if (!apuntado) return ok({ ...resultado, aviso_historial: "El cambio S\xCD se ha guardado, pero no se pudo apuntar en el Historial. No lo repitas." });
   return ok(resultado);
 }
 
@@ -62641,7 +62821,7 @@ async function panel(ctx, d) {
 async function avisosActivos(ctx, d) {
   const ingresos = await eventosNegocio(d);
   const ids = new Set(ingresos.map((i) => i.id));
-  const [gastos, gEv, fs, en, descartados] = await Promise.all([d.gastos(), d.gastosEvento(), d.facturas(), d.enlaces(), d.descartados(ctx.usuario.id)]);
+  const [gastos, gEv, fs, en, descartados] = await Promise.all([d.gastos(), d.gastosEvento(), d.facturas(), d.enlaces(), d.descartados()]);
   const facturasDe = (id) => {
     const s = new Set(en.filter((e) => e.ingreso_id === id).map((e) => e.factura_id));
     return fs.filter((f) => (f.ingresoId === id || s.has(f.id)) && f.tipo === "emitida" && f.estado !== "borrador" && f.estado !== "anulada");
@@ -62650,7 +62830,7 @@ async function avisosActivos(ctx, d) {
   return calcularAvisos({ ingresos, gastos, gastosEvento: gEv.filter((g) => ids.has(g.ingresoId)), hoy: ctx.hoy, facturasDe, rutaEventos: `${m}/eventos`, rutaGastos: `${m}/gastos`, rutaGastosEvento: `${m}/gastos-eventos`, rutaPagos: `${m}/pagos` }).map((a) => ({ id: `${a.tipo}:${a.id}`, tipo: a.tipo, titulo: a.titulo, detalle: a.detalle, dias: a.dias ?? null, importe: a.importe ?? null })).filter((a) => !descartados.has(a.id));
 }
 function registrarLectura(server, ctx) {
-  const D = () => new Datos(ctx().db);
+  const D = () => new Datos(ctx().acceso);
   const reg = (name, description, inputSchema, fn) => server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: true } }, async (a) => {
     const c = ctx();
     try {
@@ -62901,16 +63081,10 @@ function registrarLectura(server, ctx) {
   reg("list_tasks", "Tareas de seguimiento.", { responsable: external_exports.string().optional(), vencidas: external_exports.boolean().optional() }, async () => noDisponible("la app todav\xEDa no tiene tareas. Usa list_alerts (eventos sin cerrar) y list_leads (siguiente contacto)."));
   reg("list_attachments", "Documentos adjuntos de un evento, gasto o factura.", { tipo: external_exports.enum(["evento", "gasto", "cobro", "factura", "socio"]), id: external_exports.string() }, async (a, c) => {
     const tipo = a.tipo === "evento" || a.tipo === "cobro" ? "ingreso" : a.tipo;
-    const { data, error: error51 } = await c.db.from("documentos").select("id,nombre,tipo,fecha_subida,subido_por_nombre,entity_type,entity_id").eq("entity_type", tipo).eq("entity_id", a.id);
-    return error51 ? noDisponible(error51.message) : ok(data);
+    return ok(await c.acceso.documentos(tipo, a.id));
   });
   reg("get_history", "Historial de cambios hechos con el conector (qui\xE9n, cu\xE1ndo, qu\xE9 cambi\xF3 antes y despu\xE9s).", { entidad: external_exports.string().optional(), id: external_exports.string().optional(), desde: Fecha.optional(), ...Pag }, async (a, c) => {
-    let q = c.db.from("mcp_auditoria").select("*").order("created_at", { ascending: false }).limit(1e3);
-    if (a.entidad) q = q.eq("entidad", a.entidad);
-    if (a.id) q = q.eq("entidad_id", a.id);
-    if (a.desde) q = q.gte("created_at", a.desde);
-    const { data, error: error51 } = await q;
-    return error51 ? noDisponible(error51.message) : ok(paginar(data ?? [], a.limit, a.cursor));
+    return ok(paginar(await c.acceso.historial({ entidad: a.entidad, id: a.id, desde: a.desde }), a.limit, a.cursor));
   });
 }
 
@@ -62972,15 +63146,14 @@ function registrarEscritura(server, ctx) {
   const reg = (name, description, inputSchema, fn) => server.registerTool(name, { description, inputSchema: { ...inputSchema, ...Comunes }, annotations: { readOnlyHint: false, destructiveHint: false } }, async (a) => {
     const c = ctx();
     try {
-      return await fn(a, c, new Datos(c.db));
+      return await fn(a, c, new Datos(c.acceso));
     } catch (e) {
       return fallo(e instanceof Error ? e.message : String(e));
     }
   });
   const guardar = async (tabla, fila, id) => {
-    const q = id ? ctx().db.from(tabla).update(fila).eq("id", id) : ctx().db.from(tabla).insert(fila);
-    const { error: error51 } = await q;
-    if (error51) throw new Error(`No se pudo guardar (${tabla}): ${error51.message}`);
+    if (id) await ctx().acceso.actualizar(tabla, id, fila);
+    else await ctx().acceso.insertar(tabla, fila);
   };
   const evento = async (d, id) => {
     const i = (await d.ingresos()).find((x) => x.id === id);
@@ -63265,8 +63438,7 @@ function registrarEscritura(server, ctx) {
     const nuevos = a.evento_ids.filter((id) => !ya.has(id));
     if (!nuevos.length) return ok({ ya_vinculada: true });
     return escribir(c, "link_invoice_to_event", a, { entidad: "factura", entidadId: a.factura_id, antes: [...ya], despues: [...ya, ...nuevos] }, async () => {
-      const { error: error51 } = await c.db.from("factura_eventos").insert(nuevos.map((ingreso_id) => ({ factura_id: a.factura_id, ingreso_id })));
-      if (error51) throw new Error(error51.message);
+      for (const ingreso_id of nuevos) await c.acceso.insertar("factura_eventos", { factura_id: a.factura_id, ingreso_id });
       return { vinculados: nuevos };
     });
   });
@@ -63301,8 +63473,7 @@ function registrarEscritura(server, ctx) {
     const err = validarPresupuesto(p);
     if (err) throw new Error(err);
     return escribir(c, "create_budget", a, { entidad: "presupuesto", despues: { titulo: p.titulo, cliente: p.cliente, ...totalesPresupuesto(p) } }, async () => {
-      const { data, error: error51 } = await c.db.from("presupuestos").insert({ linea_negocio: "montada_sound", contenido: p }).select("id,numero").single();
-      if (error51) throw new Error(error51.message);
+      const data = await c.acceso.insertar("presupuestos", { linea_negocio: "montada_sound", contenido: p }, "id,numero");
       return { creado: true, id: data.id, numero: data.numero, totales: totalesPresupuesto(p) };
     });
   });
@@ -63318,8 +63489,7 @@ function registrarEscritura(server, ctx) {
   }, async (a, c) => {
     const l = { id: crypto.randomUUID(), nombre: a.nombre.trim(), email: a.email ?? "", telefono: a.telefono ?? "", contacto: a.atiende ?? "", nif: "", direccion: "", canal: a.canal.trim(), servicio: a.servicio ?? "otro", estado: "pendiente", motivo: "", notas: a.notas ?? "", fecha: a.fecha ?? c.hoy, cierre: null };
     return escribir(c, "create_lead", a, { entidad: "lead", entidadId: l.id, despues: l }, async () => {
-      const { error: error51 } = await c.db.from("sound_leads").insert(l);
-      if (error51) throw new Error(error51.message);
+      await c.acceso.insertar("sound_leads", l);
       return { creado: true, lead: l };
     });
   });
@@ -63341,17 +63511,15 @@ function registrarEscritura(server, ctx) {
     });
   });
   reg("create_client", "Crea un cliente en la Base de datos de La Montada.", { nombre: external_exports.string().min(1).max(200) }, async (a, c) => escribir(c, "create_client", a, { entidad: "cliente", despues: { nombre: a.nombre } }, async () => {
-    const { data, error: error51 } = await c.db.rpc("crear_carpeta_sound", { p_nombre: a.nombre.trim() });
-    if (error51) throw new Error(error51.message);
-    return { creado: true, id: data, aviso: "Completa sus datos en Base de datos." };
+    const id = await c.acceso.crearCliente(a.nombre);
+    return { creado: true, id, aviso: "Completa sus datos en Base de datos." };
   }));
   reg("add_cash_balance", "Apunta el saldo real de una cuenta (CaixaBank, Efectivo\u2026) en una fecha. Es una foto del saldo, no un movimiento.", { cuenta: external_exports.string(), fecha: Fecha2, importe: external_exports.number().finite().min(-1e6).max(1e7), nota: external_exports.string().max(300).optional() }, async (a, c, d) => {
     const cuentas = await d.cuentas(), id = await cuentaValida(d, a.cuenta), e = { cuentaId: id, fecha: a.fecha, importe: a.importe, nota: a.nota ?? "" };
     const err = validarSaldo(e, cuentas, c.hoy);
     if (err) throw new Error(err);
     return escribir(c, "add_cash_balance", a, { entidad: "saldo_caja", despues: { cuenta: cuentas.find((x) => x.id === id)?.nombre, fecha: a.fecha, importe: r24(a.importe) } }, async () => {
-      const { data, error: error51 } = await c.db.from("saldos_caja").insert({ ...toDbSaldo(e), created_by: c.usuario.id }).select("id").single();
-      if (error51) throw new Error(error51.message);
+      const data = await c.acceso.insertar("saldos_caja", toDbSaldo(e), "id");
       return { apuntado: true, id: data.id };
     });
   });
@@ -63421,8 +63589,7 @@ function registrarEscritura(server, ctx) {
     });
   });
   reg("dismiss_alert", "Descarta un aviso (por su id de list_alerts) para que deje de salir en el conector.", { aviso_id: external_exports.string().min(3).max(200) }, async (a, c) => escribir(c, "dismiss_alert", a, { entidad: "aviso", entidadId: a.aviso_id, despues: { descartado: true } }, async () => {
-    const { error: error51 } = await c.db.from("avisos_descartados").upsert({ user_id: c.usuario.id, aviso_id: a.aviso_id });
-    if (error51) throw new Error(error51.message);
+    await c.acceso.descartar(a.aviso_id);
     return { descartado: true };
   }));
   reg("complete_task", "Marca una tarea como hecha.", { id: external_exports.string() }, async () => noDisponible("la app todav\xEDa no tiene tareas."));
@@ -63448,14 +63615,13 @@ function servidor(ctx) {
     ({ semana }) => ({ messages: [{ role: "user", content: { type: "text", text: `Haz el resumen semanal de La Montada${semana ? ` de la semana del ${semana}` : ""}. Usa get_overview, list_events (pr\xF3ximos 14 d\xEDas y los de la semana), list_receivables (vencidos), list_payables y list_alerts. Estructura: 1) Dinero (banco, por cobrar, por pagar) 2) Eventos de la semana y de la siguiente 3) Cobros vencidos con cliente y d\xEDas 4) Pagos pendientes 5) Eventos sin cerrar 6) Tres acciones concretas para esta semana. En espa\xF1ol, breve, con importes en euros.` } }] })
   );
   s.registerResource("acuerdo_socios", "montada://acuerdo-socios", { title: "Acuerdo de socios", description: "Porcentajes de reparto por subl\xEDnea y colch\xF3n de caja vigentes", mimeType: "application/json" }, async (uri) => {
-    const d = new Datos(ctx.db);
+    const d = new Datos(ctx.acceso);
     const [pct, socios, colchon] = await Promise.all([d.porcentajes(), d.socios(), d.colchon()]);
     const nombre = (id) => socios.find((x) => x.id === id)?.nombre ?? id;
     return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ colchon_caja: colchon, porcentajes: pct.map((p) => ({ sublinea: p.sublinea, socio: nombre(p.socioId), porcentaje: p.porcentaje, desde: p.desde })), documento_firmado: "No disponible: el acuerdo firmado no est\xE1 subido a la app." }, null, 1) }] };
   });
   return s;
 }
-var faltan = (cfg) => [...cfg.supabase ? [] : ["SUPABASE_URL / SUPABASE_ANON_KEY"], ...cfg.jwt ? [] : ["SUPABASE_LEGACY_JWT_SECRET"]];
 async function errorRpc(req, res, que) {
   let id = null;
   try {
@@ -63466,33 +63632,28 @@ async function errorRpc(req, res, que) {
   return json3(res, 200, { jsonrpc: "2.0", id, error: { code: -32603, message: `Servidor MCP mal configurado: falta ${que.join(" y ")} en Vercel (Settings \u2192 Environment Variables) y volver a desplegar.` } });
 }
 function estado(res) {
-  const cfg = configurado();
-  return json3(res, 200, { ok: cfg.supabase && cfg.jwt, faltan: faltan(cfg) });
+  const f = faltan();
+  return json3(res, 200, { ok: f.length === 0, faltan: f });
 }
 async function mcp(req, res) {
   cors(res);
   if (req.method === "OPTIONS") return void res.writeHead(204).end();
   const o = origen(req);
   const noAutorizado = (msg) => json3(res, 401, { error: "invalid_token", error_description: msg }, { "WWW-Authenticate": `Bearer resource_metadata="${o}/.well-known/oauth-protected-resource"` });
-  const cfg = configurado();
   const auth = req.headers.authorization ?? "";
   const tk = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
-  if (!cfg.supabase) return errorRpc(req, res, faltan(cfg));
   if (!tk) return noAutorizado("Falta el token. Conecta desde Claude o usa un token personal de \xABConectar con Claude\xBB.");
   if (req.method !== "POST") return json3(res, 405, { error: "Usa POST (servidor MCP sin sesi\xF3n)." }, { Allow: "POST, OPTIONS" });
-  let ctx;
-  if (tk.split(".").length === 3) {
-    const { data: g, error: eg } = await anonimo().auth.getUser(tk);
-    if (eg || !g.user) return noAutorizado("Sesi\xF3n de la app no v\xE1lida o caducada. Vuelve a entrar.");
-    ctx = { db: clienteDeUsuario(tk), usuario: { id: g.user.id, nombre: g.user.user_metadata?.nombre ?? g.user.email ?? "", email: g.user.email ?? "" }, hoy: hoyISO() };
-  } else {
-    const { data, error: error51 } = await anonimo().rpc("mcp_resolver_token", { p_token: tk });
-    if (error51 || !data) return noAutorizado("Token no v\xE1lido, caducado o revocado.");
-    const u = data;
-    if (u.limite_superado) return json3(res, 429, { error: "Demasiadas llamadas: m\xE1ximo 120 por minuto. Espera un momento." }, { "Retry-After": "60" });
-    if (!cfg.jwt) return errorRpc(req, res, faltan(cfg));
-    ctx = { db: clienteDeUsuario(sesionDeUsuario(u.user_id, u.email)), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
-  }
+  const f = faltan();
+  if (f.length) return errorRpc(req, res, f);
+  const { data, error: error51 } = await anonimo().rpc("mcp_resolver_token", { p_token: tk });
+  if (error51 || !data) return noAutorizado("Token no v\xE1lido, caducado o revocado.");
+  const u = data;
+  if (u.limite_superado) return json3(res, 429, { error: "Demasiadas llamadas: m\xE1ximo 120 por minuto. Espera un momento." }, { "Retry-After": "60" });
+  const db = servicio();
+  const permisos = await cargarPermisos(db, u.user_id);
+  if (!permisoLinea(permisos, "view")) return json3(res, 403, { error: "Tu usuario no tiene acceso a La Montada." });
+  const ctx = { acceso: new Acceso(db, permisos), usuario: { id: u.user_id, nombre: u.nombre, email: u.email }, hoy: hoyISO() };
   const s = servidor(ctx);
   const t = new StreamableHTTPServerTransport({ sessionIdGenerator: void 0, enableJsonResponse: true });
   res.on("close", () => {

@@ -12,14 +12,23 @@ const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e
 
 type Paso = { nombre: string; ok: boolean; detalle: string };
 
-/** Llama al conector como lo haría Claude, pero con la sesión de la app. */
+const NOMBRE_PRUEBA = 'Prueba de conexión (automática)';
+const revocarPruebas = async () => {
+  const { data } = await supabase.rpc('mcp_mis_tokens');
+  for (const t of ((data ?? []) as Token[]).filter((x) => x.nombre === NOMBRE_PRUEBA && !x.revocado_en)) await supabase.rpc('mcp_revocar_token', { p_id: t.id });
+};
+
+/** Recorre el mismo camino que Claude, con un token del conector creado solo para la prueba y revocado al acabar. */
 async function probarConector(): Promise<Paso[]> {
-  const { data } = await supabase.auth.getSession();
-  const jwt = data.session?.access_token;
-  if (!jwt) return [{ nombre: 'Sesión', ok: false, detalle: 'No hay sesión en la app: vuelve a entrar.' }];
+  const { data, error } = await supabase.rpc('mcp_crear_token_personal', { p_nombre: NOMBRE_PRUEBA });
+  const tokenConector = (data as { access_token?: string } | null)?.access_token;
+  if (error || !tokenConector) return [{ nombre: 'Token del conector', ok: false, detalle: errorTexto(error) }];
+  try { return await recorrer(tokenConector); } finally { await revocarPruebas(); }
+}
+async function recorrer(tokenConector: string): Promise<Paso[]> {
   let id = 0;
   const rpc = async (method: string, params?: unknown) => {
-    const r = await fetch(URL_MCP, { method: 'POST', headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Mcp-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
+    const r = await fetch(URL_MCP, { method: 'POST', headers: { Authorization: `Bearer ${tokenConector}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Mcp-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
     const texto = await r.text();
     let j: { result?: unknown; error?: { message?: string } };
     try { j = JSON.parse(texto); } catch { throw new Error(`HTTP ${r.status}: ${texto.slice(0, 200) || 'respuesta vacía'}`); }
@@ -30,6 +39,13 @@ async function probarConector(): Promise<Paso[]> {
   const paso = async (nombre: string, f: () => Promise<string>) => {
     try { pasos.push({ nombre, ok: true, detalle: await f() }); return true; } catch (e) { pasos.push({ nombre, ok: false, detalle: errorTexto(e) }); return false; }
   };
+  if (!await paso('Inicio de sesión (OAuth)', async () => {
+    const sinToken = await fetch(URL_MCP, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (sinToken.status !== 401 || !sinToken.headers.get('WWW-Authenticate')) throw new Error(`Sin token tendría que pedir acceso (401) y responde ${sinToken.status}.`);
+    const m = await fetch('/.well-known/oauth-authorization-server').then((r) => r.json()) as { authorization_endpoint?: string; token_endpoint?: string; registration_endpoint?: string };
+    if (!m.authorization_endpoint || !m.token_endpoint || !m.registration_endpoint) throw new Error('Faltan direcciones de OAuth.');
+    return 'Claude encuentra la pantalla de permiso';
+  })) return pasos;
   if (!await paso('initialize', async () => { const r = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'prueba-finanzas-pro', version: '1' } }); return `Protocolo ${String(r.protocolVersion)} · ${String((r.serverInfo as { name?: string })?.name ?? '')}`; })) return pasos;
   if (!await paso('tools/list', async () => `${((await rpc('tools/list')).tools as unknown[]).length} herramientas`)) return pasos;
   await paso('get_overview', async () => {
@@ -58,7 +74,7 @@ export function ConectarClaude() {
   const [prueba, setPrueba] = useState<Paso[] | null>(null);
   const [probando, setProbando] = useState(false);
   useEffect(() => { void fetch(`${URL_MCP}?ruta=estado`).then((r) => r.json()).then((j: { faltan?: string[] }) => setFaltan(j.faltan ?? [])).catch(() => setFaltan([])); }, []);
-  const probar = async () => { setProbando(true); setPrueba(null); try { setPrueba(await probarConector()); } finally { setProbando(false); } };
+  const probar = async () => { setProbando(true); setPrueba(null); try { setPrueba(await probarConector()); } catch (e) { setError(errorTexto(e)); } finally { setProbando(false); void cargar(); } };
 
   const cargar = async () => { const { data, error: e } = await supabase.rpc('mcp_mis_tokens'); if (e) setError(e.message); else setTokens((data ?? []) as Token[]); };
   useEffect(() => { void cargar(); }, []);
@@ -89,16 +105,15 @@ export function ConectarClaude() {
           {faltan.length > 0 && (
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-[14px] text-amber-900" role="alert">
               <b>Servidor MCP mal configurado: falta {faltan.join(' y ')}.</b> Claude no podrá terminar de conectar hasta que se añada en Vercel (Settings → Environment Variables, en Production) y se vuelva a desplegar.
-              {faltan.includes('SUPABASE_LEGACY_JWT_SECRET') && <> El valor está en Supabase → Project Settings → JWT Keys → «Legacy JWT Secret».</>}
+              {faltan.some((f) => f.startsWith('SUPABASE_SERVICE_ROLE_KEY')) && <> El valor está en Supabase → Project Settings → API Keys → Secret keys («sb_secret_…»).</>}
             </div>
           )}
           <Widget title="Probar conexión">
-            <p className="text-[14px] text-ink-2">Llama al conector como lo hace Claude (initialize, lista de herramientas y get_overview) con tu usuario.</p>
+            <p className="text-[14px] text-ink-2">Llama al conector como lo hace Claude (initialize, lista de herramientas y get_overview) usando un token del conector, no tu sesión de la app. Si sale todo OK, Claude también conecta. El token se borra al terminar.</p>
             <div className="mt-3"><Btn type="button" onClick={() => void probar()} disabled={probando}>{probando ? 'Probando…' : 'Probar conexión'}</Btn></div>
             {prueba && (
               <ul className="mt-3 space-y-1.5 text-[14px]">
                 {prueba.map((p) => <li key={p.nombre} className="flex gap-2 items-start"><Pill tone={p.ok ? 'positive' : 'negative'}>{p.ok ? 'OK' : 'Error'}</Pill><span><b>{p.nombre}</b> · <span className="break-all">{p.detalle}</span></span></li>)}
-                {prueba.every((p) => p.ok) && faltan.length > 0 && <li className="text-amber-800">La prueba usa tu sesión de la app; Claude seguirá fallando hasta que se añada {faltan.join(' y ')}.</li>}
               </ul>
             )}
           </Widget>

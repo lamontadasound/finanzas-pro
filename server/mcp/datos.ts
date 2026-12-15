@@ -1,6 +1,6 @@
-// Carga de datos de La Montada con la sesión del usuario (pasa por sus permisos)
+// Carga de datos de La Montada con los permisos del usuario (ver acceso.ts)
 // y utilidades comunes de las herramientas.
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Acceso } from './acceso';
 import { mapIngreso, mapGasto, mapGastoEvento, mapFactura, mapSocio, mapMovimientoSocio, mapEquipo } from '../../src/lib/dbMap';
 import { lineaDeIngreso, lineaDeGasto, lineaDeFactura } from '../../src/lib/contabilidad';
 import { mapCuenta, mapSaldo, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../src/lib/caja';
@@ -8,47 +8,34 @@ import { mapAsignacion, mapPorcentaje, type AsignacionReparto, type PorcentajeSu
 import type { Ingreso, Gasto, GastoEvento, Factura, Socio, MovimientoSocio, Equipo } from '../../src/types';
 
 export interface Usuario { id: string; nombre: string; email: string }
-export interface Contexto { db: SupabaseClient; usuario: Usuario; hoy: string }
+export interface Contexto { acceso: Acceso; usuario: Usuario; hoy: string }
 
 export const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100 || 0;
 export const hoyISO = () => new Date().toISOString().slice(0, 10);
 
-async function todo<T = Record<string, unknown>>(db: SupabaseClient, tabla: string, select = '*', mod?: (q: any) => any): Promise<T[]> {
-  const out: T[] = [];
-  for (let desde = 0; ; desde += 1000) {
-    let q = db.from(tabla).select(select).range(desde, desde + 999);
-    if (mod) q = mod(q);
-    const { data, error } = await q;
-    if (error) throw new Error(`${tabla}: ${error.message}`);
-    out.push(...((data ?? []) as T[]));
-    if (!data || data.length < 1000) return out;
-  }
-}
-
 /** Datos de la línea La Montada, cargados una sola vez por llamada. */
 export class Datos {
   private cache = new Map<string, Promise<unknown>>();
-  constructor(private db: SupabaseClient) {}
+  constructor(private acceso: Acceso) {}
   private una<T>(k: string, f: () => Promise<T>): Promise<T> { if (!this.cache.has(k)) this.cache.set(k, f()); return this.cache.get(k) as Promise<T>; }
-  ingresosTodos = () => this.una('ingresosTodos', async () => (await todo(this.db, 'ingresos')).map((r) => mapIngreso(r as never)));
-  ingresos = () => this.una('ingresos', async () => (await this.ingresosTodos()).filter((i: Ingreso) => lineaDeIngreso(i) === 'montada_sound'));
-  gastos = () => this.una('gastos', async () => (await todo(this.db, 'gastos')).map((r) => mapGasto(r as never)).filter((g: Gasto) => lineaDeGasto(g) === 'montada_sound'));
-  gastosEvento = () => this.una('gastosEvento', async () => { const ids = new Set((await this.ingresos()).map((i) => i.id)); return (await todo(this.db, 'gastos_evento')).map((r) => mapGastoEvento(r as never)).filter((g: GastoEvento) => ids.has(g.ingresoId)); });
-  facturas = () => this.una('facturas', async () => (await todo(this.db, 'facturas')).map((r) => mapFactura(r as never)).filter((f: Factura) => lineaDeFactura(f) === 'montada_sound'));
-  socios = () => this.una('socios', async () => (await todo(this.db, 'socios')).map((r) => mapSocio(r as never)).filter((s: Socio) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'));
-  movimientos = () => this.una('movimientos', async () => { const ids = new Set((await this.socios()).map((s) => s.id)); return (await todo(this.db, 'movimientos_socios')).map((r) => mapMovimientoSocio(r as never)).filter((m: MovimientoSocio) => ids.has(m.socioId)); });
-  cuentas = () => this.una('cuentas', async () => (await todo<RawCuenta>(this.db, 'cuentas_caja', '*', (q) => q.eq('linea', 'montada_sound'))).map(mapCuenta) as CuentaCaja[]);
-  saldos = () => this.una('saldos', async () => (await todo<RawSaldo>(this.db, 'saldos_caja')).map(mapSaldo) as SaldoCaja[]);
-  porcentajes = () => this.una('porcentajes', async () => (await todo<RawPorcentaje>(this.db, 'reparto_sublineas', 'sublinea,socio_id,porcentaje,desde')).map(mapPorcentaje) as PorcentajeSublinea[]);
-  asignaciones = () => this.una('asignaciones', async () => (await todo<RawAsignacion>(this.db, 'reparto_asignaciones', 'movimiento_id,anio,trimestre,sublinea,importe')).map(mapAsignacion) as AsignacionReparto[]);
-  colchon = () => this.una('colchon', async () => { const { data } = await this.db.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(); return Number(data?.valor ?? 5000) || 5000; });
-  enlaces = () => this.una('enlaces', async () => todo<{ factura_id: string; ingreso_id: string }>(this.db, 'factura_eventos', 'factura_id,ingreso_id'));
-  equipo = () => this.una('equipo', async () => (await todo(this.db, 'equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
-  leads = () => this.una('leads', async () => todo<Record<string, unknown>>(this.db, 'sound_leads', '*', (q) => q.eq('eliminado', false)));
-  presupuestos = () => this.una('presupuestos', async () => todo<Record<string, unknown>>(this.db, 'presupuestos', 'id,numero,linea_negocio,contenido,revision', (q) => q.eq('linea_negocio', 'montada_sound')));
-  contratos = () => this.una('contratos', async () => todo<Record<string, unknown>>(this.db, 'sound_contracts'));
-  clientes = () => this.una('clientes', async () => todo<Record<string, unknown>>(this.db, 'crm_sound_clientes', '*,cliente:clientes(*)', (q) => q.is('eliminado_en', null).eq('carpeta_cliente', true)));
-  descartados = (uid: string) => this.una('descartados', async () => new Set((await todo<{ aviso_id: string }>(this.db, 'avisos_descartados', 'aviso_id', (q) => q.eq('user_id', uid))).map((r) => r.aviso_id)));
+  ingresos = () => this.una('ingresos', async () => (await this.acceso.leer('ingresos')).map((r) => mapIngreso(r as never)).filter((i: Ingreso) => lineaDeIngreso(i) === 'montada_sound'));
+  gastos = () => this.una('gastos', async () => (await this.acceso.leer('gastos')).map((r) => mapGasto(r as never)).filter((g: Gasto) => lineaDeGasto(g) === 'montada_sound'));
+  gastosEvento = () => this.una('gastosEvento', async () => { const ids = new Set((await this.ingresos()).map((i) => i.id)); return (await this.acceso.leer('gastos_evento')).map((r) => mapGastoEvento(r as never)).filter((g: GastoEvento) => ids.has(g.ingresoId)); });
+  facturas = () => this.una('facturas', async () => (await this.acceso.leer('facturas')).map((r) => mapFactura(r as never)).filter((f: Factura) => lineaDeFactura(f) === 'montada_sound'));
+  socios = () => this.una('socios', async () => (await this.acceso.leer('socios')).map((r) => mapSocio(r as never)).filter((s: Socio) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'));
+  movimientos = () => this.una('movimientos', async () => { const ids = new Set((await this.socios()).map((s) => s.id)); return (await this.acceso.leer('movimientos_socios')).map((r) => mapMovimientoSocio(r as never)).filter((m: MovimientoSocio) => ids.has(m.socioId)); });
+  cuentas = () => this.una('cuentas', async () => (await this.acceso.leer<RawCuenta>('cuentas_caja')).map(mapCuenta) as CuentaCaja[]);
+  saldos = () => this.una('saldos', async () => (await this.acceso.leer<RawSaldo>('saldos_caja')).map(mapSaldo) as SaldoCaja[]);
+  porcentajes = () => this.una('porcentajes', async () => (await this.acceso.leer<RawPorcentaje>('reparto_sublineas', 'sublinea,socio_id,porcentaje,desde')).map(mapPorcentaje) as PorcentajeSublinea[]);
+  asignaciones = () => this.una('asignaciones', async () => (await this.acceso.leer<RawAsignacion>('reparto_asignaciones', 'movimiento_id,anio,trimestre,sublinea,importe')).map(mapAsignacion) as AsignacionReparto[]);
+  colchon = () => this.una('colchon', async () => Number((await this.acceso.leer('ajustes_linea', 'valor', { clave: 'colchon_caja' }))[0]?.valor ?? 5000) || 5000);
+  enlaces = () => this.una('enlaces', async () => this.acceso.leer<{ factura_id: string; ingreso_id: string }>('factura_eventos', 'factura_id,ingreso_id'));
+  equipo = () => this.una('equipo', async () => (await this.acceso.leer('equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
+  leads = () => this.una('leads', async () => this.acceso.leer<Record<string, unknown>>('sound_leads', '*', { eliminado: false }));
+  presupuestos = () => this.una('presupuestos', async () => this.acceso.leer<Record<string, unknown>>('presupuestos', 'id,numero,linea_negocio,contenido,revision'));
+  contratos = () => this.una('contratos', async () => this.acceso.leer<Record<string, unknown>>('sound_contracts'));
+  clientes = () => this.una('clientes', async () => this.acceso.leer<Record<string, unknown>>('crm_sound_clientes', '*,cliente:clientes(*)', { eliminado_en: null, carpeta_cliente: true }));
+  descartados = () => this.una('descartados', () => this.acceso.descartados());
   /** Facturas emitidas (no borradores ni anuladas) de un evento: enlace directo o tabla factura_eventos. */
   async facturasDe(ingresoId: string, soloFiscales = true): Promise<Factura[]> {
     const [fs, en] = await Promise.all([this.facturas(), this.enlaces()]);
@@ -84,11 +71,12 @@ export async function escribir<T>(ctx: Contexto, herramienta: string, o: Opcione
   if (o.dry_run) return ok({ dry_run: true, haria: { herramienta, entidad: plan.entidad, id: plan.entidadId ?? null, antes: plan.antes ?? null, despues: plan.despues }, aviso: 'No se ha guardado nada.' });
   const clave = o.idempotency_key?.trim();
   if (clave) {
-    const { data } = await ctx.db.from('mcp_idempotencia').select('resultado').eq('user_id', ctx.usuario.id).eq('clave', clave).maybeSingle();
+    const data = await ctx.acceso.repetida(clave);
     if (data) return ok({ repetido: true, aviso: 'Esta clave de idempotencia ya se usó: no se ha vuelto a guardar.', resultado: data.resultado });
   }
   const resultado = await aplicar();
-  await ctx.db.from('mcp_auditoria').insert({ user_id: ctx.usuario.id, via: 'Claude', herramienta, entidad: plan.entidad, entidad_id: plan.entidadId ?? (resultado as { id?: string })?.id ?? null, antes: plan.antes ?? null, despues: plan.despues });
-  if (clave) await ctx.db.from('mcp_idempotencia').insert({ user_id: ctx.usuario.id, clave, herramienta, resultado: resultado as never });
+  const apuntado = await ctx.acceso.apuntarHistorial({ herramienta, entidad: plan.entidad, entidad_id: plan.entidadId ?? (resultado as { id?: string })?.id ?? null, antes: plan.antes ?? null, despues: plan.despues });
+  if (clave) await ctx.acceso.recordar(clave, herramienta, resultado);
+  if (!apuntado) return ok({ ...(resultado as object), aviso_historial: 'El cambio SÍ se ha guardado, pero no se pudo apuntar en el Historial. No lo repitas.' });
   return ok(resultado);
 }

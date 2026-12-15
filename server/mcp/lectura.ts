@@ -80,7 +80,7 @@ export async function panel(ctx: Contexto, d: Datos) {
 export async function avisosActivos(ctx: Contexto, d: Datos) {
   const ingresos = await eventosNegocio(d);
   const ids = new Set(ingresos.map((i) => i.id));
-  const [gastos, gEv, fs, en, descartados] = await Promise.all([d.gastos(), d.gastosEvento(), d.facturas(), d.enlaces(), d.descartados(ctx.usuario.id)]);
+  const [gastos, gEv, fs, en, descartados] = await Promise.all([d.gastos(), d.gastosEvento(), d.facturas(), d.enlaces(), d.descartados()]);
   const facturasDe = (id: string) => { const s = new Set(en.filter((e) => e.ingreso_id === id).map((e) => e.factura_id)); return fs.filter((f) => (f.ingresoId === id || s.has(f.id)) && f.tipo === 'emitida' && f.estado !== 'borrador' && f.estado !== 'anulada'); };
   const m = '/lineas/montada-sound';
   return calcularAvisos({ ingresos, gastos, gastosEvento: gEv.filter((g) => ids.has(g.ingresoId)), hoy: ctx.hoy, facturasDe, rutaEventos: `${m}/eventos`, rutaGastos: `${m}/gastos`, rutaGastosEvento: `${m}/gastos-eventos`, rutaPagos: `${m}/pagos` })
@@ -89,7 +89,7 @@ export async function avisosActivos(ctx: Contexto, d: Datos) {
 }
 
 export function registrarLectura(server: McpServer, ctx: () => Contexto) {
-  const D = () => new Datos(ctx().db);
+  const D = () => new Datos(ctx().acceso);
   const reg = (name: string, description: string, inputSchema: Record<string, z.ZodTypeAny>, fn: (a: any, c: Contexto, d: Datos) => Promise<ReturnType<typeof ok>>) =>
     server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: true } }, async (a: any) => { const c = ctx(); try { return await fn(a, c, D()); } catch (e) { return { content: [{ type: 'text', text: JSON.stringify({ error: e instanceof Error ? e.message : String(e) }) }], isError: true }; } });
 
@@ -274,12 +274,9 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
   reg('list_tasks', 'Tareas de seguimiento.', { responsable: z.string().optional(), vencidas: z.boolean().optional() }, async () => noDisponible('la app todavía no tiene tareas. Usa list_alerts (eventos sin cerrar) y list_leads (siguiente contacto).'));
   reg('list_attachments', 'Documentos adjuntos de un evento, gasto o factura.', { tipo: z.enum(['evento', 'gasto', 'cobro', 'factura', 'socio']), id: z.string() }, async (a, c) => {
     const tipo = a.tipo === 'evento' || a.tipo === 'cobro' ? 'ingreso' : a.tipo;
-    const { data, error } = await c.db.from('documentos').select('id,nombre,tipo,fecha_subida,subido_por_nombre,entity_type,entity_id').eq('entity_type', tipo).eq('entity_id', a.id);
-    return error ? noDisponible(error.message) : ok(data);
+    return ok(await c.acceso.documentos(tipo, a.id));
   });
   reg('get_history', 'Historial de cambios hechos con el conector (quién, cuándo, qué cambió antes y después).', { entidad: z.string().optional(), id: z.string().optional(), desde: Fecha.optional(), ...Pag }, async (a, c) => {
-    let q = c.db.from('mcp_auditoria').select('*').order('created_at', { ascending: false }).limit(1000);
-    if (a.entidad) q = q.eq('entidad', a.entidad); if (a.id) q = q.eq('entidad_id', a.id); if (a.desde) q = q.gte('created_at', a.desde);
-    const { data, error } = await q; return error ? noDisponible(error.message) : ok(paginar(data ?? [], a.limit, a.cursor));
+    return ok(paginar(await c.acceso.historial({ entidad: a.entidad, id: a.id, desde: a.desde }), a.limit, a.cursor));
   });
 }

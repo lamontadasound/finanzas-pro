@@ -1,31 +1,28 @@
 // Configuración del servidor MCP (Vercel Functions). Las claves vienen de las
 // variables de entorno de Vercel; nunca del código.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { createHmac } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 export const SUPABASE_ANON = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
-/** Clave «Legacy JWT Secret» de Supabase (Settings → JWT Keys). La pone Julia en Vercel. */
-const JWT_SECRET = process.env.SUPABASE_LEGACY_JWT_SECRET || '';
+/** Clave secreta de Supabase (Settings → API Keys → Secret keys, «sb_secret_…»). Solo existe en el servidor. */
+const CLAVE_SECRETA = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
 
-export const configurado = () => ({ supabase: !!(SUPABASE_URL && SUPABASE_ANON), jwt: !!JWT_SECRET });
+/** Evita el despiste de pegar la clave pública: con ella todo saldría vacío. */
+export function esClaveSecreta(k: string): boolean {
+  if (k.startsWith('sb_secret_')) return true;
+  try { return JSON.parse(Buffer.from(k.split('.')[1] ?? '', 'base64url').toString()).role === 'service_role'; } catch { return false; }
+}
+/** Qué falta en Vercel para que el conector funcione (nombres, nunca valores). */
+export const faltan = (): string[] => [
+  ...(SUPABASE_URL && SUPABASE_ANON ? [] : ['SUPABASE_URL / SUPABASE_ANON_KEY']),
+  ...(esClaveSecreta(CLAVE_SECRETA) ? [] : [CLAVE_SECRETA ? 'SUPABASE_SERVICE_ROLE_KEY (la que hay no es una clave secreta)' : 'SUPABASE_SERVICE_ROLE_KEY']),
+];
 
 export const anonimo = (): SupabaseClient => createClient(SUPABASE_URL, SUPABASE_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
 
-const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-/** Sesión de Supabase del usuario, de 10 minutos, para que cada consulta pase por sus permisos (RLS). */
-export function sesionDeUsuario(userId: string, email?: string): string {
-  const ahora = Math.floor(Date.now() / 1000);
-  const cab = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const cuerpo = b64url(JSON.stringify({ sub: userId, role: 'authenticated', aud: 'authenticated', email, iat: ahora, exp: ahora + 600, iss: `${SUPABASE_URL}/auth/v1` }));
-  const firma = b64url(createHmac('sha256', JWT_SECRET).update(`${cab}.${cuerpo}`).digest());
-  return `${cab}.${cuerpo}.${firma}`;
-}
-export const clienteDeUsuario = (jwt: string): SupabaseClient => createClient(SUPABASE_URL, SUPABASE_ANON, {
-  auth: { persistSession: false, autoRefreshToken: false },
-  global: { headers: { Authorization: `Bearer ${jwt}` } },
-});
+/** Cliente con la clave secreta: se salta el RLS. Solo lo usa handler.ts para crear el `Acceso` del usuario. */
+export const servicio = (): SupabaseClient => createClient(SUPABASE_URL, CLAVE_SECRETA, { auth: { persistSession: false, autoRefreshToken: false } });
 
 export interface Peticion extends IncomingMessage { body?: unknown; query?: Record<string, string | string[]> }
 
