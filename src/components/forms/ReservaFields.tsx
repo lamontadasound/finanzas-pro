@@ -1,7 +1,7 @@
 import type { Ingreso, PaymentMethod } from '../../types';
 import { CuentaSelect } from './CuentaSelect';
 import { Field } from '../kit';
-import { reservasDe, totalReservasDe } from '../../lib/contabilidad';
+import { reservasDe, tasaCobro, totalReservasDe } from '../../lib/contabilidad';
 import { DesgloseIva } from './DesgloseIva';
 import { fmt } from '../../utils/helpers';
 import { useConfirmStore } from '../../store/useConfirmStore';
@@ -17,9 +17,9 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
   const changeCount = (next: number) => {
     const apply = () => onChange({
       tieneReserva: next > 0, numeroReservas: next === 2 ? 2 : 1,
-      // Las reservas nuevas salen «Con IVA».
-      ...(next > 0 && count === 0 && value.reservaIncluyeIva == null ? { reservaIncluyeIva: true } : {}),
-      ...(next < 2 ? EMPTY_SECOND : count < 2 ? { reserva2IncluyeIva: value.reserva2IncluyeIva ?? true } : {}),
+      // Las reservas nuevas salen como el evento: «Con IVA», salvo que vaya al 0 %.
+      ...(next > 0 && count === 0 && value.reservaIncluyeIva == null ? { reservaIncluyeIva: value.porcentajeIVA !== 0 } : {}),
+      ...(next < 2 ? EMPTY_SECOND : count < 2 ? { reserva2IncluyeIva: value.reserva2IncluyeIva ?? value.porcentajeIVA !== 0 } : {}),
       ...(next === 0 ? { reserva: 0, fechaCobroReserva: undefined, metodoPagoReserva: undefined, reservaIncluyeIva: undefined } : {}),
     });
     const secondHasData = !!(value.reserva2 || value.fechaCobroReserva2 || value.metodoPagoReserva2 || value.reserva2IncluyeIva != null);
@@ -67,7 +67,7 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
           </Field>
           <Field label={`${label}: IVA`}>
             <select className="input-form" value={value[ivaKey] == null ? '' : String(value[ivaKey])} onChange={(e) => onChange({ [ivaKey]: e.target.value === '' ? undefined : e.target.value === 'true' })}>
-              {value[ivaKey] == null && <option value="">Sin indicar (importe recibido)</option>}<option value="true">Con IVA ({value.porcentajeIVA ?? 21} %)</option><option value="false">Sin IVA</option>
+              {value[ivaKey] == null && <option value="">Sin indicar (importe recibido)</option>}<option value="true">Con IVA ({tasaCobro(value)} %)</option><option value="false">Sin IVA</option>
             </select>
           </Field>
           <DesgloseIva className="sm:col-span-2" d={desglose} />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aplicarCobro, cobrosDeIngreso, desglosePendiente, pagosPosibles } from './cobros';
-import { cobradoDe, pendienteDe, totalReservasDe } from './contabilidad';
+import { cobradoDe, pendienteDe, totalesEvento, totalReservasDe } from './contabilidad';
 import type { Ingreso } from '../types';
 
 const ing = (p: Partial<Ingreso>): Ingreso => ({
@@ -85,9 +85,39 @@ describe('La Montada: el importe de reservas y pagos es la base', () => {
     }
   });
   it('usa el IVA del evento y no cambia DJ, Real Madrid ni lo antiguo sin indicar', () => {
-    expect(totalReservasDe({ ...mercedes, porcentajeIVA: 0 })).toBe(2250);
+    expect(totalReservasDe({ ...mercedes, porcentajeIVA: 10 })).toBe(2475);
     expect(totalReservasDe({ ...mercedes, area: 'dj' })).toBe(2250);
     expect(totalReservasDe({ ...mercedes, area: 'dj', lineaNegocio: 'real_madrid' as never })).toBe(2250);
     expect(totalReservasDe({ ...mercedes, reservaIncluyeIva: undefined })).toBe(2250);
+  });
+});
+
+describe('evento al 0 % con una parte cobrada con IVA', () => {
+  const f = { fecha: '2026-12-15', metodo: 'transferencia' as const };
+  const boda = ing({ baseImponible: 1700, porcentajeIVA: 0, importeIVA: 0, total: 1700 });
+  const conReserva = { ...boda, ...aplicarCobro(boda, { pago: 'reserva', importe: 340, incluyeIva: true, ...f }) };
+  it('suma al total solo el 21 % de la reserva y deja el resto sin IVA', () => {
+    expect(conReserva).toMatchObject({ porcentajeIVA: 0, importeIVA: 71.4, total: 1771.4, estadoPago: 'parcial' });
+    expect([cobradoDe(conReserva), pendienteDe(conReserva)]).toEqual([411.4, 1360]);
+    expect(desglosePendiente(conReserva)).toEqual({ base: 1360, iva: 0, total: 1360 });
+  });
+  it('el resto se puede cobrar sin IVA o con IVA, y cierra justo', () => {
+    const sin = { ...conReserva, ...aplicarCobro(conReserva, { pago: 'resto', importe: 1360, incluyeIva: false, ...f }) };
+    expect(sin).toMatchObject({ total: 1771.4, pagosRecibidos: 1360, estadoPago: 'pagado' });
+    expect(cobrosDeIngreso(sin).map((c) => [c.base, c.iva])).toEqual([[340, 71.4], [1360, 0]]);
+    const con = { ...conReserva, ...aplicarCobro(conReserva, { pago: 'resto', importe: 1360, incluyeIva: true, ...f }) };
+    expect(con).toMatchObject({ importeIVA: 357, total: 2057, pagosRecibidos: 1645.6, estadoPago: 'pagado' });
+    expect(cobrosDeIngreso(con).map((c) => [c.base, c.iva])).toEqual([[340, 71.4], [1360, 285.6]]);
+  });
+  it('a medias con IVA desglosa bien y no deja mezclar el resto', () => {
+    const m = { ...conReserva, ...aplicarCobro(conReserva, { pago: 'resto', importe: 360, incluyeIva: true, ...f }) };
+    expect(cobrosDeIngreso(m)[1]).toMatchObject({ base: 360, iva: 75.6 });
+    expect(pendienteDe(m)).toBe(1210);
+    expect(() => aplicarCobro(m, { pago: 'resto', importe: 1000, incluyeIva: false, ...f })).toThrow(/ya tiene una parte apuntada con IVA/);
+  });
+  it('sin ninguna parte con IVA, o en DJ, el total no cambia', () => {
+    expect(totalesEvento({ ...boda, tieneReserva: true, reserva: 340 })).toEqual({ importeIVA: 0, total: 1700 });
+    expect(totalesEvento({ ...boda, tieneReserva: true, reserva: 340, reservaIncluyeIva: true, area: 'dj' })).toEqual({ importeIVA: 0, total: 1700 });
+    expect(totalesEvento({ ...boda, porcentajeIVA: 21 })).toEqual({ importeIVA: 357, total: 2057 });
   });
 });

@@ -17,7 +17,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { uid } from '../../utils/helpers';
 import { ReservaFields } from '../../components/forms/ReservaFields';
-import { pendienteDe, totalReservasDe } from '../../lib/contabilidad';
+import { ivaPorCobros, pendienteDe, tasaCobro, totalesEvento, totalReservasDe } from '../../lib/contabilidad';
 import { EventosSwitch } from '../../components/kit/EventosSwitch';
 import { PageHeader, Metric, Btn, FormGroup, Field, Chips, ToggleCard } from '../../components/kit';
 import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
@@ -325,13 +325,11 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setForm((f) => {
       const next = { ...f, [k]: v };
       if (k === 'baseImponible' || k === 'porcentajeIVA') {
-        const base = Number(next.baseImponible ?? 0);
-        const pct  = Number(next.porcentajeIVA ?? 21);
-        const iva  = Math.round(base * pct) / 100;
-        next.importeIVA = iva;
-        next.total      = base + iva;
-      }
-      if (k === 'baseImponible' || k === 'porcentajeIVA' || k === 'pagosRecibidos' || k === 'reserva' || k === 'tieneReserva' || k === 'reserva2' || k === 'numeroReservas') {
+        // La Montada: al pasar a 0 % el resto va sin IVA, y al volver, con IVA.
+        if (k === 'porcentajeIVA' && area === 'montada' && (Number(v) === 0) !== (f.porcentajeIVA === 0)) next.restanteIncluyeIva = Number(v) !== 0;
+        Object.assign(next, totalesEvento(next));
+      } else if (ivaPorCobros(next)) Object.assign(next, totalesEvento(next));
+      if (k === 'baseImponible' || k === 'porcentajeIVA' || k === 'pagosRecibidos' || k === 'reserva' || k === 'tieneReserva' || k === 'reserva2' || k === 'numeroReservas' || (k === 'restanteIncluyeIva' && ivaPorCobros(next) && next.estadoPago !== 'pagado')) {
         const cobradoTotal = Number(next.pagosRecibidos ?? 0) + totalReservasDe(next);
         next.estadoPago = calcularEstado(Number(next.total ?? 0), cobradoTotal);
       }
@@ -585,6 +583,9 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </div>
           <Field label="Total con IVA" wide>
             <div className="readout readout-lg">{fmt(form.total ?? 0)}</div>
+            {ivaPorCobros(form) && <p className="field-hint">{(form.importeIVA ?? 0) > 0
+              ? `Base ${fmt(form.baseImponible ?? 0)} + ${fmt(form.importeIVA ?? 0)} de IVA de la parte que se cobra con IVA.`
+              : 'Si una parte se cobra con IVA, márcala «Con IVA» en su reserva o en el pago restante y se sumará su 21 %.'}</p>}
           </Field>
         </FormGroup>
 
@@ -600,6 +601,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </Field>
           {permLinea === 'montada_sound' ? <ReservaFields value={form} onChange={(patch) => setForm((previous) => {
             const next = { ...previous, ...patch };
+            if (ivaPorCobros(next)) Object.assign(next, totalesEvento(next));
             return { ...next, estadoPago: calcularEstado(next.total ?? 0, (next.pagosRecibidos ?? 0) + totalReservasDe(next)) };
           })} /> : <ToggleCard
             label="Reserva"
@@ -632,7 +634,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </ToggleCard>}
 <Field label="IVA del pago restante"><select className="input-form" value={form.restanteIncluyeIva==null?'':String(form.restanteIncluyeIva)} onChange={e=>setField('restanteIncluyeIva',e.target.value===''?undefined:e.target.value==='true')}>{(permLinea !== 'montada_sound' || form.restanteIncluyeIva == null) && <option value="">Sin indicar</option>}<option value="true">Con IVA</option><option value="false">Sin IVA</option></select></Field>
           <p className="field-hint field-wide">{permLinea === 'montada_sound'
-            ? `El importe de cada reserva y de cada pago es la base. «Con IVA» le suma el ${form.porcentajeIVA ?? 21} % del evento y ese total es lo cobrado; «Sin IVA» es que se cobró tal cual. Pendiente = total del evento con IVA − total cobrado.`
+            ? `El importe de cada reserva y de cada pago es la base. «Con IVA» le suma el ${tasaCobro(form)} % y ese total es lo cobrado; «Sin IVA» es que se cobró tal cual. Pendiente = total del evento con IVA − total cobrado.`
             : 'Indica cómo se acordó cada cobro. La cantidad pagada es el importe recibido; esta etiqueta no cambia el IVA de la factura.'}</p>
           <Field label="Fecha del pago">
             <input type="date" value={form.fechaPago ?? ''} onChange={(e) => setField('fechaPago', e.target.value)} className="input-form" />

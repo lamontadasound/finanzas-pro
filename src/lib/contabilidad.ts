@@ -29,11 +29,18 @@ export interface Desglose { base: number; iva: number; total: number }
  * en un pago es la BASE. «Con IVA» le suma el IVA del evento (21 % salvo que el
  * evento esté a otro tipo); «Sin IVA» = se cobra tal cual. Los registros
  * antiguos sin indicar, y las demás líneas, siguen siendo el importe recibido.
+ * Un evento al 0 % puede cobrar una parte con IVA: esa parte va al 21 % y sube el
+ * total del evento (ver `totalesEvento`).
  */
+const esMontada = (i: Partial<Ingreso>) => resolveLinea({ id: i.id, area: i.area ?? 'dj', tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === 'montada_sound';
+/** IVA de lo que se cobra «Con IVA»: el del evento o, si va al 0 %, el 21 %. */
+export const tasaCobro = (i: Partial<Ingreso>): number => i.porcentajeIVA || 21;
+/** Evento de La Montada al 0 %: solo llevan IVA los cobros marcados «Con IVA». */
+export const ivaPorCobros = (i: Partial<Ingreso>): boolean => esMontada(i) && i.porcentajeIVA === 0;
 export const desgloseCobro = (i: Partial<Ingreso>, importe: number, conIva?: boolean): Desglose => {
   const n = centimos(importe);
-  if (conIva !== undefined && resolveLinea({ id: i.id, area: i.area ?? 'dj', tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === 'montada_sound') {
-    const iva = conIva ? centimos(n * (i.porcentajeIVA ?? 21) / 100) : 0;
+  if ((conIva !== undefined && esMontada(i)) || ivaPorCobros(i)) {
+    const iva = conIva ? centimos(n * tasaCobro(i) / 100) : 0;
     return { base: n, iva, total: centimos(n + iva) };
   }
   const base = centimos(n * ((i.total ?? 0) > 0 ? (i.baseImponible ?? 0) / i.total! : 1));
@@ -46,6 +53,17 @@ export const reservasDe = (i: Partial<Ingreso>): Desglose[] => !i.tieneReserva ?
 ];
 /** Total cobrado en reservas (no la suma de las bases). */
 export const totalReservasDe = (i: Partial<Ingreso>): number => centimos(reservasDe(i).reduce((a, d) => a + d.total, 0));
+
+/** IVA y total del evento. Al 0 %, la base más el IVA de las partes que se cobran con IVA. */
+export const totalesEvento = (i: Partial<Ingreso>): { importeIVA: number; total: number } => {
+  const base = i.baseImponible ?? 0;
+  let iva = centimos(base * (i.porcentajeIVA ?? 21) / 100);
+  if (ivaPorCobros(i)) {
+    const rs = reservasDe(i), resto = Math.max(0, centimos(base - rs.reduce((a, d) => a + d.base, 0)));
+    iva = centimos(rs.reduce((a, d) => a + d.iva, 0) + desgloseCobro(i, resto, i.restanteIncluyeIva).iva);
+  }
+  return { importeIVA: iva, total: centimos(base + iva) };
+};
 
 export const cobradoDe = (i: Ingreso): number => {
   if (i.estadoPago === 'pagado') return i.total;

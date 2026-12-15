@@ -62227,10 +62227,13 @@ var resolveLinea = (item) => {
 
 // src/lib/contabilidad.ts
 var centimos = (n) => Math.round((n + Number.EPSILON) * 100) / 100 || 0;
+var esMontada = (i) => resolveLinea({ id: i.id, area: i.area ?? "dj", tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === "montada_sound";
+var tasaCobro = (i) => i.porcentajeIVA || 21;
+var ivaPorCobros = (i) => esMontada(i) && i.porcentajeIVA === 0;
 var desgloseCobro = (i, importe2, conIva) => {
   const n = centimos(importe2);
-  if (conIva !== void 0 && resolveLinea({ id: i.id, area: i.area ?? "dj", tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === "montada_sound") {
-    const iva = conIva ? centimos(n * (i.porcentajeIVA ?? 21) / 100) : 0;
+  if (conIva !== void 0 && esMontada(i) || ivaPorCobros(i)) {
+    const iva = conIva ? centimos(n * tasaCobro(i) / 100) : 0;
     return { base: n, iva, total: centimos(n + iva) };
   }
   const base = centimos(n * ((i.total ?? 0) > 0 ? (i.baseImponible ?? 0) / i.total : 1));
@@ -62241,6 +62244,15 @@ var reservasDe = (i) => !i.tieneReserva ? [] : [
   ...i.numeroReservas === 2 ? [desgloseCobro(i, i.reserva2 ?? 0, i.reserva2IncluyeIva)] : []
 ];
 var totalReservasDe = (i) => centimos(reservasDe(i).reduce((a, d) => a + d.total, 0));
+var totalesEvento = (i) => {
+  const base = i.baseImponible ?? 0;
+  let iva = centimos(base * (i.porcentajeIVA ?? 21) / 100);
+  if (ivaPorCobros(i)) {
+    const rs = reservasDe(i), resto = Math.max(0, centimos(base - rs.reduce((a, d) => a + d.base, 0)));
+    iva = centimos(rs.reduce((a, d) => a + d.iva, 0) + desgloseCobro(i, resto, i.restanteIncluyeIva).iva);
+  }
+  return { importeIVA: iva, total: centimos(base + iva) };
+};
 var cobradoDe = (i) => {
   if (i.estadoPago === "pagado") return i.total;
   return (i.pagosRecibidos ?? 0) + totalReservasDe(i);
@@ -62476,7 +62488,7 @@ var r25 = (n) => Math.round(n * 100) / 100;
 function desgloseResto(i, resto, rs) {
   if (i.estadoPago === "pagado") return hastaElEvento(i, resto, rs);
   if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
-  const base = r25(desgloseCobro(i, resto).base);
+  const base = ivaPorCobros(i) && i.restanteIncluyeIva ? r25(resto / (1 + tasaCobro(i) / 100)) : r25(desgloseCobro(i, resto).base);
   return { base, iva: r25(resto - base), total: resto };
 }
 var hastaElEvento = (i, importe2, ya) => {
@@ -62514,7 +62526,13 @@ function aplicarCobro(i, c) {
   if (!pagosPosibles(i).includes(c.pago)) throw new Error(c.pago === "reserva2" && !i.tieneReserva ? "Primero apunta la reserva." : "Esa reserva ya est\xE1 apuntada: ed\xEDtala o apunta el resto del pago.");
   const importe2 = r25(c.importe);
   const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r25((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe2, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
-  const total = r25(i.total);
+  if (ivaPorCobros(i)) {
+    if (c.pago === "resto" && (i.pagosRecibidos ?? 0) > 0 && !!i.restanteIncluyeIva !== !!c.incluyeIva) {
+      throw new Error(`El pago restante ya tiene una parte apuntada ${i.restanteIncluyeIva ? "con" : "sin"} IVA. Ap\xFAntalo igual o c\xE1mbialo en \xABEditar cobros\xBB.`);
+    }
+    Object.assign(patch, totalesEvento({ ...i, ...patch }));
+  }
+  const total = r25(patch.total ?? i.total);
   let cobrado = r25(cobradoDe({ ...i, ...patch, estadoPago: "parcial" }));
   if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
     if (patch.pagosRecibidos !== void 0) patch.pagosRecibidos = r25(patch.pagosRecibidos + total - cobrado);
@@ -63265,25 +63283,27 @@ function registrarEscritura(server, ctx) {
       ...imp && { baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, total: imp.total },
       ...a.responsable !== void 0 && { responsableSocioId: await socioValido(d, a.responsable) }
     };
+    if (imp && ivaPorCobros(n)) Object.assign(n, totalesEvento(n));
     if (imp) n.estadoPago = estadoPagoDesdeCobrado(n.total, cobradoDe({ ...n, estadoPago: i.estadoPago === "pagado" ? "parcial" : i.estadoPago, pagosRecibidos: i.estadoPago === "pagado" && !i.tieneReserva ? i.total : i.pagosRecibidos }));
     return escribir(c, "update_event", a, { entidad: "evento", entidadId: i.id, antes: eventoResumen(i), despues: eventoResumen(n) }, async () => {
       await guardar("ingresos", toDbIngreso(n), i.id);
       return { actualizado: true, evento: eventoResumen(n) };
     });
   });
-  reg("register_payment", "Apunta un cobro de un evento: \xABreserva\xBB, \xABreserva2\xBB (segunda reserva) o \xABresto\xBB (se suma a lo ya cobrado). El importe es la BASE (sin IVA): con_iva=true (por defecto) le suma el IVA del evento y ese total es lo cobrado; con_iva=false si se cobr\xF3 tal cual, sin IVA. Si el usuario te da lo que entr\xF3 en el banco, convi\xE9rtelo antes a base. Recalcula el pendiente y el estado de pago.", {
+  reg("register_payment", "Apunta un cobro de un evento: \xABreserva\xBB, \xABreserva2\xBB (segunda reserva) o \xABresto\xBB (se suma a lo ya cobrado). El importe es la BASE (sin IVA): con_iva=true le suma el IVA del evento y ese total es lo cobrado; con_iva=false si se cobr\xF3 tal cual, sin IVA. Si el evento va al 0 %, con_iva=true le pone el 21 % solo a esa parte y sube el total del evento. Si el usuario te da lo que entr\xF3 en el banco, convi\xE9rtelo antes a base. Recalcula el pendiente y el estado de pago.", {
     evento_id: external_exports.string(),
     pago: external_exports.enum(["reserva", "reserva2", "resto"]),
     importe: Euros.describe("Base del cobro, sin IVA"),
-    con_iva: external_exports.boolean().optional().describe("true (por defecto) = se cobra la base m\xE1s el IVA del evento; false = se cobra la base tal cual"),
+    con_iva: external_exports.boolean().optional().describe("true = se cobra la base m\xE1s IVA; false = la base tal cual. Por defecto: true, o false si el evento va al 0 %"),
     fecha: Fecha2,
     metodo: Metodo,
     cuenta: external_exports.string().optional().describe("CaixaBank, Efectivo\u2026 (por defecto, ninguna)")
   }, async (a, c, d) => {
     const i = await evento(d, a.evento_id);
     const cuenta = await cuentaValida(d, a.cuenta);
-    const n = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo, cuenta, incluyeIva: a.con_iva ?? true }) };
-    const cobro = desgloseCobro(i, a.importe, a.con_iva ?? true);
+    const conIva = a.con_iva ?? (a.pago === "resto" ? i.restanteIncluyeIva : void 0) ?? !ivaPorCobros(i);
+    const n = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo, cuenta, incluyeIva: conIva }) };
+    const cobro = desgloseCobro(i, a.importe, conIva);
     const cobradoNuevo = cobradoDe(n);
     return escribir(
       c,

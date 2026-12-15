@@ -4,7 +4,7 @@
 // la fecha de pago. Así una reserva de un evento de 2028 cobrada en 2026
 // cuenta en 2026. Los importes cuadran con cobradoDe(): nunca se inventa dinero.
 import type { Ingreso, PaymentMethod } from '../types';
-import { cobradoDe, desgloseCobro, estadoPagoDesdeCobrado, pendienteDe, reservasDe, totalReservasDe, type Desglose } from './contabilidad';
+import { cobradoDe, desgloseCobro, estadoPagoDesdeCobrado, ivaPorCobros, pendienteDe, reservasDe, tasaCobro, totalesEvento, totalReservasDe, type Desglose } from './contabilidad';
 
 export type TipoCobro = 'Reserva' | 'Segunda reserva' | 'Resto del pago' | 'Pago completo' | 'Pago parcial';
 
@@ -28,7 +28,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 function desgloseResto(i: Ingreso, resto: number, rs: Desglose[]): Desglose {
   if (i.estadoPago === 'pagado') return hastaElEvento(i, resto, rs);
   if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
-  const base = r2(desgloseCobro(i, resto).base);
+  const base = ivaPorCobros(i) && i.restanteIncluyeIva ? r2(resto / (1 + tasaCobro(i) / 100)) : r2(desgloseCobro(i, resto).base);
   return { base, iva: r2(resto - base), total: resto };
 }
 const hastaElEvento = (i: Ingreso, importe: number, ya: { base: number }[]): Desglose => {
@@ -84,7 +84,14 @@ export function aplicarCobro(i: Ingreso, c: DatosCobro): Partial<Ingreso> {
       ? { numeroReservas: 2, reserva2: importe, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta }
       // pagosRecibidos acumula lo que ha entrado de verdad (con su IVA), no bases.
       : { pagosRecibidos: r2((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
-  const total = r2(i.total);
+  // Evento al 0 %: si esta parte se cobra con IVA, ese IVA sube el total del evento.
+  if (ivaPorCobros(i)) {
+    if (c.pago === 'resto' && (i.pagosRecibidos ?? 0) > 0 && !!i.restanteIncluyeIva !== !!c.incluyeIva) {
+      throw new Error(`El pago restante ya tiene una parte apuntada ${i.restanteIncluyeIva ? 'con' : 'sin'} IVA. Apúntalo igual o cámbialo en «Editar cobros».`);
+    }
+    Object.assign(patch, totalesEvento({ ...i, ...patch }));
+  }
+  const total = r2(patch.total ?? i.total);
   let cobrado = r2(cobradoDe({ ...i, ...patch, estadoPago: 'parcial' }));
   // Al pasar de total a base y volver puede bailar un céntimo: se ajusta para cerrar el evento justo.
   if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
