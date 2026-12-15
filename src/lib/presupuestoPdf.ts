@@ -18,8 +18,9 @@ export function generarPresupuestoPdf(p: Presupuesto, logo?: Uint8Array): jsPDF 
   if(logo){
     // Original transparent 1563px artwork, positioned using its visible bounds.
     // The source pixels and colour are preserved, including transparent margins.
+    // FAST = compresión sin pérdida: sin ella el logo ocupa casi 10 MB en cada PDF.
     const size=58*1563/1110;
-    doc.addImage(logo,'PNG',136-228*size/1563,22-703*size/1563,size,size);
+    doc.addImage(logo,'PNG',136-228*size/1563,22-703*size/1563,size,size,undefined,'FAST');
   }
   y=43;block(marca.nombre,113,10,true);block(`CIF: ${marca.nif}`,113,9);block(marca.direccion,113,9);
   y+=3;doc.setDrawColor(...brown);doc.setLineWidth(.8);doc.line(16,y,194,y);y+=8;
@@ -69,7 +70,7 @@ export function generarPresupuestoPdf(p: Presupuesto, logo?: Uint8Array): jsPDF 
     const scale=Math.min(178/photo.ancho,150/photo.alto);
     const width=photo.ancho*scale,height=photo.alto*scale;
     ensure(height+15);block('FOTO DEL MONTAJE',178,11,true);y+=3;
-    doc.addImage(photo.dataUrl,'JPEG',16,y,width,height);
+    doc.addImage(photo.dataUrl,'JPEG',16,y,width,height,undefined,'FAST');
     y+=height+7;
   }
   for(let i=1;i<=doc.getNumberOfPages();i++){

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BRAND_LOGO } from './brandLogo';
 import { conceptosDesdeTexto, nuevoPresupuesto, totalesPresupuesto, validarPresupuesto } from './presupuestos';
 import { generarPresupuestoPdf } from './presupuestoPdf';
 const draft = () => ({ ...nuevoPresupuesto(), titulo: 'Evento de prueba', cliente: 'Cliente de prueba', conceptos: conceptosDesdeTexto('2 x Técnico de sonido a 180 €\nTransporte a 90 €') });
@@ -60,5 +61,10 @@ describe('Plantilla corporativa marrón',()=>{
     expect(doc.getNumberOfPages()).toBe(1);
     expect(doc.output()).toContain('Montaje por la');
     expect(doc.output()).toContain('PRE-00123');
+  });
+  it('comprime el logo para que cada PDF archivado pese poco',()=>{
+    const logo=Uint8Array.from(atob(BRAND_LOGO.split(',')[1]),c=>c.charCodeAt(0));
+    const contenido=draft();
+    expect(generarPresupuestoPdf({id:'q',numero:1,linea_negocio:'montada_sound',revision:1,contenido},logo).output('arraybuffer').byteLength).toBeLessThan(300_000);
   });
 });

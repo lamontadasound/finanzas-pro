@@ -25,3 +25,4 @@ it('toma el rival del ingreso aunque la descripción ya no tenga la fecha ni el 
  const pdf=generarFacturaPdf({...input,partidoEvento:'Málaga',cliente:{...REAL_MADRID_BILLING},factura:{...input.factura,lineaNegocio:'real_madrid',fechaEvento:'2026-08-30',concepto:serializeConcepts([{id:'1',descripcion:'Servicio',detalle:'Material y técnicos',cantidad:1,precio:1000,descuento:0}])}}).output();
  expect(pdf).toContain('30 Agosto 2026 Real Madrid vs');expect(pdf).toContain('Málaga');expect(pdf).not.toContain('FECHA EVENTO:');
 });
+it('comprime el logo para que cada factura pese poco',()=>{expect(generarFacturaPdf(input).output('arraybuffer').byteLength).toBeLessThan(300_000);});

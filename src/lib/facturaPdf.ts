@@ -34,7 +34,7 @@ export function generarFacturaPdf(input:FacturaPdfInput):jsPDF {
  const ensure=(height:number)=>{if(y+height>258)next();};
  const block=(text:string,size=9,bold=false)=>{font(size,bold);for(const line of doc.splitTextToSize(text,178) as string[]){ensure(5);font(size,bold);doc.text(line,16,y);y+=5;}};
  bg();font(27,true);doc.text('FACTURA',16,31);
- const logoSize=58*1563/1110;doc.addImage(BRAND_LOGO,'PNG',136-228*logoSize/1563,22-703*logoSize/1563,logoSize,logoSize);
+ const logoSize=58*1563/1110;doc.addImage(BRAND_LOGO,'PNG',136-228*logoSize/1563,22-703*logoSize/1563,logoSize,logoSize,undefined,'FAST');
  y=43;block(cf?.razonSocial||'[Emisor pendiente]',10,true);block(`CIF: ${cf?.nifCif||'[Pendiente]'}`);block(cf?.direccionFiscal||'[Dirección pendiente]');
  y+=3;doc.setDrawColor(...brown);doc.setLineWidth(.8);doc.line(16,y,194,y);y+=8;
  const left=[`Fecha de emisión: ${f.fecha}`,`Nº factura: ${f.numero||'VISTA PREVIA'}`,...(fechaEvento?[`Fecha del evento: ${eventText||fechaEvento}`]:[]),...(f.porcentajeFacturado!=null&&f.porcentajeFacturado<100?[`Porcentaje facturado: ${f.porcentajeFacturado}%`]:[])];
