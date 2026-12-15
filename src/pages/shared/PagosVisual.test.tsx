@@ -11,13 +11,13 @@ it('muestra de entrada los pendientes de todos los años con su antigüedad',()=
 
 it('un pago adicional no vuelve a sumar ninguna de las dos reservas', async () => {
  const original = data.ingresos;
- data.ingresos = [{...fixtureIngresos[0], id:'dos',cliente:'Dos reservas',lineaNegocio:'montada_sound',fechaEvento:'2026-01-01',total:1000,estadoPago:'parcial',pagosRecibidos:100,tieneReserva:true,reserva:200,numeroReservas:2,reserva2:300}];
+ data.ingresos = [{...fixtureIngresos[0], id:'dos',cliente:'Dos reservas',lineaNegocio:'montada_sound',fechaEvento:'2026-01-01',baseImponible:1000,porcentajeIVA:21,importeIVA:210,total:1210,estadoPago:'parcial',pagosRecibidos:100,tieneReserva:true,reserva:200,numeroReservas:2,reserva2:300}];
  data.updateIngreso.mockResolvedValue(true);
  try {
   render(<MemoryRouter><PagosPage area="todos"/></MemoryRouter>);
   fireEvent.click(screen.getByRole('button',{name:'Cobro'}));
   fireEvent.change(screen.getByRole('spinbutton'),{target:{value:'50'}});
-  fireEvent.click(screen.getByRole('button',{name:'Registrar'}));
-  await waitFor(()=>expect(data.updateIngreso).toHaveBeenCalledWith('dos',expect.objectContaining({pagosRecibidos:150,estadoPago:'parcial'})));
+  fireEvent.click(screen.getByRole('button',{name:'Añadir cobro'}));
+  await waitFor(()=>expect(data.updateIngreso).toHaveBeenCalledWith('dos',expect.objectContaining({pagosRecibidos:160.5,estadoPago:'parcial'})));
  } finally { data.ingresos=original; }
 });

@@ -1,7 +1,7 @@
 // Libro de movimientos de La Montada: todo el dinero que entra y sale, fila a
 // fila, leído de cobros, gastos pagados y movimientos de socios. No guarda nada.
 import type { Factura, Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
-import { cobrosDeIngreso } from './cobros';
+import { cobrosDeIngreso, desglosePendiente } from './cobros';
 import { gastoEventoConIVA, gastoEventoSinIVA } from './ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, type SublineaId } from './sublineas';
 import { pendienteDe } from './contabilidad';
@@ -27,11 +27,9 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
   const out: Movimiento[] = [];
   const ev = new Map(o.ingresos.map((i) => [i.id, i]));
   for (const i of o.ingresos) {
-    const ratio = i.total > 0 ? i.baseImponible / i.total : 1;
     for (const c of cobrosDeIngreso(i)) {
       const cuentaId = c.tipo === 'Reserva' ? i.cuentaReserva : c.tipo === 'Segunda reserva' ? i.cuentaReserva2 : i.cuentaPago;
-      const base = r2(c.importe * ratio);
-      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `${c.tipo} · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base, iva: r2(c.importe - base), total: r2(c.importe) });
+      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `${c.tipo} · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r2(c.importe) });
     }
   }
   for (const g of o.gastosEvento) {
@@ -97,8 +95,8 @@ export function construirPendientes(o: { ingresos: Ingreso[]; gastos: Gasto[]; g
     if (i.estadoPago === 'cancelado' || i.estadoPago === 'presupuesto') continue;
     const p = r2(pendienteDe(i));
     if (p <= 0.01) continue;
-    const ratio = i.total > 0 ? i.baseImponible / i.total : 1;
-    out.push({ id: `pc:${i.id}`, fecha: (i.fechaCobroPrevista || i.fechaEvento).slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `Por cobrar · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), base: r2(p * ratio), iva: r2(p - p * ratio), total: p });
+    const { base, iva } = desglosePendiente(i);
+    out.push({ id: `pc:${i.id}`, fecha: (i.fechaCobroPrevista || i.fechaEvento).slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `Por cobrar · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), base, iva, total: p });
   }
   for (const g of o.gastosEvento) {
     if (g.estadoPago === 'pagado') continue;

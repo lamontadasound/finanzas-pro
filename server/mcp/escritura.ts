@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Datos, escribir, ok, fallo, noDisponible, r2, importe, type Contexto, type Respuesta } from './datos';
 import { toDbIngreso, toDbGasto, toDbGastoEvento, toDbMovimientoSocio, toDbEquipo, toDbFactura } from '../../src/lib/dbMap';
-import { cobradoDe, estadoPagoDesdeCobrado } from '../../src/lib/contabilidad';
+import { cobradoDe, desgloseCobro, estadoPagoDesdeCobrado, pendienteDe } from '../../src/lib/contabilidad';
 import { aplicarCobro } from '../../src/lib/cobros';
 import { faltasDetalladas } from '../../src/lib/cierreEvento';
 import { validarSaldo, toDbSaldo } from '../../src/lib/caja';
@@ -42,7 +42,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
   // ── Eventos ────────────────────────────────────────────────────────────────
   reg('create_event', 'Crea un evento de La Montada. El importe se da SIN IVA (base) y se calcula el IVA. La sublínea sale del tipo: Casino → Casino, Instalación → Instalaciones, el resto → Audiovisual.', {
     concepto: z.string().min(2).max(200), cliente: z.string().min(1).max(200), fecha: Fecha.describe('Fecha del evento'), tipo: z.string().min(2).max(60).describe('Boda, Evento, Casino, Instalación, Alquiler…'),
-    base: Euros.describe('Importe sin IVA'), iva_pct: Iva, empresa: z.boolean().optional().describe('true si el cliente es empresa'), notas: z.string().max(2000).optional(), responsable: z.string().optional().describe('Socio que lleva el evento'),
+    base: Euros.describe('Importe sin IVA'), iva_pct: Iva.default(21), empresa: z.boolean().optional().describe('true si el cliente es empresa'), notas: z.string().max(2000).optional(), responsable: z.string().optional().describe('Socio que lleva el evento'),
   }, async (a, c, d) => {
     const imp = desglose(a.base, a.iva_pct);
     const i: Ingreso = { id: uid(), area: 'montada', lineaNegocio: 'montada_sound', concepto: a.concepto.trim(), cliente: a.cliente.trim(), empresa: !!a.empresa, tipoEvento: a.tipo.trim(), fechaEvento: a.fecha,
@@ -64,14 +64,15 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     return escribir(c, 'update_event', a, { entidad: 'evento', entidadId: i.id, antes: eventoResumen(i), despues: eventoResumen(n) }, async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { actualizado: true, evento: eventoResumen(n) }; });
   });
 
-  reg('register_payment', 'Apunta un cobro de un evento: «reserva», «reserva2» (segunda reserva) o «resto» (se suma a lo ya cobrado). Importe CON IVA, que es lo que entra en el banco. Recalcula el estado de pago.', {
-    evento_id: z.string(), pago: z.enum(['reserva', 'reserva2', 'resto']), importe: Euros.describe('Importe cobrado con IVA'), fecha: Fecha, metodo: Metodo, cuenta: z.string().optional().describe('CaixaBank, Efectivo… (por defecto, ninguna)'),
+  reg('register_payment', 'Apunta un cobro de un evento: «reserva», «reserva2» (segunda reserva) o «resto» (se suma a lo ya cobrado). El importe es la BASE (sin IVA): con_iva=true (por defecto) le suma el IVA del evento y ese total es lo cobrado; con_iva=false si se cobró tal cual, sin IVA. Si el usuario te da lo que entró en el banco, conviértelo antes a base. Recalcula el pendiente y el estado de pago.', {
+    evento_id: z.string(), pago: z.enum(['reserva', 'reserva2', 'resto']), importe: Euros.describe('Base del cobro, sin IVA'), con_iva: z.boolean().optional().describe('true (por defecto) = se cobra la base más el IVA del evento; false = se cobra la base tal cual'), fecha: Fecha, metodo: Metodo, cuenta: z.string().optional().describe('CaixaBank, Efectivo… (por defecto, ninguna)'),
   }, async (a, c, d) => {
     const i = await evento(d, a.evento_id);
     const cuenta = await cuentaValida(d, a.cuenta);
-    const n: Ingreso = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo as PaymentMethod, cuenta, incluyeIva: true }) };
+    const n: Ingreso = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo as PaymentMethod, cuenta, incluyeIva: a.con_iva ?? true }) };
+    const cobro = desgloseCobro(i, a.importe, a.con_iva ?? true);
     const cobradoNuevo = cobradoDe(n);
-    return escribir(c, 'register_payment', a, { entidad: 'evento', entidadId: i.id, antes: { cobrado: cobradoDe(i), estado: i.estadoPago }, despues: { pago: a.pago, importe: a.importe, fecha: a.fecha, cobrado: r2(cobradoNuevo), estado: n.estadoPago } },
+    return escribir(c, 'register_payment', a, { entidad: 'evento', entidadId: i.id, antes: { cobrado: r2(cobradoDe(i)), pendiente: r2(pendienteDe(i)), estado: i.estadoPago }, despues: { pago: a.pago, base: cobro.base, iva: cobro.iva, total_cobrado: cobro.total, fecha: a.fecha, cobrado: r2(cobradoNuevo), pendiente: r2(pendienteDe(n)), estado: n.estadoPago } },
       async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { cobro_apuntado: true, evento: eventoResumen(n) }; });
   });
 

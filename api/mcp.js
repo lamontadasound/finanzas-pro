@@ -62226,7 +62226,21 @@ var resolveLinea = (item) => {
 };
 
 // src/lib/contabilidad.ts
-var totalReservasDe = (i) => i.tieneReserva ? Math.round(((i.reserva ?? 0) + (i.numeroReservas === 2 ? i.reserva2 ?? 0 : 0)) * 100) / 100 : 0;
+var centimos = (n) => Math.round((n + Number.EPSILON) * 100) / 100 || 0;
+var desgloseCobro = (i, importe2, conIva) => {
+  const n = centimos(importe2);
+  if (conIva !== void 0 && resolveLinea({ id: i.id, area: i.area ?? "dj", tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === "montada_sound") {
+    const iva = conIva ? centimos(n * (i.porcentajeIVA ?? 21) / 100) : 0;
+    return { base: n, iva, total: centimos(n + iva) };
+  }
+  const base = centimos(n * ((i.total ?? 0) > 0 ? (i.baseImponible ?? 0) / i.total : 1));
+  return { base, iva: centimos(n - base), total: n };
+};
+var reservasDe = (i) => !i.tieneReserva ? [] : [
+  desgloseCobro(i, i.reserva ?? 0, i.reservaIncluyeIva),
+  ...i.numeroReservas === 2 ? [desgloseCobro(i, i.reserva2 ?? 0, i.reserva2IncluyeIva)] : []
+];
+var totalReservasDe = (i) => centimos(reservasDe(i).reduce((a, d) => a + d.total, 0));
 var cobradoDe = (i) => {
   if (i.estadoPago === "pagado") return i.total;
   return (i.pagosRecibidos ?? 0) + totalReservasDe(i);
@@ -62459,21 +62473,33 @@ async function escribir(ctx, herramienta, o, plan, aplicar) {
 
 // src/lib/cobros.ts
 var r25 = (n) => Math.round(n * 100) / 100;
+function desgloseResto(i, resto, rs) {
+  if (i.estadoPago === "pagado") return hastaElEvento(i, resto, rs);
+  if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
+  const base = r25(desgloseCobro(i, resto).base);
+  return { base, iva: r25(resto - base), total: resto };
+}
+var hastaElEvento = (i, importe2, ya) => {
+  const base = Math.min(importe2, Math.max(0, r25(i.baseImponible - ya.reduce((a, c) => a + c.base, 0))));
+  return { base, iva: r25(importe2 - base), total: importe2 };
+};
+var desglosePendiente = (i) => hastaElEvento(i, r25(pendienteDe(i)), cobrosDeIngreso(i));
 function cobrosDeIngreso(i) {
   if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") return [];
   const out = [];
-  const add = (sufijo, importe2, tipo2, fecha, metodo) => {
+  const add = (sufijo, { base, iva, total: importe2 }, tipo2, fecha, metodo) => {
     if (!(importe2 > 4e-3)) return;
-    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r25(importe2), tipo: tipo2, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
+    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r25(importe2), base: r25(base), iva: r25(iva), tipo: tipo2, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
   };
+  const rs = reservasDe(i);
   if (i.tieneReserva) {
-    add("r1", i.reserva ?? 0, "Reserva", i.fechaCobroReserva, i.metodoPagoReserva);
-    if (i.numeroReservas === 2) add("r2", i.reserva2 ?? 0, "Segunda reserva", i.fechaCobroReserva2, i.metodoPagoReserva2);
+    add("r1", rs[0], "Reserva", i.fechaCobroReserva, i.metodoPagoReserva);
+    if (i.numeroReservas === 2) add("r2", rs[1], "Segunda reserva", i.fechaCobroReserva2, i.metodoPagoReserva2);
   }
   const reservas = totalReservasDe(i);
   const resto = r25(cobradoDe(i) - reservas);
   const tipo = i.estadoPago === "pagado" ? reservas > 0 ? "Resto del pago" : "Pago completo" : "Pago parcial";
-  add("pago", resto, tipo, i.fechaPago, i.metodoPago);
+  add("pago", desgloseResto(i, resto, rs), tipo, i.fechaPago, i.metodoPago);
   return out;
 }
 function pagosPosibles(i) {
@@ -62487,9 +62513,14 @@ function aplicarCobro(i, c) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(c.fecha)) throw new Error("Pon la fecha del cobro.");
   if (!pagosPosibles(i).includes(c.pago)) throw new Error(c.pago === "reserva2" && !i.tieneReserva ? "Primero apunta la reserva." : "Esa reserva ya est\xE1 apuntada: ed\xEDtala o apunta el resto del pago.");
   const importe2 = r25(c.importe);
-  const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r25((i.pagosRecibidos ?? 0) + importe2), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
-  const cobrado = r25(cobradoDe({ ...i, ...patch, estadoPago: "parcial" })), total = r25(i.total);
-  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrar\xEDan ${cobrado} \u20AC y el evento es de ${total} \u20AC con IVA. Revisa el importe.`);
+  const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r25((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe2, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
+  const total = r25(i.total);
+  let cobrado = r25(cobradoDe({ ...i, ...patch, estadoPago: "parcial" }));
+  if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
+    if (patch.pagosRecibidos !== void 0) patch.pagosRecibidos = r25(patch.pagosRecibidos + total - cobrado);
+    cobrado = total;
+  }
+  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrar\xEDan ${cobrado} \u20AC y el evento es de ${total} \u20AC con IVA. Revisa el importe: se escribe la base, sin IVA.`);
   return { ...patch, estadoPago: estadoPagoDesdeCobrado(total, cobrado) };
 }
 
@@ -62509,11 +62540,9 @@ function construirMovimientos(o) {
   const out = [];
   const ev = new Map(o.ingresos.map((i) => [i.id, i]));
   for (const i of o.ingresos) {
-    const ratio = i.total > 0 ? i.baseImponible / i.total : 1;
     for (const c of cobrosDeIngreso(i)) {
       const cuentaId = c.tipo === "Reserva" ? i.cuentaReserva : c.tipo === "Segunda reserva" ? i.cuentaReserva2 : i.cuentaPago;
-      const base = r26(c.importe * ratio);
-      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: "Entrada", origen: "cobro", origenId: i.id, concepto: `${c.tipo} \xB7 ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base, iva: r26(c.importe - base), total: r26(c.importe) });
+      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: "Entrada", origen: "cobro", origenId: i.id, concepto: `${c.tipo} \xB7 ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r26(c.importe) });
     }
   }
   for (const g of o.gastosEvento) {
@@ -62722,14 +62751,13 @@ async function eventosNegocio(d) {
   return sinCapital((await d.ingresos()).filter(activo2), await d.movimientos());
 }
 function cobrosDe(i) {
-  const ratio = i.total > 0 ? i.baseImponible / i.total : 1;
   return cobrosDeIngreso(i).map((c) => ({
     pago: c.tipo === "Reserva" ? "reserva" : c.tipo === "Segunda reserva" ? "reserva2" : "resto",
     tipo: c.tipo,
     fecha: c.sinFecha ? null : c.fecha.slice(0, 10),
     metodo: c.metodo ?? null,
     cuenta_id: c.tipo === "Reserva" ? i.cuentaReserva ?? null : c.tipo === "Segunda reserva" ? i.cuentaReserva2 ?? null : i.cuentaPago ?? null,
-    ...importe(c.importe * ratio, c.importe - c.importe * ratio, c.importe)
+    ...importe(c.base, c.iva, c.importe)
   }));
 }
 var eventoResumen = (i) => ({
@@ -62916,8 +62944,8 @@ function registrarLectura(server, ctx) {
     { vencidos: external_exports.boolean().optional().describe("true = solo eventos ya pasados"), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
     async (a, c, d) => {
       const xs = (await eventosNegocio(d)).filter((i) => pendienteDe(i) > 0.01 && enRango(i.fechaEvento, a.desde, a.hasta) && (!a.vencidos || i.fechaEvento.slice(0, 10) < c.hoy)).sort((x, y) => x.fechaEvento.localeCompare(y.fechaEvento)).map((i) => {
-        const p = pendienteDe(i), ratio = i.total > 0 ? i.baseImponible / i.total : 1;
-        return { evento_id: i.id, fecha: i.fechaEvento.slice(0, 10), concepto: i.concepto, cliente: i.cliente, pendiente: importe(p * ratio, p - p * ratio, p), dias_desde_evento: diasEntre(i.fechaEvento.slice(0, 10), c.hoy), vencido: i.fechaEvento.slice(0, 10) < c.hoy };
+        const p = desglosePendiente(i);
+        return { evento_id: i.id, fecha: i.fechaEvento.slice(0, 10), concepto: i.concepto, cliente: i.cliente, pendiente: importe(p.base, p.iva, p.total), dias_desde_evento: diasEntre(i.fechaEvento.slice(0, 10), c.hoy), vencido: i.fechaEvento.slice(0, 10) < c.hoy };
       });
       return ok({ total_pendiente: r24(xs.reduce((s, x) => s + x.pendiente.total, 0)), ...paginar(xs, a.limit, a.cursor) });
     }
@@ -63090,9 +63118,9 @@ function registrarLectura(server, ctx) {
 
 // src/lib/presupuestos.ts
 var MARCA_MONTADA = { nombre: "LA MONTADA SOUND", nif: "B21642913", direccion: "CALLE PORTUGALETE 68, 28223\nPOZUELO DE ALARC\xD3N", telefono: "+34 692 311 097", email: "info@lamontada.es", web: "www.lamontada.es", instagram: "@lamontadasound" };
-var centimos = (n) => Math.round((n + Number.EPSILON) * 100);
+var centimos2 = (n) => Math.round((n + Number.EPSILON) * 100);
 function totalesPresupuesto(p) {
-  const baseCentimos = p.conceptos.reduce((sum, c) => sum + centimos(c.incluido ? 0 : c.cantidad * ((c.precio ?? 0) - (c.descuento ?? 0))), 0);
+  const baseCentimos = p.conceptos.reduce((sum, c) => sum + centimos2(c.incluido ? 0 : c.cantidad * ((c.precio ?? 0) - (c.descuento ?? 0))), 0);
   const ivaCentimos = Math.round(baseCentimos * p.iva / 100);
   return {
     base: baseCentimos / 100,
@@ -63180,7 +63208,7 @@ function registrarEscritura(server, ctx) {
     fecha: Fecha2.describe("Fecha del evento"),
     tipo: external_exports.string().min(2).max(60).describe("Boda, Evento, Casino, Instalaci\xF3n, Alquiler\u2026"),
     base: Euros.describe("Importe sin IVA"),
-    iva_pct: Iva,
+    iva_pct: Iva.default(21),
     empresa: external_exports.boolean().optional().describe("true si el cliente es empresa"),
     notas: external_exports.string().max(2e3).optional(),
     responsable: external_exports.string().optional().describe("Socio que lleva el evento")
@@ -63243,23 +63271,25 @@ function registrarEscritura(server, ctx) {
       return { actualizado: true, evento: eventoResumen(n) };
     });
   });
-  reg("register_payment", "Apunta un cobro de un evento: \xABreserva\xBB, \xABreserva2\xBB (segunda reserva) o \xABresto\xBB (se suma a lo ya cobrado). Importe CON IVA, que es lo que entra en el banco. Recalcula el estado de pago.", {
+  reg("register_payment", "Apunta un cobro de un evento: \xABreserva\xBB, \xABreserva2\xBB (segunda reserva) o \xABresto\xBB (se suma a lo ya cobrado). El importe es la BASE (sin IVA): con_iva=true (por defecto) le suma el IVA del evento y ese total es lo cobrado; con_iva=false si se cobr\xF3 tal cual, sin IVA. Si el usuario te da lo que entr\xF3 en el banco, convi\xE9rtelo antes a base. Recalcula el pendiente y el estado de pago.", {
     evento_id: external_exports.string(),
     pago: external_exports.enum(["reserva", "reserva2", "resto"]),
-    importe: Euros.describe("Importe cobrado con IVA"),
+    importe: Euros.describe("Base del cobro, sin IVA"),
+    con_iva: external_exports.boolean().optional().describe("true (por defecto) = se cobra la base m\xE1s el IVA del evento; false = se cobra la base tal cual"),
     fecha: Fecha2,
     metodo: Metodo,
     cuenta: external_exports.string().optional().describe("CaixaBank, Efectivo\u2026 (por defecto, ninguna)")
   }, async (a, c, d) => {
     const i = await evento(d, a.evento_id);
     const cuenta = await cuentaValida(d, a.cuenta);
-    const n = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo, cuenta, incluyeIva: true }) };
+    const n = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo, cuenta, incluyeIva: a.con_iva ?? true }) };
+    const cobro = desgloseCobro(i, a.importe, a.con_iva ?? true);
     const cobradoNuevo = cobradoDe(n);
     return escribir(
       c,
       "register_payment",
       a,
-      { entidad: "evento", entidadId: i.id, antes: { cobrado: cobradoDe(i), estado: i.estadoPago }, despues: { pago: a.pago, importe: a.importe, fecha: a.fecha, cobrado: r24(cobradoNuevo), estado: n.estadoPago } },
+      { entidad: "evento", entidadId: i.id, antes: { cobrado: r24(cobradoDe(i)), pendiente: r24(pendienteDe(i)), estado: i.estadoPago }, despues: { pago: a.pago, base: cobro.base, iva: cobro.iva, total_cobrado: cobro.total, fecha: a.fecha, cobrado: r24(cobradoNuevo), pendiente: r24(pendienteDe(n)), estado: n.estadoPago } },
       async () => {
         await guardar("ingresos", toDbIngreso(n), i.id);
         return { cobro_apuntado: true, evento: eventoResumen(n) };
@@ -63602,6 +63632,7 @@ function registrarEscritura(server, ctx) {
 var INSTRUCCIONES = `Conector de Finanzas Pro para La Montada Sound (Madrid): eventos, cobros, gastos, facturas, caja, reparto entre socios, CRM e inventario.
 - Solo ve La Montada y con los permisos del usuario que conect\xF3.
 - Importes en euros con dos decimales; siempre base (sin IVA), IVA y total. Fechas en AAAA-MM-DD.
+- En los eventos, reservas y pagos el importe que se escribe es siempre la BASE; \xABcon IVA\xBB le suma el 21 % y ese total es lo cobrado. Pendiente = total del evento con IVA \u2212 total cobrado.
 - Subl\xEDneas: Audiovisual (id \xABprincipal\xBB), Casino e Instalaciones.
 - Las herramientas de escritura no borran nada; usa dry_run=true para ense\xF1ar el cambio antes de guardarlo y pide confirmaci\xF3n al usuario. Cada cambio queda en el Historial de la app.
 - Lo que la app no tiene responde \xABNo disponible\xBB: no lo inventes.`;

@@ -15,7 +15,7 @@ it('mantiene la reserva existente y permite dos cobros con fecha y método indep
   render(<Form />);
   expect((screen.getByLabelText('Número de reservas') as HTMLSelectElement).value).toBe('1');
   fireEvent.change(screen.getByLabelText('Número de reservas'), { target: { value: '2' } });
-  fireEvent.change(screen.getByLabelText('Reserva 2: importe (€)'), { target: { value: '300' } });
+  fireEvent.change(screen.getByLabelText('Reserva 2: importe base (€)'), { target: { value: '300' } });
   fireEvent.change(screen.getByLabelText('Reserva 2: fecha'), { target: { value: '2026-11-08' } });
   fireEvent.change(screen.getByLabelText('Reserva 2: método'), { target: { value: 'bizum' } });
   const value = JSON.parse(screen.getByTestId('value').textContent!) as Ingreso;

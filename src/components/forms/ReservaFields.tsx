@@ -1,7 +1,8 @@
 import type { Ingreso, PaymentMethod } from '../../types';
 import { CuentaSelect } from './CuentaSelect';
 import { Field } from '../kit';
-import { totalReservasDe } from '../../lib/contabilidad';
+import { reservasDe, totalReservasDe } from '../../lib/contabilidad';
+import { DesgloseIva } from './DesgloseIva';
 import { fmt } from '../../utils/helpers';
 import { useConfirmStore } from '../../store/useConfirmStore';
 
@@ -16,7 +17,9 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
   const changeCount = (next: number) => {
     const apply = () => onChange({
       tieneReserva: next > 0, numeroReservas: next === 2 ? 2 : 1,
-      ...(next < 2 ? EMPTY_SECOND : {}),
+      // Las reservas nuevas salen «Con IVA».
+      ...(next > 0 && count === 0 && value.reservaIncluyeIva == null ? { reservaIncluyeIva: true } : {}),
+      ...(next < 2 ? EMPTY_SECOND : count < 2 ? { reserva2IncluyeIva: value.reserva2IncluyeIva ?? true } : {}),
       ...(next === 0 ? { reserva: 0, fechaCobroReserva: undefined, metodoPagoReserva: undefined, reservaIncluyeIva: undefined } : {}),
     });
     const secondHasData = !!(value.reserva2 || value.fechaCobroReserva2 || value.metodoPagoReserva2 || value.reserva2IncluyeIva != null);
@@ -32,7 +35,7 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
           <option value={0}>0</option><option value={1}>1</option><option value={2}>2</option>
         </select>
       </label>
-      {count > 0 && <span className="text-sm num">Total {fmt(totalReservasDe(value))}</span>}
+      {count > 0 && <span className="text-sm num">Total cobrado {fmt(totalReservasDe(value))}</span>}
     </div>
     {Array.from({ length: count }, (_, index) => {
       const second = index === 1;
@@ -42,13 +45,14 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
       const ivaKey = second ? 'reserva2IncluyeIva' : 'reservaIncluyeIva';
       const cuentaKey = second ? 'cuentaReserva2' : 'cuentaReserva';
       const label = `Reserva ${index + 1}`;
+      const desglose = reservasDe(value)[index];
       return <details key={index} className="rounded-xl border border-black/10 px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">
-          {label} · {fmt(value[amountKey] ?? 0)}
+          {label} · {fmt(desglose.total)} cobrados
           <span className="ml-2 text-ink-3 font-normal">{value[dateKey] || 'Sin fecha'}</span>
         </summary>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
-          <Field label={`${label}: importe (€)`}>
+          <Field label={`${label}: importe base (€)`}>
             <input className="input-form num" type="number" min="0" step="0.01" inputMode="decimal" value={value[amountKey] ?? 0} onChange={(e) => onChange({ [amountKey]: Math.max(0, Number(e.target.value) || 0) })} />
           </Field>
           <Field label={`${label}: fecha`}>
@@ -63,9 +67,10 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
           </Field>
           <Field label={`${label}: IVA`}>
             <select className="input-form" value={value[ivaKey] == null ? '' : String(value[ivaKey])} onChange={(e) => onChange({ [ivaKey]: e.target.value === '' ? undefined : e.target.value === 'true' })}>
-              <option value="">Sin indicar</option><option value="true">Con IVA</option><option value="false">Sin IVA</option>
+              {value[ivaKey] == null && <option value="">Sin indicar (importe recibido)</option>}<option value="true">Con IVA ({value.porcentajeIVA ?? 21} %)</option><option value="false">Sin IVA</option>
             </select>
           </Field>
+          <DesgloseIva className="sm:col-span-2" d={desglose} />
           <CuentaSelect labelClassName="field" label={`${label}: cuenta`} value={value[cuentaKey]} onChange={(id) => onChange({ [cuentaKey]: id })} />
         </div>
       </details>;

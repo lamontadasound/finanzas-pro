@@ -14,6 +14,7 @@ import { Datos, hoyISO, type Contexto } from './datos';
 const INSTRUCCIONES = `Conector de Finanzas Pro para La Montada Sound (Madrid): eventos, cobros, gastos, facturas, caja, reparto entre socios, CRM e inventario.
 - Solo ve La Montada y con los permisos del usuario que conectó.
 - Importes en euros con dos decimales; siempre base (sin IVA), IVA y total. Fechas en AAAA-MM-DD.
+- En los eventos, reservas y pagos el importe que se escribe es siempre la BASE; «con IVA» le suma el 21 % y ese total es lo cobrado. Pendiente = total del evento con IVA − total cobrado.
 - Sublíneas: Audiovisual (id «principal»), Casino e Instalaciones.
 - Las herramientas de escritura no borran nada; usa dry_run=true para enseñar el cambio antes de guardarlo y pide confirmación al usuario. Cada cambio queda en el Historial de la app.
 - Lo que la app no tiene responde «No disponible»: no lo inventes.`;

@@ -21,10 +21,31 @@ import { resolveLinea } from '../config/resolveLinea';
 // desactualizado en algún registro histórico. Para el resto de estados
 // ('pendiente'/'parcial'), el cobro real es lo recibido más la reserva ya
 // cobrada (si la hay) — igual que en InformesPage.
-/** Reservas activas, manteniendo intactos los registros históricos con una sola. */
-export const totalReservasDe = (i: Partial<Ingreso>): number => i.tieneReserva
-  ? Math.round(((i.reserva ?? 0) + (i.numeroReservas === 2 ? (i.reserva2 ?? 0) : 0)) * 100) / 100
-  : 0;
+const centimos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100 || 0;
+export interface Desglose { base: number; iva: number; total: number }
+
+/**
+ * Regla de La Montada (15-dic-2026): el importe que se escribe en una reserva o
+ * en un pago es la BASE. «Con IVA» le suma el IVA del evento (21 % salvo que el
+ * evento esté a otro tipo); «Sin IVA» = se cobra tal cual. Los registros
+ * antiguos sin indicar, y las demás líneas, siguen siendo el importe recibido.
+ */
+export const desgloseCobro = (i: Partial<Ingreso>, importe: number, conIva?: boolean): Desglose => {
+  const n = centimos(importe);
+  if (conIva !== undefined && resolveLinea({ id: i.id, area: i.area ?? 'dj', tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio }) === 'montada_sound') {
+    const iva = conIva ? centimos(n * (i.porcentajeIVA ?? 21) / 100) : 0;
+    return { base: n, iva, total: centimos(n + iva) };
+  }
+  const base = centimos(n * ((i.total ?? 0) > 0 ? (i.baseImponible ?? 0) / i.total! : 1));
+  return { base, iva: centimos(n - base), total: n };
+};
+/** Reservas apuntadas, con lo que de verdad ha entrado por cada una. */
+export const reservasDe = (i: Partial<Ingreso>): Desglose[] => !i.tieneReserva ? [] : [
+  desgloseCobro(i, i.reserva ?? 0, i.reservaIncluyeIva),
+  ...(i.numeroReservas === 2 ? [desgloseCobro(i, i.reserva2 ?? 0, i.reserva2IncluyeIva)] : []),
+];
+/** Total cobrado en reservas (no la suma de las bases). */
+export const totalReservasDe = (i: Partial<Ingreso>): number => centimos(reservasDe(i).reduce((a, d) => a + d.total, 0));
 
 export const cobradoDe = (i: Ingreso): number => {
   if (i.estadoPago === 'pagado') return i.total;

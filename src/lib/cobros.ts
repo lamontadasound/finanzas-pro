@@ -4,7 +4,7 @@
 // la fecha de pago. Así una reserva de un evento de 2028 cobrada en 2026
 // cuenta en 2026. Los importes cuadran con cobradoDe(): nunca se inventa dinero.
 import type { Ingreso, PaymentMethod } from '../types';
-import { cobradoDe, estadoPagoDesdeCobrado, totalReservasDe } from './contabilidad';
+import { cobradoDe, desgloseCobro, estadoPagoDesdeCobrado, pendienteDe, reservasDe, totalReservasDe, type Desglose } from './contabilidad';
 
 export type TipoCobro = 'Reserva' | 'Segunda reserva' | 'Resto del pago' | 'Pago completo' | 'Pago parcial';
 
@@ -12,7 +12,10 @@ export interface Cobro {
   id: string;
   ingreso: Ingreso;
   fecha: string;
+  /** Lo que ha entrado (con IVA si lo lleva) y su desglose. */
   importe: number;
+  base: number;
+  iva: number;
   tipo: TipoCobro;
   metodo?: PaymentMethod;
   /** Sin fecha de cobro registrada: se coloca en la fecha del evento. */
@@ -21,21 +24,36 @@ export interface Cobro {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Base e IVA del pago restante. Con el evento cobrado del todo, lo que falta para cuadrar con el evento. */
+function desgloseResto(i: Ingreso, resto: number, rs: Desglose[]): Desglose {
+  if (i.estadoPago === 'pagado') return hastaElEvento(i, resto, rs);
+  if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
+  const base = r2(desgloseCobro(i, resto).base);
+  return { base, iva: r2(resto - base), total: resto };
+}
+const hastaElEvento = (i: Ingreso, importe: number, ya: { base: number }[]): Desglose => {
+  const base = Math.min(importe, Math.max(0, r2(i.baseImponible - ya.reduce((a, c) => a + c.base, 0))));
+  return { base, iva: r2(importe - base), total: importe };
+};
+/** Lo que falta por cobrar del evento, con su base y su IVA. */
+export const desglosePendiente = (i: Ingreso): Desglose => hastaElEvento(i, r2(pendienteDe(i)), cobrosDeIngreso(i));
+
 export function cobrosDeIngreso(i: Ingreso): Cobro[] {
   if (i.estadoPago === 'cancelado' || i.estadoPago === 'presupuesto') return [];
   const out: Cobro[] = [];
-  const add = (sufijo: string, importe: number, tipo: TipoCobro, fecha: string | undefined, metodo?: PaymentMethod) => {
+  const add = (sufijo: string, { base, iva, total: importe }: Desglose, tipo: TipoCobro, fecha: string | undefined, metodo?: PaymentMethod) => {
     if (!(importe > 0.004)) return;
-    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r2(importe), tipo, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
+    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r2(importe), base: r2(base), iva: r2(iva), tipo, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
   };
+  const rs = reservasDe(i);
   if (i.tieneReserva) {
-    add('r1', i.reserva ?? 0, 'Reserva', i.fechaCobroReserva, i.metodoPagoReserva);
-    if (i.numeroReservas === 2) add('r2', i.reserva2 ?? 0, 'Segunda reserva', i.fechaCobroReserva2, i.metodoPagoReserva2);
+    add('r1', rs[0], 'Reserva', i.fechaCobroReserva, i.metodoPagoReserva);
+    if (i.numeroReservas === 2) add('r2', rs[1], 'Segunda reserva', i.fechaCobroReserva2, i.metodoPagoReserva2);
   }
   const reservas = totalReservasDe(i);
   const resto = r2(cobradoDe(i) - reservas);
   const tipo: TipoCobro = i.estadoPago === 'pagado' ? (reservas > 0 ? 'Resto del pago' : 'Pago completo') : 'Pago parcial';
-  add('pago', resto, tipo, i.fechaPago, i.metodoPago);
+  add('pago', desgloseResto(i, resto, rs), tipo, i.fechaPago, i.metodoPago);
   return out;
 }
 
@@ -43,6 +61,7 @@ export const cobrosDe = (ingresos: Ingreso[]) => ingresos.flatMap(cobrosDeIngres
 
 // ── Apuntar un cobro nuevo en un evento (botón «Cobro» y conector) ──────────
 export type PagoNuevo = 'reserva' | 'reserva2' | 'resto';
+/** En La Montada `importe` es la base: «con IVA» suma el IVA del evento y eso es lo cobrado. */
 export interface DatosCobro { pago: PagoNuevo; importe: number; fecha: string; metodo?: PaymentMethod; cuenta?: string; incluyeIva?: boolean }
 
 /** Qué cobros se pueden apuntar todavía: cada reserva solo una vez; el resto, siempre. */
@@ -63,8 +82,15 @@ export function aplicarCobro(i: Ingreso, c: DatosCobro): Partial<Ingreso> {
     ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta }
     : c.pago === 'reserva2'
       ? { numeroReservas: 2, reserva2: importe, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta }
-      : { pagosRecibidos: r2((i.pagosRecibidos ?? 0) + importe), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
-  const cobrado = r2(cobradoDe({ ...i, ...patch, estadoPago: 'parcial' })), total = r2(i.total);
-  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrarían ${cobrado} € y el evento es de ${total} € con IVA. Revisa el importe.`);
+      // pagosRecibidos acumula lo que ha entrado de verdad (con su IVA), no bases.
+      : { pagosRecibidos: r2((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
+  const total = r2(i.total);
+  let cobrado = r2(cobradoDe({ ...i, ...patch, estadoPago: 'parcial' }));
+  // Al pasar de total a base y volver puede bailar un céntimo: se ajusta para cerrar el evento justo.
+  if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
+    if (patch.pagosRecibidos !== undefined) patch.pagosRecibidos = r2(patch.pagosRecibidos + total - cobrado);
+    cobrado = total;
+  }
+  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrarían ${cobrado} € y el evento es de ${total} € con IVA. Revisa el importe: se escribe la base, sin IVA.`);
   return { ...patch, estadoPago: estadoPagoDesdeCobrado(total, cobrado) };
 }

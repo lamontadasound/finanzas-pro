@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Datos, ok, noDisponible, paginar, enRango, contiene, importe, r2, type Contexto } from './datos';
-import { cobrosDeIngreso } from '../../src/lib/cobros';
+import { cobrosDeIngreso, desglosePendiente } from '../../src/lib/cobros';
 import { cobradoDe, pendienteDe } from '../../src/lib/contabilidad';
 import { gastoEventoConIVA, gastoEventoSinIVA } from '../../src/lib/ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, resultadosPorSublinea, SUBLINEAS, type SublineaId } from '../../src/lib/sublineas';
@@ -24,12 +24,11 @@ const activo = (i: Ingreso) => i.estadoPago !== 'cancelado' && i.estadoPago !== 
 export async function eventosNegocio(d: Datos) { return sinCapital((await d.ingresos()).filter(activo), await d.movimientos()); }
 
 export function cobrosDe(i: Ingreso) {
-  const ratio = i.total > 0 ? i.baseImponible / i.total : 1;
   return cobrosDeIngreso(i).map((c) => ({
     pago: c.tipo === 'Reserva' ? 'reserva' : c.tipo === 'Segunda reserva' ? 'reserva2' : 'resto', tipo: c.tipo,
     fecha: c.sinFecha ? null : c.fecha.slice(0, 10), metodo: c.metodo ?? null,
     cuenta_id: c.tipo === 'Reserva' ? i.cuentaReserva ?? null : c.tipo === 'Segunda reserva' ? i.cuentaReserva2 ?? null : i.cuentaPago ?? null,
-    ...importe(c.importe * ratio, c.importe - c.importe * ratio, c.importe),
+    ...importe(c.base, c.iva, c.importe),
   }));
 }
 export const eventoResumen = (i: Ingreso) => ({
@@ -148,7 +147,7 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
     async (a, c, d) => {
       const xs = (await eventosNegocio(d)).filter((i) => pendienteDe(i) > 0.01 && enRango(i.fechaEvento, a.desde, a.hasta) && (!a.vencidos || i.fechaEvento.slice(0, 10) < c.hoy))
         .sort((x, y) => x.fechaEvento.localeCompare(y.fechaEvento))
-        .map((i) => { const p = pendienteDe(i), ratio = i.total > 0 ? i.baseImponible / i.total : 1; return { evento_id: i.id, fecha: i.fechaEvento.slice(0, 10), concepto: i.concepto, cliente: i.cliente, pendiente: importe(p * ratio, p - p * ratio, p), dias_desde_evento: diasEntre(i.fechaEvento.slice(0, 10), c.hoy), vencido: i.fechaEvento.slice(0, 10) < c.hoy }; });
+        .map((i) => { const p = desglosePendiente(i); return { evento_id: i.id, fecha: i.fechaEvento.slice(0, 10), concepto: i.concepto, cliente: i.cliente, pendiente: importe(p.base, p.iva, p.total), dias_desde_evento: diasEntre(i.fechaEvento.slice(0, 10), c.hoy), vencido: i.fechaEvento.slice(0, 10) < c.hoy }; });
       return ok({ total_pendiente: r2(xs.reduce((s, x) => s + x.pendiente.total, 0)), ...paginar(xs, a.limit, a.cursor) });
     });
 

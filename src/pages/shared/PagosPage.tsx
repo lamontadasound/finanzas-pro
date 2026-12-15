@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { Button } from '../../components/ui/Button';
 import { matchesYQM, type YQMValue } from '../../components/ui/yqm';
 import { BUSINESS_LINES, type LineaId } from '../../config/businessLines';
+import { CobroModal } from '../../components/ingresos/CobroModal';
 import { totalReservasDe, cobradoDe, pendienteDe, diasPendienteDe, lineaDeIngreso, estadoPagoDesdeCobrado } from '../../lib/contabilidad';
 import type { Area, Ingreso, PaymentMethod } from '../../types';
 
@@ -229,8 +230,12 @@ export const PagosPage = ({ area, defaultTab = 'porcobrar', fixedLinea }: Props)
         </div>
       )}
 
+      {/* La Montada: el importe es la base, igual que en Eventos. */}
+      {pagoModal && pagoModo === 'registrar' && lineaDeIngreso(pagoModal) === 'montada_sound' && (
+        <CobroModal key={pagoModal.id} ingreso={pagoModal} onClose={closePago} onGuardar={(patch) => updateIngreso(pagoModal.id, patch)} onEditar={() => openEditarCobro(pagoModal)} />
+      )}
       <Modal
-        isOpen={!!pagoModal}
+        isOpen={!!pagoModal && !(pagoModo === 'registrar' && lineaDeIngreso(pagoModal) === 'montada_sound')}
         onClose={closePago}
         title={pagoModo === 'editar' ? 'Editar cobro' : 'Registrar pago parcial'}
         subtitle={pagoModal ? `${pagoModal.concepto} · ${pagoModal.cliente}` : undefined}
@@ -240,7 +245,7 @@ export const PagosPage = ({ area, defaultTab = 'porcobrar', fixedLinea }: Props)
           <div className="space-y-4">
             {paymentError && <p role="alert" className="text-sm text-red-700">{paymentError}</p>}
             <div>
-              <label className="label-form">{pagoModo === 'editar' ? 'Importe total cobrado (€)' : 'Importe a registrar (€)'}</label>
+              <label className="label-form">{pagoModo === 'editar' ? (pagoModal && lineaDeIngreso(pagoModal) === 'montada_sound' ? 'Total cobrado, con IVA (€)' : 'Importe total cobrado (€)') : 'Importe a registrar (€)'}</label>
               <input type="number" step="0.01" value={pagoImporte} onChange={(e) => setPagoImporte(parseFloat(e.target.value) || 0)} className="input-form" />
               {pagoModo === 'editar' && (
                 <p className="text-xs text-gray-400 mt-1">Sustituye el importe cobrado hasta ahora ({fmt(cobradoDe(pagoModal))}) por este valor — no se suma, se corrige.</p>

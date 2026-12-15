@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { aplicarCobro, cobrosDeIngreso, pagosPosibles } from './cobros';
+import { aplicarCobro, cobrosDeIngreso, desglosePendiente, pagosPosibles } from './cobros';
+import { cobradoDe, pendienteDe, totalReservasDe } from './contabilidad';
 import type { Ingreso } from '../types';
 
 const ing = (p: Partial<Ingreso>): Ingreso => ({
@@ -55,5 +56,38 @@ describe('apuntar un cobro', () => {
     expect(() => aplicarCobro(ing({ tieneReserva: true, reserva: 100 }), { pago: 'reserva', importe: 50, ...f })).toThrow(/ya está apuntada/);
     expect(() => aplicarCobro(ing({ estadoPago: 'pagado' }), { pago: 'resto', importe: 10, ...f })).toThrow(/cobrado del todo/);
     expect(() => aplicarCobro(ing({}), { pago: 'resto', importe: 0, ...f })).toThrow(/mayor que 0/);
+  });
+});
+
+describe('La Montada: el importe de reservas y pagos es la base', () => {
+  const mercedes = ing({ baseImponible: 4500, importeIVA: 945, total: 5445, estadoPago: 'parcial', tieneReserva: true, reserva: 2250, reservaIncluyeIva: true, fechaCobroReserva: '2026-11-24' });
+  const f = { fecha: '2026-12-15', metodo: 'transferencia' as const };
+  it('con IVA suma el 21 %; sin IVA se cobra tal cual', () => {
+    expect([cobradoDe(mercedes), pendienteDe(mercedes)]).toEqual([2722.5, 2722.5]);
+    expect(cobrosDeIngreso(mercedes)[0]).toMatchObject({ base: 2250, iva: 472.5, importe: 2722.5 });
+    expect(desglosePendiente(mercedes)).toEqual({ base: 2250, iva: 472.5, total: 2722.5 });
+    const sin = { ...mercedes, reservaIncluyeIva: false };
+    expect([cobradoDe(sin), pendienteDe(sin)]).toEqual([2250, 3195]);
+    expect(cobrosDeIngreso(sin)[0]).toMatchObject({ base: 2250, iva: 0, importe: 2250 });
+  });
+  it('el pago restante también se escribe en base y cierra el evento justo', () => {
+    const p = aplicarCobro(mercedes, { pago: 'resto', importe: 2250, incluyeIva: true, ...f });
+    expect(p).toMatchObject({ pagosRecibidos: 2722.5, estadoPago: 'pagado' });
+    const c = cobrosDeIngreso({ ...mercedes, ...p });
+    expect([c.reduce((a, x) => a + x.base, 0), c.reduce((a, x) => a + x.iva, 0)]).toEqual([4500, 945]);
+    expect(() => aplicarCobro(mercedes, { pago: 'resto', importe: 2722.5, incluyeIva: true, ...f })).toThrow(/base, sin IVA/);
+  });
+  it('un céntimo de redondeo no deja el evento a medias', () => {
+    for (let t = 1; t < 400; t++) {
+      const base = Math.round(t * 737.37) / 100, i = ing({ baseImponible: base, total: Math.round(base * 121) / 100 });
+      const p = aplicarCobro(i, { pago: 'resto', importe: Math.round(i.total / 1.21 * 100) / 100, incluyeIva: true, ...f });
+      expect([p.estadoPago, p.pagosRecibidos]).toEqual(['pagado', i.total]);
+    }
+  });
+  it('usa el IVA del evento y no cambia DJ, Real Madrid ni lo antiguo sin indicar', () => {
+    expect(totalReservasDe({ ...mercedes, porcentajeIVA: 0 })).toBe(2250);
+    expect(totalReservasDe({ ...mercedes, area: 'dj' })).toBe(2250);
+    expect(totalReservasDe({ ...mercedes, area: 'dj', lineaNegocio: 'real_madrid' as never })).toBe(2250);
+    expect(totalReservasDe({ ...mercedes, reservaIncluyeIva: undefined })).toBe(2250);
   });
 });

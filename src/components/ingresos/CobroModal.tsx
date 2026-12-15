@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { Ingreso, PaymentMethod } from '../../types';
 import { aplicarCobro, cobrosDeIngreso, pagosPosibles, type PagoNuevo } from '../../lib/cobros';
-import { cobradoDe, pendienteDe } from '../../lib/contabilidad';
+import { cobradoDe, desgloseCobro, pendienteDe } from '../../lib/contabilidad';
+import { DesgloseIva } from '../forms/DesgloseIva';
 import { fmt } from '../../utils/helpers';
 import { CuentaSelect } from '../forms/CuentaSelect';
 import { Button } from '../ui/Button';
@@ -19,19 +20,23 @@ export function CobroModal({ ingreso, onClose, onGuardar, onEditar }: {
 }) {
   const cobros = cobrosDeIngreso(ingreso), pendiente = r2(pendienteDe(ingreso)), posibles = pagosPosibles(ingreso);
   const [pago, setPago] = useState<PagoNuevo>(cobros.length ? 'resto' : posibles[0]);
-  const [importe, setImporte] = useState(cobros.length ? String(pendiente) : '');
+  const pct = ingreso.porcentajeIVA ?? 21;
+  /** Base que hay que escribir para cobrar justo lo pendiente. */
+  const baseSugerida = (conIva: boolean) => String(conIva ? r2(pendiente / (1 + pct / 100)) : pendiente);
+  const [conIva, setConIva] = useState(ingreso.restanteIncluyeIva ?? true);
+  const [importe, setImporte] = useState(cobros.length ? baseSugerida(ingreso.restanteIncluyeIva ?? true) : '');
   const [fecha, setFecha] = useState(hoy);
   const [metodo, setMetodo] = useState<PaymentMethod>('transferencia');
   const [cuenta, setCuenta] = useState<string | undefined>();
-  const [iva, setIva] = useState('true');
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
 
-  const cambiarPago = (p: PagoNuevo) => { setPago(p); setImporte(p === 'resto' ? String(pendiente) : ''); setError(''); };
+  const cambiarPago = (p: PagoNuevo) => { setPago(p); setImporte(p === 'resto' ? baseSugerida(conIva) : ''); setError(''); };
+  const cambiarIva = (v: boolean) => { if (pago === 'resto' && importe === baseSugerida(conIva)) setImporte(baseSugerida(v)); setConIva(v); setError(''); };
   const guardar = async () => {
     setError('');
     let patch: Partial<Ingreso>;
-    try { patch = aplicarCobro(ingreso, { pago, importe: Number(importe), fecha, metodo, cuenta, incluyeIva: iva === '' ? undefined : iva === 'true' }); }
+    try { patch = aplicarCobro(ingreso, { pago, importe: Number(importe), fecha, metodo, cuenta, incluyeIva: conIva }); }
     catch (e) { setError(e instanceof Error ? e.message : 'Revisa los datos del cobro.'); return; }
     setGuardando(true);
     const ok = await onGuardar(patch);
@@ -55,7 +60,7 @@ export function CobroModal({ ingreso, onClose, onGuardar, onEditar }: {
             <label className="label-form col-span-2">Qué cobras
               <select className="input-form mt-1" value={pago} onChange={(e) => cambiarPago(e.target.value as PagoNuevo)}>{posibles.map((p) => <option key={p} value={p}>{NOMBRE[p]}</option>)}</select>
             </label>
-            <label className="label-form">Importe recibido (€)
+            <label className="label-form">Importe base (€)
               <input className="input-form num mt-1" type="number" min="0" step="0.01" inputMode="decimal" value={importe} onChange={(e) => setImporte(e.target.value)} />
             </label>
             <label className="label-form">Fecha del cobro
@@ -65,8 +70,10 @@ export function CobroModal({ ingreso, onClose, onGuardar, onEditar }: {
               <select className="input-form mt-1" value={metodo} onChange={(e) => setMetodo(e.target.value as PaymentMethod)}>{METODOS.map(([id, t]) => <option key={id} value={id}>{t}</option>)}</select>
             </label>
             <label className="label-form">IVA
-              <select className="input-form mt-1" value={iva} onChange={(e) => setIva(e.target.value)}><option value="true">Con IVA</option><option value="false">Sin IVA</option><option value="">Sin indicar</option></select>
+              <select className="input-form mt-1" value={String(conIva)} onChange={(e) => cambiarIva(e.target.value === 'true')}><option value="true">Con IVA ({pct} %)</option><option value="false">Sin IVA</option></select>
             </label>
+            <DesgloseIva className="col-span-2" d={desgloseCobro(ingreso, Number(importe) || 0, conIva)} />
+            <p className="col-span-2 text-xs text-ink-3">Escribe la base. «Con IVA» le suma el IVA y ese total es lo cobrado; «Sin IVA» es que se cobró tal cual.</p>
             <CuentaSelect className="col-span-2" value={cuenta} onChange={setCuenta} />
             {pago === 'resto' && (ingreso.pagosRecibidos ?? 0) > 0 && <p className="col-span-2 text-xs text-ink-3">Se sumará a los {fmt(ingreso.pagosRecibidos)} del pago anterior, y los dos quedarán con la fecha, el método y la cuenta de este cobro.</p>}
           </div>
