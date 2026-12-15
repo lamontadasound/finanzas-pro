@@ -4,7 +4,6 @@ import {ClientAvatar} from '../../components/studio/SoundCRMTable';
 import {useEffect,useState} from 'react';
 import {Link,useNavigate,useParams} from 'react-router-dom';
 import {Plus,FileText,Download,Users,Pencil,Trash2,ChevronRight,Phone,Mail,Upload,Info,Signature,ReceiptText} from 'lucide-react';
-import {motion} from 'framer-motion';
 import {PageHeader,Btn,Widget,Pill,Chips} from '../../components/kit';
 import {useStore} from '../../store/useStore';
 import {useAuthStore} from '../../store/useAuthStore';
@@ -16,7 +15,7 @@ import {prepararArchivoPresupuesto,descargarArchivoPresupuesto} from '../../lib/
 import {generarFacturaPdf} from '../../lib/facturaPdf';
 import {obtenerUrlFirmada} from '../../lib/storage';
 import {leerArchivoLocal} from '../../lib/localFileStore';
-import {CATEGORIAS,SERVICIOS_CRM,cargarCRM,listarArchivosCRM,subirArchivoCRM,descargarArchivoCRM,descargarBlobCRM,clienteCoincide,clienteFacturaDrive,type FichaCRM,type CategoriaCRM,type ArchivoCRM} from '../../lib/crmSound';
+import {CATEGORIAS,GRUPOS_CLIENTE,grupoCliente,type GrupoCliente,SERVICIOS_CRM,cargarCRM,listarArchivosCRM,subirArchivoCRM,descargarArchivoCRM,descargarBlobCRM,clienteCoincide,clienteFacturaDrive,type FichaCRM,type CategoriaCRM,type ArchivoCRM} from '../../lib/crmSound';
 import {Modal} from '../../components/ui/Modal';
 import {FiltroSublineas} from '../../components/kit/Sublineas';
 import {sublineaDeIngreso,type FiltroSublinea,type SublineaId} from '../../lib/sublineas';
@@ -35,7 +34,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  const [drive,setDrive]=useState<{id:string;nombre:string;url:string}[]>([]);
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [newOpen,setNewOpen]=useState(false),[name,setName]=useState('');
- const [serviceFilter,setServiceFilter]=useState('');
+ const [serviceFilter,setServiceFilter]=useState<GrupoCliente|''>('');
  const [subFilter,setSubFilter]=useState<FiltroSublinea>('todas');
  const [yearFilter,setYearFilter]=useState<number|'todos'>('todos');
  const [categoria,setCategoria]=useState<CategoriaCRM>('informacion'),[edit,setEdit]=useState<FichaCRM|null>(null);
@@ -62,7 +61,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  // Sublíneas de cada cliente según sus eventos (Audiovisual si todavía no tiene ninguno).
  const sublineasDe=(c:FichaCRM):Set<SublineaId>=>{const xs=new Set(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&clienteCoincide(i.cliente,c.cliente,clientPool)).map(sublineaDeIngreso));if(!xs.size)xs.add('principal');return xs;};
  const inYear=fichas.filter(c=>(yearFilter==='todos'||yearOf(c)===yearFilter)&&(subFilter==='todas'||sublineasDe(c).has(subFilter)));
- const shown=inYear.filter(c=>!serviceFilter||c.tipo_servicio===serviceFilter).sort((x,y)=>ordenEventoCliente(dates.get(x.cliente_id),dates.get(y.cliente_id),today)||x.cliente.nombre.localeCompare(y.cliente.nombre,'es'));
+ const shown=inYear.filter(c=>!serviceFilter||grupoCliente(c.tipo_servicio)===serviceFilter).sort((x,y)=>ordenEventoCliente(dates.get(x.cliente_id),dates.get(y.cliente_id),today)||x.cliente.nombre.localeCompare(y.cliente.nombre,'es'));
  const docCount=(k:CategoriaCRM)=>archivos.filter(a=>a.cliente_id===clienteId&&a.categoria===k).length+relatedDocs.filter(d=>(d.tipo==='contrato'?'contrato':d.tipo==='presupuesto'?'presupuesto':d.tipo==='factura'?'factura':'informacion')===k).length+(k==='presupuesto'?relatedQuotes.length:0)+(k==='factura'?relatedInvoices.length:0);
  const FOLDER_ICON={informacion:Info,contrato:Signature,presupuesto:FileText,factura:ReceiptText} as const;
  return <div className="studio-crm">
@@ -109,14 +108,24 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
    <Chips label="Año" value={yearFilter} onChange={v=>setYearFilter(v)} options={[{value:'todos' as const,label:'Todos'},...years.map(y=>({value:y,label:String(y)}))]}/>
   </div>
   <div className="mb-4 overflow-x-auto"><FiltroSublineas value={subFilter} onChange={setSubFilter}/></div>
-  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">{[['','Todos'],...Object.entries(SERVICIOS_CRM)].map(([key,label])=>{const n=inYear.filter(c=>!key||c.tipo_servicio===key).length;if(key&&!n)return null;return <button key={key||'all'} onClick={()=>setServiceFilter(key)} className="widget tile p-4 text-left" data-current={serviceFilter===key}>
-   <p className="text-[13px] text-ink-3">{label}</p><p className="num text-[24px] font-semibold tracking-[-0.03em] mt-1">{n}</p>
-  </button>;})}</div>
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">{([['','Todos'],...Object.entries(GRUPOS_CLIENTE)] as [GrupoCliente|'',string][]).map(([key,label])=><button key={key||'all'} onClick={()=>setServiceFilter(key)} className="widget tile p-4 text-left" data-current={serviceFilter===key}>
+   <p className="text-[13px] text-ink-3">{label}</p><p className="num text-[24px] font-semibold tracking-[-0.03em] mt-1">{inYear.filter(c=>!key||grupoCliente(c.tipo_servicio)===key).length}</p>
+  </button>)}</div>
   {!shown.length?<div className="widget p-8 text-center"><Users className="mx-auto mb-3 text-ink-4"/><p className="text-ink-3">Sin clientes en esta selección.</p></div>:
-  <div className="widget" style={{padding:0}}><LimitedList>{shown.map((c,i)=><motion.div key={c.cliente_id} className="list-row" initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{type:'spring',bounce:0,duration:.45,delay:Math.min(i,14)*.02}}>
-   <Link to={`${BASE}/clientes/${encodeURIComponent(c.cliente_id)}`} className="flex items-center gap-3 flex-1 min-w-0"><ClientAvatar name={c.cliente.nombre}/><span className="list-main"><b>{c.cliente.nombre}</b><small>{[SERVICIOS_CRM[c.tipo_servicio],fechaEventoCorta(dates.get(c.cliente_id))].join(' · ')}</small></span></Link>
-   <span className="flex items-center gap-1">{canEdit&&<button className="icon-btn" disabled={busy} aria-label={`Editar ${c.cliente.nombre}`} onClick={()=>{setError('');setEdit({...c,cliente:{...c.cliente}});}}><Pencil size={15}/></button>}{canDelete&&<button className="icon-btn text-[#d70015]" disabled={busy} aria-label={`Borrar ${c.cliente.nombre}`} onClick={()=>{setError('');setDeleting(c);}}><Trash2 size={15}/></button>}<ChevronRight size={18} className="text-ink-4"/></span>
-  </motion.div>)}</LimitedList></div>}
+  (Object.entries(GRUPOS_CLIENTE) as [GrupoCliente,string][]).map(([key,label])=>{
+   // Dentro de cada grupo: lo próximo por orden de fecha; después lo ya pasado, de lo más reciente a lo más antiguo.
+   const delGrupo=shown.filter(c=>grupoCliente(c.tipo_servicio)===key),fecha=(c:FichaCRM)=>dates.get(c.cliente_id);
+   const partes:[string,FichaCRM[]][]=[['Próximos',delGrupo.filter(c=>(fecha(c)??'')>=today)],['Pasados',delGrupo.filter(c=>!!fecha(c)&&fecha(c)!<today)],['Sin fecha',delGrupo.filter(c=>!fecha(c))]];
+   return delGrupo.length>0&&<section key={key} className="mb-6" aria-label={label}>
+    <h2 className="widget-title mb-2 px-1">{label} <span className="text-ink-3 num font-normal">{delGrupo.length}</span></h2>
+    <div className="widget" style={{padding:0}}>{partes.filter(([,xs])=>xs.length>0).map(([titulo,xs])=><div key={titulo} className="border-b border-black/[.06] last:border-b-0">
+     <h3 className="text-[12.5px] text-ink-3 font-medium px-4 pt-3.5">{titulo}</h3>
+     <LimitedList>{xs.map(c=><div key={c.cliente_id} className="list-row">
+      <Link to={`${BASE}/clientes/${encodeURIComponent(c.cliente_id)}`} className="flex items-center gap-3 flex-1 min-w-0"><ClientAvatar name={c.cliente.nombre}/><span className="list-main"><b>{c.cliente.nombre}</b><small>{[fechaEventoCorta(fecha(c)),c.ubicacion_evento].filter(Boolean).join(' · ')}</small></span></Link>
+      <span className="flex items-center gap-1">{canEdit&&<button className="icon-btn" disabled={busy} aria-label={`Editar ${c.cliente.nombre}`} onClick={()=>{setError('');setEdit({...c,cliente:{...c.cliente}});}}><Pencil size={15}/></button>}{canDelete&&<button className="icon-btn text-[#d70015]" disabled={busy} aria-label={`Borrar ${c.cliente.nombre}`} onClick={()=>{setError('');setDeleting(c);}}><Trash2 size={15}/></button>}<ChevronRight size={18} className="text-ink-4"/></span>
+     </div>)}</LimitedList>
+    </div>)}</div>
+   </section>;})}
  </>}
 
  <Modal isOpen={!!deleting} onClose={()=>!busy&&setDeleting(null)} title="Borrar cliente" size="md">{deleting&&<div className="space-y-4"><p>¿Borrar a <strong>{deleting.cliente.nombre}</strong> de la base de datos? Su contacto del CRM no se modificará.</p><p className="text-sm text-gray-500">Se conservarán sus facturas, presupuestos y documentos vinculados en el historial.</p><div className="flex gap-3"><Button2 disabled={busy} onClick={()=>setDeleting(null)}>Cancelar</Button2><Button2 variant="danger" loading={busy} onClick={remove}>Confirmar borrado</Button2></div>{error&&<p role="alert" className="text-red-700">{error}</p>}</div>}</Modal>

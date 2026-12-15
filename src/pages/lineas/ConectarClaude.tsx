@@ -170,7 +170,7 @@ export function ConectarClaude() {
 const NOMBRES: Record<string, string> = {
   create_event: 'Crear evento', update_event: 'Cambiar evento', register_payment: 'Apuntar cobro', close_event: 'Cerrar evento', create_expense: 'Crear gasto', mark_expense_paid: 'Marcar gasto pagado',
   set_expense_partner: 'Socio del gasto', create_invoice_draft: 'Borrador de factura', link_invoice_to_event: 'Vincular factura', link_invoice_to_capital: 'Factura como capital', create_budget: 'Crear presupuesto',
-  create_lead: 'Crear lead', update_lead: 'Cambiar lead', create_client: 'Crear cliente', add_cash_balance: 'Apuntar saldo', register_partner_movement: 'Movimiento de socio', add_inventory_item: 'Alta de equipo',
+  create_lead: 'Crear lead', update_lead: 'Cambiar lead', create_client: 'Crear cliente', update_client: 'Rellenar ficha de cliente', add_cash_balance: 'Apuntar saldo', register_partner_movement: 'Movimiento de socio', add_inventory_item: 'Alta de equipo',
   update_inventory_item: 'Cambiar equipo', dismiss_alert: 'Descartar aviso',
 };
 const resumen = (v: unknown) => { if (v == null) return '—'; if (typeof v !== 'object') return String(v); return Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== null && x !== undefined && typeof x !== 'object').slice(0, 6).map(([k, x]) => `${k.replace(/_/g, ' ')}: ${x}`).join(' · '); };
