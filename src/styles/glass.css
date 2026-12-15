@@ -381,6 +381,7 @@ select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
 .ing-row .ing-strong { color: var(--ink); font-weight: 600; }
 .ing-factura { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ing-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.ing-chips { display: flex; align-items: stretch; gap: 4px; }
 .chip-btn {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 99px;
   font-size: 12.5px; font-weight: 600; color: var(--blue); background: var(--blue-bg);
@@ -418,6 +419,20 @@ select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
 @media (max-width: 520px) {
   .ing-figs { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ing-row + .ing-row::before { left: 16px; }
+}
+
+/* «Gasto» y «Cobro»: uno al lado del otro; apilados donde no hay ancho. */
+@media (max-width: 520px), (min-width: 1100px) and (max-width: 1399.98px) {
+  .ing-con-cobro .ing-chips { flex-direction: column; }
+}
+/* En portátil no caben todas las columnas y se cortaban los botones: se quitan
+   Gastos c/IVA, Margen y Factura (siguen en la ficha del evento). */
+@media (min-width: 1100px) and (max-width: 1399.98px) {
+  .ing-con-cobro .ing-grid { grid-template-columns: 44px minmax(110px, 1.5fr) repeat(4, minmax(76px, 1fr)) 88px 104px; column-gap: 8px; }
+  .ing-con-cobro .ing-grid > :is(:nth-child(6), :nth-child(8), :nth-child(10)) { display: none; }
+}
+@media (min-width: 1400px) {
+  .ing-con-cobro .ing-grid { grid-template-columns: 44px minmax(150px, 1.5fr) repeat(6, minmax(76px, 1fr)) 92px 84px 184px; }
 }
 
 /* ── Formularios agrupados ───────────────────────────────────────────────── */

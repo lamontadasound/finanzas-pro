@@ -8,6 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Datos, escribir, ok, fallo, noDisponible, r2, importe, type Contexto, type Respuesta } from './datos';
 import { toDbIngreso, toDbGasto, toDbGastoEvento, toDbMovimientoSocio, toDbEquipo, toDbFactura } from '../../src/lib/dbMap';
 import { cobradoDe, estadoPagoDesdeCobrado } from '../../src/lib/contabilidad';
+import { aplicarCobro } from '../../src/lib/cobros';
 import { faltasDetalladas } from '../../src/lib/cierreEvento';
 import { validarSaldo, toDbSaldo } from '../../src/lib/caja';
 import { nuevoPresupuesto, validarPresupuesto, totalesPresupuesto } from '../../src/lib/presupuestos';
@@ -68,15 +69,9 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     evento_id: z.string(), pago: z.enum(['reserva', 'reserva2', 'resto']), importe: Euros.describe('Importe cobrado con IVA'), fecha: Fecha, metodo: Metodo, cuenta: z.string().optional().describe('CaixaBank, Efectivo… (por defecto, ninguna)'),
   }, async (a, c, d) => {
     const i = await evento(d, a.evento_id);
-    if (a.importe <= 0) throw new Error('El importe tiene que ser mayor que 0.');
-    const cuenta = await cuentaValida(d, a.cuenta), m = a.metodo as PaymentMethod;
-    let n: Ingreso;
-    if (a.pago === 'reserva') { if (i.tieneReserva && i.reserva) throw new Error('Este evento ya tiene una reserva apuntada; usa «reserva2» o «resto».'); n = { ...i, tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: a.importe, fechaCobroReserva: a.fecha, metodoPagoReserva: m, reservaIncluyeIva: true, cuentaReserva: cuenta }; }
-    else if (a.pago === 'reserva2') { if (!i.tieneReserva) throw new Error('Primero apunta la reserva.'); if (i.numeroReservas === 2 && i.reserva2) throw new Error('Ya tiene segunda reserva.'); n = { ...i, numeroReservas: 2, reserva2: a.importe, fechaCobroReserva2: a.fecha, metodoPagoReserva2: m, reserva2IncluyeIva: true, cuentaReserva2: cuenta }; }
-    else n = { ...i, pagosRecibidos: r2((i.pagosRecibidos ?? 0) + a.importe), fechaPago: a.fecha, metodoPago: m, restanteIncluyeIva: true, cuentaPago: cuenta ?? i.cuentaPago };
-    const cobradoNuevo = cobradoDe({ ...n, estadoPago: 'parcial' });
-    if (cobradoNuevo > n.total + 0.01) throw new Error(`Con este cobro se cobraría ${cobradoNuevo} € y el evento es de ${n.total} € con IVA. Revisa el importe o el importe del evento.`);
-    n.estadoPago = estadoPagoDesdeCobrado(n.total, cobradoNuevo);
+    const cuenta = await cuentaValida(d, a.cuenta);
+    const n: Ingreso = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo as PaymentMethod, cuenta, incluyeIva: true }) };
+    const cobradoNuevo = cobradoDe(n);
     return escribir(c, 'register_payment', a, { entidad: 'evento', entidadId: i.id, antes: { cobrado: cobradoDe(i), estado: i.estadoPago }, despues: { pago: a.pago, importe: a.importe, fecha: a.fecha, cobrado: r2(cobradoNuevo), estado: n.estadoPago } },
       async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { cobro_apuntado: true, evento: eventoResumen(n) }; });
   });

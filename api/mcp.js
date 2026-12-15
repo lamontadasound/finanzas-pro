@@ -62296,6 +62296,22 @@ function cobrosDeIngreso(i) {
   add("pago", resto, tipo, i.fechaPago, i.metodoPago);
   return out;
 }
+function pagosPosibles(i) {
+  const r1 = !!i.tieneReserva && (i.reserva ?? 0) > 0, segunda = i.numeroReservas === 2 && (i.reserva2 ?? 0) > 0;
+  return [...r1 ? [] : ["reserva"], ...r1 && !segunda ? ["reserva2"] : [], "resto"];
+}
+function aplicarCobro(i, c) {
+  if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") throw new Error("Este evento est\xE1 cancelado o es un presupuesto: cambia antes su estado.");
+  if (i.estadoPago === "pagado") throw new Error("Este evento ya est\xE1 cobrado del todo.");
+  if (!(c.importe > 0)) throw new Error("El importe tiene que ser mayor que 0.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(c.fecha)) throw new Error("Pon la fecha del cobro.");
+  if (!pagosPosibles(i).includes(c.pago)) throw new Error(c.pago === "reserva2" && !i.tieneReserva ? "Primero apunta la reserva." : "Esa reserva ya est\xE1 apuntada: ed\xEDtala o apunta el resto del pago.");
+  const importe2 = r25(c.importe);
+  const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r25((i.pagosRecibidos ?? 0) + importe2), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
+  const cobrado = r25(cobradoDe({ ...i, ...patch, estadoPago: "parcial" })), total = r25(i.total);
+  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrar\xEDan ${cobrado} \u20AC y el evento es de ${total} \u20AC con IVA. Revisa el importe.`);
+  return { ...patch, estadoPago: estadoPagoDesdeCobrado(total, cobrado) };
+}
 
 // src/lib/movimientos.ts
 var r26 = (n) => Math.round(n * 100) / 100 || 0;
@@ -63063,20 +63079,9 @@ function registrarEscritura(server, ctx) {
     cuenta: external_exports.string().optional().describe("CaixaBank, Efectivo\u2026 (por defecto, ninguna)")
   }, async (a, c, d) => {
     const i = await evento(d, a.evento_id);
-    if (a.importe <= 0) throw new Error("El importe tiene que ser mayor que 0.");
-    const cuenta = await cuentaValida(d, a.cuenta), m = a.metodo;
-    let n;
-    if (a.pago === "reserva") {
-      if (i.tieneReserva && i.reserva) throw new Error("Este evento ya tiene una reserva apuntada; usa \xABreserva2\xBB o \xABresto\xBB.");
-      n = { ...i, tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: a.importe, fechaCobroReserva: a.fecha, metodoPagoReserva: m, reservaIncluyeIva: true, cuentaReserva: cuenta };
-    } else if (a.pago === "reserva2") {
-      if (!i.tieneReserva) throw new Error("Primero apunta la reserva.");
-      if (i.numeroReservas === 2 && i.reserva2) throw new Error("Ya tiene segunda reserva.");
-      n = { ...i, numeroReservas: 2, reserva2: a.importe, fechaCobroReserva2: a.fecha, metodoPagoReserva2: m, reserva2IncluyeIva: true, cuentaReserva2: cuenta };
-    } else n = { ...i, pagosRecibidos: r24((i.pagosRecibidos ?? 0) + a.importe), fechaPago: a.fecha, metodoPago: m, restanteIncluyeIva: true, cuentaPago: cuenta ?? i.cuentaPago };
-    const cobradoNuevo = cobradoDe({ ...n, estadoPago: "parcial" });
-    if (cobradoNuevo > n.total + 0.01) throw new Error(`Con este cobro se cobrar\xEDa ${cobradoNuevo} \u20AC y el evento es de ${n.total} \u20AC con IVA. Revisa el importe o el importe del evento.`);
-    n.estadoPago = estadoPagoDesdeCobrado(n.total, cobradoNuevo);
+    const cuenta = await cuentaValida(d, a.cuenta);
+    const n = { ...i, ...aplicarCobro(i, { pago: a.pago, importe: a.importe, fecha: a.fecha, metodo: a.metodo, cuenta, incluyeIva: true }) };
+    const cobradoNuevo = cobradoDe(n);
     return escribir(
       c,
       "register_payment",

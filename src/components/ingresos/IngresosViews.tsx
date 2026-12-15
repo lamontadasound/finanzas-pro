@@ -114,7 +114,7 @@ export const DateGlyph = ({ date }: { date: string }) => {
 const pct = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-ES', { maximumFractionDigits: 1 })} %`);
 
 export const IngresoRows = ({
-  items, gastosEvento, onOpen, onAddGasto, actionsFor, cierreFor,
+  items, gastosEvento, onOpen, onAddGasto, onCobro, actionsFor, cierreFor,
 }: {
   /** Estado de cierre de cada evento (solo La Montada). */
   cierreFor?: (i: Ingreso) => { cerrado: boolean; faltas: string[] };
@@ -122,9 +122,11 @@ export const IngresoRows = ({
   gastosEvento: GastoEvento[];
   onOpen: (i: Ingreso) => void;
   onAddGasto?: (i: Ingreso) => void;
+  /** Cobros del evento: apuntar reserva o resto, o ir a editarlos. */
+  onCobro?: (i: Ingreso) => void;
   actionsFor: (i: Ingreso) => RowMenuAction[];
 }) => (
-  <div className="widget overflow-hidden" style={{ padding: 0 }}>
+  <div className={`widget overflow-hidden ${onCobro ? 'ing-con-cobro' : ''}`} style={{ padding: 0 }}>
     <div className="ing-grid ing-head" aria-hidden>
       <span>Fecha</span><span>Concepto · Cliente</span>
       <span className="r">Sin IVA</span><span className="r">Con IVA</span>
@@ -162,9 +164,14 @@ export const IngresoRows = ({
           <span className="ing-estado"><Pill tone={ESTADO_TONE[i.estadoPago]}>{ESTADO_LABEL[i.estadoPago] ?? i.estadoPago}</Pill></span>
           <span className="ing-factura num">{i.numeroFactura || <span className="text-ink-4">—</span>}</span>
           <span className="ing-actions" onClick={(e) => e.stopPropagation()}>
+            <span className="ing-chips">
             {onAddGasto && (
               <button className="chip-btn" onClick={() => onAddGasto(i)}><Plus size={13} strokeWidth={2.4} />Gasto</button>
             )}
+            {onCobro && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto' && (
+              <button className="chip-btn" onClick={() => onCobro(i)}><Plus size={13} strokeWidth={2.4} />Cobro</button>
+            )}
+            </span>
             <RowMenu2 actions={actionsFor(i)} />
           </span>
           <dl className="ing-figs">

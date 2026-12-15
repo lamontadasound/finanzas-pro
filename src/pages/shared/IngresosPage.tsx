@@ -23,6 +23,7 @@ import { PageHeader, Metric, Btn, FormGroup, Field, Chips, ToggleCard } from '..
 import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
 import { resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 import { YearGrid, MonthGrid, IngresoRows } from '../../components/ingresos/IngresosViews';
+import { CobroModal } from '../../components/ingresos/CobroModal';
 import { MESES_FULL, ESTADO_LABEL } from '../../components/ingresos/estado';
 import { useStore } from '../../store/useStore';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -126,6 +127,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [editing, setEditing]     = useState<Ingreso | null>(null);
   const [form, setForm]           = useState<Partial<Ingreso>>(EMPTY(area, filterLinea));
   const [gastoTarget, setGastoTarget] = useState<Ingreso | null>(null);
+  const [cobroId, setCobroId] = useState<string | null>(null);
+  const cobroTarget = ingresosLinea.find((i) => i.id === cobroId);
   const [mostrarSuplidosForm, setMostrarSuplidosForm] = useState(false);
   const [showSuplidoFormModal, setShowSuplidoFormModal] = useState(false);
   const [editingSuplidoForm, setEditingSuplidoForm] = useState<Suplido | null>(null);
@@ -392,8 +395,12 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setCierreBloqueado(null); setDetailId(null);
     if (f.campo === 'gastos' && f.gastoId) { navigate(`/lineas/montada-sound/gastos-eventos?abrir=${encodeURIComponent(f.gastoId)}`); return; }
     if (f.campo === 'factura' && !i.sinFactura) { navigate('/lineas/montada-sound/vincular-facturas'); return; }
+    editarEn(i, f.campo);
+  };
+  /** Abre la edición del evento y baja hasta ese apartado. */
+  const editarEn = (i: Ingreso, campo: string) => {
     openEdit(i);
-    window.setTimeout(() => { const el = document.getElementById(`campo-${f.campo}`); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); (el?.querySelector('input, select, textarea, button') as HTMLElement | null)?.focus({ preventScroll: true }); }, 350);
+    window.setTimeout(() => { const el = document.getElementById(`campo-${campo}`); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); (el?.querySelector('input, select, textarea, button') as HTMLElement | null)?.focus({ preventScroll: true }); }, 350);
   };
   const cerrarEnBloque = async () => {
     if (!bloque) return;
@@ -486,6 +493,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                 gastosEvento={allGastosEvento}
                 onOpen={(i) => setDetailId(i.id)}
                 onAddGasto={canCreate() ? openGasto : undefined}
+                onCobro={conSublineas && canEdit() ? (i) => setCobroId(i.id) : undefined}
                 actionsFor={actionsFor}
                 cierreFor={cierreFor}
               />}
@@ -720,6 +728,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </Btn>
         </div>
       </Modal>
+
+      {cobroTarget && <CobroModal key={cobroTarget.id} ingreso={cobroTarget} onClose={() => setCobroId(null)} onGuardar={(patch) => updateIngreso(cobroTarget.id, patch)} onEditar={() => { setCobroId(null); editarEn(cobroTarget, 'cobros'); }} />}
 
       {/* Modal: Añadir gasto asociado directamente al ingreso */}
       <Modal isOpen={!!gastoTarget} onClose={closeGasto} title={gastoTarget ? `Añadir gasto — ${gastoTarget.concepto}` : 'Añadir gasto'} size="sm">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cobrosDeIngreso } from './cobros';
+import { aplicarCobro, cobrosDeIngreso, pagosPosibles } from './cobros';
 import type { Ingreso } from '../types';
 
 const ing = (p: Partial<Ingreso>): Ingreso => ({
@@ -35,5 +35,25 @@ describe('cobros por fecha de cobro', () => {
   it('un pago parcial se registra como tal', () => {
     const c = cobrosDeIngreso(ing({ estadoPago: 'parcial', pagosRecibidos: 400, fechaPago: '2026-09-01' }));
     expect(c[0]).toMatchObject({ tipo: 'Pago parcial', importe: 400, fecha: '2026-09-01' });
+  });
+});
+
+describe('apuntar un cobro', () => {
+  const f = { fecha: '2026-12-15', metodo: 'bizum' as const };
+  it('reserva, segunda reserva y resto, sin tocar lo anterior', () => {
+    const a = { ...ing({}), ...aplicarCobro(ing({}), { pago: 'reserva', importe: 300, ...f }) };
+    expect([a.reserva, a.fechaCobroReserva, a.metodoPagoReserva, a.estadoPago]).toEqual([300, '2026-12-15', 'bizum', 'parcial']);
+    expect(pagosPosibles(a)).toEqual(['reserva2', 'resto']);
+    const b = { ...a, ...aplicarCobro(a, { pago: 'reserva2', importe: 200, ...f }) };
+    expect([b.reserva, b.reserva2, b.numeroReservas, b.estadoPago]).toEqual([300, 200, 2, 'parcial']);
+    const c = { ...b, ...aplicarCobro(b, { pago: 'resto', importe: 710, ...f }) };
+    expect([c.pagosRecibidos, c.estadoPago]).toEqual([710, 'pagado']);
+    expect(cobrosDeIngreso(c).map((x) => x.importe)).toEqual([300, 200, 710]);
+  });
+  it('no deja cobrar de más, repetir la reserva ni cobrar lo ya pagado', () => {
+    expect(() => aplicarCobro(ing({}), { pago: 'resto', importe: 1300, ...f })).toThrow(/Revisa el importe/);
+    expect(() => aplicarCobro(ing({ tieneReserva: true, reserva: 100 }), { pago: 'reserva', importe: 50, ...f })).toThrow(/ya está apuntada/);
+    expect(() => aplicarCobro(ing({ estadoPago: 'pagado' }), { pago: 'resto', importe: 10, ...f })).toThrow(/cobrado del todo/);
+    expect(() => aplicarCobro(ing({}), { pago: 'resto', importe: 0, ...f })).toThrow(/mayor que 0/);
   });
 });
