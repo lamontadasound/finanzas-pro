@@ -13,6 +13,7 @@ import { faltasDetalladas } from '../../src/lib/cierreEvento';
 import { validarSaldo, toDbSaldo } from '../../src/lib/caja';
 import { nuevoPresupuesto, validarPresupuesto, totalesPresupuesto } from '../../src/lib/presupuestos';
 import { CANALES, DIAS_CIERRE, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, cerradoDelContacto, cerrar, diasSinEscribir, errorDeLead, errorDePerdida, escritoHoy, paraCerrar, reabrir, type MotivoPerdida } from '../../src/lib/crm';
+import { marcarEtapa } from '../../src/lib/crmAvisos';
 import type { Lead } from '../../src/lib/soundLeads';
 import { eventoResumen, gastoEventoOut, gastoGeneralOut, leadOut } from './lectura';
 import type { Ingreso, Gasto, GastoEvento, MovimientoSocio, Equipo, Factura, PaymentMethod } from '../../src/types';
@@ -235,6 +236,27 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
   reg('log_lead_contact', 'Botón «Escrito hoy»: apunta que hoy se ha escrito a un lead pendiente y reinicia los 7 días del aviso.', { id: IdLead }, async (a, c, d) => {
     const l = await buscarLead(d, a.id); if (l.estado !== 'pendiente') throw new Error('Ese lead ya está cerrado.');
     return cambiarLead(c, 'log_lead_contact', a, l, escritoHoy(l, c.hoy, new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })));
+  });
+  reg('mark_contacted', 'Botón «Contactado hoy»: apunta que hoy se ha contactado con un lead pendiente por llamada, WhatsApp, email o Bodas.net. Guarda la fecha del último contacto y reinicia los avisos.', { id: IdLead, via: z.enum(['llamada', 'whatsapp', 'email', 'bodasnet']) }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id); if (l.estado !== 'pendiente') throw new Error('Ese lead no está pendiente.');
+    const r = await cambiarLead(c, 'mark_contacted', a, l, escritoHoy(l, c.hoy, new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })));
+    if (!a.dry_run) await c.acceso.insertar('crm_actividades', { lead_id: l.id, tipo: 'contactado', canal: a.via, texto: `Contactado por ${({ llamada: 'llamada', whatsapp: 'WhatsApp', email: 'email', bodasnet: 'Bodas.net' } as Record<string, string>)[a.via]} (vía Claude)` }).catch(() => undefined);
+    return r;
+  });
+  reg('set_lead_followup', 'Respuesta al aviso de 7 días: «Sigue en conversación» (conversacion), «Presupuesto enviado» (presupuesto) o «Reunión / visita» (reunion). Conversación y presupuesto vuelven a contar 7 días. Para convertido, perdido o cerrado usa update_lead.', { id: IdLead, seguimiento: z.enum(['conversacion', 'presupuesto', 'reunion']) }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id); if (l.estado !== 'pendiente') throw new Error('Ese lead no está pendiente.');
+    return cambiarLead(c, 'set_lead_followup', a, l, marcarEtapa(a.seguimiento, c.hoy));
+  });
+  reg('approve_lead', 'Modo revisión: aprueba sin cambios un lead creado desde un correo («Aprobar»). Desde ese momento ya avisa a su responsable.', { id: IdLead }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id); if (!l.en_revision) throw new Error('Ese lead no está pendiente de revisar.');
+    return cambiarLead(c, 'approve_lead', a, l, { en_revision: false, aprobado_sin_cambios: true });
+  });
+  reg('correct_lead', 'Modo revisión: corrige los datos de un lead creado desde un correo y lo aprueba («Corregir»). Cuenta como aprobado con cambios. Indica solo lo que cambia.', {
+    id: IdLead, atiende: z.enum(PERSONAS_CRM).optional(), canal: z.enum(CANALES).optional(), servicios: z.array(z.enum(SERVICIOS_PEDIDOS)).min(1).optional(), ...CamposLead,
+  }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id); if (!l.en_revision) throw new Error('Ese lead no está pendiente de revisar: usa update_lead.');
+    const cambio = aColumnas(a); if (!Object.keys(cambio).length) throw new Error('Indica qué hay que corregir (o usa approve_lead si está bien).');
+    return cambiarLead(c, 'correct_lead', a, l, { ...cambio, en_revision: false, aprobado_sin_cambios: false, revisar: [] });
   });
   reg('create_client', 'Crea un cliente en la Base de datos de La Montada.', { nombre: z.string().min(1).max(200) }, async (a, c) =>
     escribir(c, 'create_client', a, { entidad: 'cliente', despues: { nombre: a.nombre } }, async () => { const id = await c.acceso.crearCliente(a.nombre); return { creado: true, id, aviso: 'Completa sus datos en Base de datos.' }; }));

@@ -266,6 +266,16 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     const i = ingresosLinea.find((x) => x.id === id);
     if (i) { setDetailId(i.id); setAbrirParams((p) => { p.delete('abrir'); return p; }, { replace: true }); }
   }, [abrirParams, ingresosLinea, setAbrirParams]);
+  // Desde el CRM («Convertido → crear el evento»): abre un evento nuevo con los datos del lead.
+  useEffect(() => {
+    if (abrirParams.get('nuevo') !== '1') return;
+    const tipo = abrirParams.get('tipo') ?? '';
+    setEditing(null);
+    setForm({ ...EMPTY(area, filterLinea), cliente: abrirParams.get('cliente') ?? '', concepto: abrirParams.get('concepto') ?? '', ...(abrirParams.get('fecha') && { fechaEvento: abrirParams.get('fecha')! }), ...(TIPOS_EVENTO_FORM.includes(tipo) && { tipoEvento: tipo }) });
+    setMostrarSuplidosForm(false);
+    setShowModal(true);
+    setAbrirParams((p) => { for (const k of ['nuevo', 'cliente', 'concepto', 'fecha', 'tipo']) p.delete(k); return p; }, { replace: true });
+  }, [abrirParams, area, filterLinea, setAbrirParams]);
   const openEdit = (i: Ingreso) => {
     setEditing(i);
     setForm({ ...i });

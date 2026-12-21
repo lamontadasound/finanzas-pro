@@ -10,7 +10,7 @@ vi.mock('../../components/ui/Modal',()=>({Modal:({isOpen,children}:{isOpen:boole
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const openAna=()=>fireEvent.click(screen.getAllByRole('button',{name:/^Ana/})[0]);
 const abrir=async()=>{render(<MemoryRouter><SoundProspects/></MemoryRouter>);await screen.findAllByText('Ana');};
-const soloCRM=()=>expect(mocks.from.mock.calls.every(([t])=>t==='sound_leads'||t==='crm_config')).toBe(true);
+const soloCRM=()=>expect(mocks.from.mock.calls.every(([t])=>['sound_leads','crm_config','crm_actividades','crm_personas'].includes(t))).toBe(true);
 const completar=()=>{fireEvent.click(screen.getByRole('radio',{name:'Edu'}));fireEvent.click(screen.getByRole('checkbox',{name:'Casino'}));};
 describe('CRM independiente',()=>{
  it('filtra por estado y enseña las métricas aparte',async()=>{await abrir();fireEvent.click(screen.getByRole('radio',{name:/^Perdidos/}));expect(screen.queryByRole('button',{name:/^Ana/})).toBeNull();fireEvent.click(screen.getByRole('tab',{name:'Métricas'}));expect(screen.getAllByText(/50% convierten/).length).toBeGreaterThan(0);expect(screen.getByRole('heading',{name:'Quién cierra más'})).toBeTruthy();soloCRM();});

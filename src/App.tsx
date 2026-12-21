@@ -36,6 +36,8 @@ const ResultadosPage = lazy(() => import('./pages/contabilidad/ResultadosPage').
 const AdminUsuarios   = lazy(() => import('./pages/admin/Usuarios').then((m) => ({ default: m.AdminUsuarios })));
 
 const SoundProspects=lazy(()=>import('./pages/lineas/SoundProspects').then(m=>({default:m.SoundProspects})));
+const CrmAjustes=lazy(()=>import('./pages/lineas/CrmAjustes').then(m=>({default:m.CrmAjustes})));
+const CrmCorreos=lazy(()=>import('./pages/lineas/CrmCorreos').then(m=>({default:m.CrmCorreos})));
 const SoundContracts=lazy(()=>import('./pages/lineas/SoundContracts').then(m=>({default:m.SoundContracts})));
 const MontadaCaja=lazy(()=>import('./pages/lineas/MontadaCaja').then(m=>({default:m.MontadaCaja})));
 const VincularFacturas=lazy(()=>import('./pages/lineas/VincularFacturas').then(m=>({default:m.VincularFacturas})));
@@ -192,6 +194,8 @@ export default function App() {
                       <Route path="lineas/real-madrid/pagos" element={<RequireLinea linea="real_madrid"><PagosPage key="real_madrid" area="todos" fixedLinea="real_madrid" /></RequireLinea>} />
                       <Route path="lineas/installations/pagos" element={<RequireLinea linea="montada_installations"><PagosPage key="montada_installations" area="todos" fixedLinea="montada_installations" /></RequireLinea>} />
                       <Route path="lineas/montada-sound" element={<Navigate to="/lineas/montada-sound/panel" replace />} />
+                      <Route path="lineas/montada-sound/crm/ajustes" element={<RequireLinea linea="montada_sound"><CrmAjustes /></RequireLinea>} />
+                      <Route path="lineas/montada-sound/crm/correos" element={<RequireLinea linea="montada_sound"><CrmCorreos /></RequireLinea>} />
                       <Route path="lineas/montada-sound/crm/:clienteId" element={<RequireLinea linea="montada_sound"><SoundProspects /></RequireLinea>} />
                       <Route path="lineas/montada-sound/crm" element={<RequireLinea linea="montada_sound"><SoundProspects /></RequireLinea>} />
                       <Route path="lineas/montada-sound/clientes" element={<RequireLinea linea="montada_sound"><SoundCRM /></RequireLinea>} />

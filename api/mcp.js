@@ -31516,8 +31516,8 @@ var e164 = /^\+[1-9]\d{6,14}$/;
 var dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`;
 var date = /* @__PURE__ */ new RegExp(`^${dateSource}$`);
 function timeSource(args) {
-  const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
-  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  const hhmm2 = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
+  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm2}` : args.precision === 0 ? `${hhmm2}:[0-5]\\d` : `${hhmm2}:[0-5]\\d\\.\\d{${args.precision}}` : `${hhmm2}(?::[0-5]\\d(?:\\.\\d+)?)?`;
   return regex;
 }
 function time(args) {
@@ -61523,6 +61523,9 @@ var REGLAS = {
   ajustes_linea: { ver: [], columnaLinea: "linea" },
   factura_eventos: { ver: [], escribir: null, acciones: ["create"] },
   sound_leads: { ver: ["crm"], escribir: "crm", acciones: ["create", "edit"] },
+  crm_correos: { ver: ["crm"] },
+  crm_config: { ver: ["crm"] },
+  crm_actividades: { ver: ["crm"], escribir: "crm", acciones: ["create"] },
   presupuestos: { ver: ["presupuestos"], escribir: "presupuestos", acciones: ["create"], columnaLinea: "linea_negocio" },
   sound_contracts: { ver: ["contratos"] },
   crm_sound_clientes: { ver: ["clientes"] }
@@ -62841,6 +62844,31 @@ function metricasCRM(ls) {
   };
 }
 
+// src/lib/crmAvisos.ts
+var HORA_MISMO_DIA = "19:00";
+var HORA_LIMITE_TARDE = "17:00";
+var HORA_MANANA = "10:00";
+var minutos = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+var hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+var momento = (fecha, hora) => `${fecha} ${hora}`;
+function primerAviso(l) {
+  const h = (l.hora_entrada ?? "09:00").slice(0, 5);
+  if (minutos(h) <= minutos(HORA_LIMITE_TARDE)) return momento(l.fecha, HORA_MISMO_DIA);
+  const m = minutos(h) + 120;
+  return m < 24 * 60 ? momento(l.fecha, hhmm(m)) : momento(sumarDias(l.fecha, 1), hhmm(m - 24 * 60));
+}
+var sinContactar = (l) => l.estado === "pendiente" && !l.primer_contacto && !l.ultimo_contacto && !l.anonimizado_en;
+var enRojo = (l, ahora) => sinContactar(l) && !l.en_revision && ahora >= momento(sumarDias(l.fecha, 1), HORA_MANANA);
+var marcarEtapa = (e, hoy) => ({ etapa: e, ultimo_aviso_en: hoy, ...e !== "reunion" ? { ultimo_contacto: hoy } : {} });
+
+// src/lib/crmEntrada.ts
+var dominio = (email3) => email3.split("@")[1]?.toLowerCase() ?? "";
+var ETIQUETA_REVISAR = { nombre: "nombre", telefono: "tel\xE9fono", email: "email", fecha_evento: "fecha del evento", zona: "zona", invitados: "invitados", tipo_evento: "tipo de evento", servicios: "qu\xE9 pide" };
+function enMadrid(instante) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(instante)).map((x) => [x.type, x.value]));
+  return { fecha: `${p.year}-${p.month}-${p.day}`, hora: `${p.hour}:${p.minute}` };
+}
+
 // src/lib/facturaEventos.ts
 var r28 = (n) => Math.round(n * 100) / 100 || 0;
 function diferenciaFacturado(i, facturas) {
@@ -63291,6 +63319,38 @@ function registrarLectura(server, ctx) {
     { estado: external_exports.enum(["pendiente", "convertido", "no_convertido", "cerrado"]).optional().describe("no_convertido = Perdido; cerrado = cerrado sin saber el resultado"), canal: external_exports.enum(CANALES).optional(), servicio: external_exports.enum(SERVICIOS_PEDIDOS).optional(), atiende: external_exports.enum(PERSONAS_CRM).optional(), sin_asignar: external_exports.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
     async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor))
   );
+  reg("list_inbound_emails", "Correos recibidos por la entrada autom\xE1tica del CRM y qu\xE9 se hizo con cada uno (lead creado, a\xF1adido a un lead, ignorado con su motivo, error para reprocesar). Sin datos personales: solo el dominio del remitente y el n\xFAmero de lead.", {
+    resultado: external_exports.enum(["lead_creado", "actividad", "ignorado", "error", "pendiente"]).optional(),
+    desde: external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    limit: external_exports.number().int().min(1).max(200).optional()
+  }, async (a, c, d) => {
+    const [cs, ls] = await Promise.all([c.acceso.leer("crm_correos", "id,recibido_en,de,canal,resultado,motivo,lead_id,adjuntos,datos,intentos"), d.leads()]);
+    const num = new Map(ls.map((l) => [l.id, l.numero]));
+    const out = cs.filter((x) => (!a.resultado || x.resultado === a.resultado) && (!a.desde || enMadrid(x.recibido_en).fecha >= a.desde)).sort((x, y) => String(y.recibido_en).localeCompare(String(x.recibido_en))).slice(0, a.limit ?? 50).map((x) => ({ id: x.id, recibido: x.recibido_en, remitente_dominio: dominio(String(x.de)) || null, canal: x.canal, resultado: x.resultado, motivo: String(x.motivo).replace(/Lead #\d+/g, (m) => m), lead: x.lead_id ? `Lead #${num.get(x.lead_id) ?? "\xBF?"}` : null, lead_id: x.lead_id, adjuntos: (x.adjuntos ?? []).length, revisar: (x.datos?.revisar ?? []).map((k) => ETIQUETA_REVISAR[k] ?? k), intentos: x.intentos }));
+    const cuenta = (r) => cs.filter((x) => x.resultado === r).length;
+    return ok({ total: cs.length, por_resultado: { lead_creado: cuenta("lead_creado"), actividad: cuenta("actividad"), ignorado: cuenta("ignorado"), error: cuenta("error"), pendiente: cuenta("pendiente") }, correos: out });
+  });
+  reg("list_crm_alerts", "Avisos del CRM ahora mismo: leads pendientes de revisar (modo revisi\xF3n), sin contactar (en rojo desde las 10:00 del d\xEDa siguiente), primer aviso del d\xEDa pendiente, los que cumplen 7 d\xEDas, y los avisos enviados en los \xFAltimos 7 d\xEDas. Sin datos personales.", { atiende: external_exports.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
+    const m = enMadrid(/* @__PURE__ */ new Date()), ahora = momento(m.fecha, m.hora);
+    const cfg = (await c.acceso.leer("crm_config", "automatico,automatico_desde"))[0], desde = cfg?.automatico ? cfg.automatico_desde : null;
+    const rojo = (l) => !!desde && l.fecha >= desde && enRojo(l, ahora);
+    const ls = (await d.leads()).filter((l) => !l.anonimizado_en && l.estado === "pendiente" && (!a.atiende || l.contacto === a.atiende));
+    const acts = await c.acceso.leer("crm_actividades", "lead_id,creado_en,tipo,texto", { tipo: "aviso" });
+    const num = new Map((await d.leads()).map((l) => [l.id, l.numero]));
+    const revisados = (await d.leads()).filter((l) => l.origen === "correo" && l.aprobado_sin_cambios != null);
+    const corto = (l) => ({ ...leadOut(l, c.hoy), ...l.revisar?.length && { revisar: l.revisar.map((k) => ETIQUETA_REVISAR[k] ?? k) } });
+    return ok({
+      momento: ahora,
+      pendientes_de_revisar: ls.filter((l) => l.en_revision).map(corto),
+      aprobados_sin_cambios_pct: revisados.length ? Math.round(revisados.filter((l) => l.aprobado_sin_cambios).length / revisados.length * 100) : null,
+      crm_automatico: desde ? `encendido desde ${desde}` : "apagado",
+      sin_contactar_en_rojo: ls.filter(rojo).map(corto),
+      sin_contactar_hoy: ls.filter((l) => !!desde && l.fecha >= desde && sinContactar(l) && !l.en_revision && !rojo(l)).map((l) => ({ ...corto(l), primer_aviso: primerAviso(l) })),
+      cumplen_7_dias: ls.filter((l) => !sinContactar(l) && tocaEscribir(l, c.hoy)).map(corto),
+      sin_asignar: ls.filter((l) => !l.contacto.trim()).map(corto),
+      avisos_enviados_7_dias: acts.filter((x) => String(x.creado_en) >= new Date(Date.now() - 7 * 864e5).toISOString()).sort((x, y) => String(y.creado_en).localeCompare(String(x.creado_en))).slice(0, 100).map((x) => ({ lead: `Lead #${num.get(x.lead_id) ?? "\xBF?"}`, lead_id: x.lead_id, cuando: x.creado_en, aviso: String(x.texto) }))
+    });
+  });
   reg("list_followups", "Avisos de \xABVolver a escribir\xBB: leads pendientes con 7 d\xEDas o m\xE1s sin escribirles, por responsable, sin datos personales.", { atiende: external_exports.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
     const ls = (await d.leads()).filter((l) => tocaEscribir(l, c.hoy) && (!a.atiende || l.contacto === a.atiende)).map((l) => leadOut(l, c.hoy)).sort((x, y) => (y.dias_sin_escribir ?? 0) - (x.dias_sin_escribir ?? 0));
     return ok({ total: ls.length, por_persona: ls.reduce((m, l) => {
@@ -63900,6 +63960,36 @@ function registrarEscritura(server, ctx) {
     const l = await buscarLead(d, a.id);
     if (l.estado !== "pendiente") throw new Error("Ese lead ya est\xE1 cerrado.");
     return cambiarLead(c, "log_lead_contact", a, l, escritoHoy(l, c.hoy, (/* @__PURE__ */ new Date()).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" })));
+  });
+  reg("mark_contacted", "Bot\xF3n \xABContactado hoy\xBB: apunta que hoy se ha contactado con un lead pendiente por llamada, WhatsApp, email o Bodas.net. Guarda la fecha del \xFAltimo contacto y reinicia los avisos.", { id: IdLead, via: external_exports.enum(["llamada", "whatsapp", "email", "bodasnet"]) }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id);
+    if (l.estado !== "pendiente") throw new Error("Ese lead no est\xE1 pendiente.");
+    const r = await cambiarLead(c, "mark_contacted", a, l, escritoHoy(l, c.hoy, (/* @__PURE__ */ new Date()).toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" })));
+    if (!a.dry_run) await c.acceso.insertar("crm_actividades", { lead_id: l.id, tipo: "contactado", canal: a.via, texto: `Contactado por ${{ llamada: "llamada", whatsapp: "WhatsApp", email: "email", bodasnet: "Bodas.net" }[a.via]} (v\xEDa Claude)` }).catch(() => void 0);
+    return r;
+  });
+  reg("set_lead_followup", "Respuesta al aviso de 7 d\xEDas: \xABSigue en conversaci\xF3n\xBB (conversacion), \xABPresupuesto enviado\xBB (presupuesto) o \xABReuni\xF3n / visita\xBB (reunion). Conversaci\xF3n y presupuesto vuelven a contar 7 d\xEDas. Para convertido, perdido o cerrado usa update_lead.", { id: IdLead, seguimiento: external_exports.enum(["conversacion", "presupuesto", "reunion"]) }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id);
+    if (l.estado !== "pendiente") throw new Error("Ese lead no est\xE1 pendiente.");
+    return cambiarLead(c, "set_lead_followup", a, l, marcarEtapa(a.seguimiento, c.hoy));
+  });
+  reg("approve_lead", "Modo revisi\xF3n: aprueba sin cambios un lead creado desde un correo (\xABAprobar\xBB). Desde ese momento ya avisa a su responsable.", { id: IdLead }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id);
+    if (!l.en_revision) throw new Error("Ese lead no est\xE1 pendiente de revisar.");
+    return cambiarLead(c, "approve_lead", a, l, { en_revision: false, aprobado_sin_cambios: true });
+  });
+  reg("correct_lead", "Modo revisi\xF3n: corrige los datos de un lead creado desde un correo y lo aprueba (\xABCorregir\xBB). Cuenta como aprobado con cambios. Indica solo lo que cambia.", {
+    id: IdLead,
+    atiende: external_exports.enum(PERSONAS_CRM).optional(),
+    canal: external_exports.enum(CANALES).optional(),
+    servicios: external_exports.array(external_exports.enum(SERVICIOS_PEDIDOS)).min(1).optional(),
+    ...CamposLead
+  }, async (a, c, d) => {
+    const l = await buscarLead(d, a.id);
+    if (!l.en_revision) throw new Error("Ese lead no est\xE1 pendiente de revisar: usa update_lead.");
+    const cambio = aColumnas(a);
+    if (!Object.keys(cambio).length) throw new Error("Indica qu\xE9 hay que corregir (o usa approve_lead si est\xE1 bien).");
+    return cambiarLead(c, "correct_lead", a, l, { ...cambio, en_revision: false, aprobado_sin_cambios: false, revisar: [] });
   });
   reg("create_client", "Crea un cliente en la Base de datos de La Montada.", { nombre: external_exports.string().min(1).max(200) }, async (a, c) => escribir(c, "create_client", a, { entidad: "cliente", despues: { nombre: a.nombre } }, async () => {
     const id = await c.acceso.crearCliente(a.nombre);

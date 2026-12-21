@@ -14,6 +14,7 @@
     "build:conector": "node scripts/build-conector.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@base-ui/react": "^1.8.0",
     "@number-flow/react": "^0.6.2",
     "@supabase/supabase-js": "^2.107.0",

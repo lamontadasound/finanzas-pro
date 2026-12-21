@@ -12,6 +12,8 @@ import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos
 import { faltasDetalladas, estaCerrado } from '../../src/lib/cierreEvento';
 import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, diasSinEscribir, metricasCRM, respuesta, tocaEscribir, type GrupoCRM } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
+import { enRojo, momento, primerAviso, sinContactar } from '../../src/lib/crmAvisos';
+import { ETIQUETA_REVISAR, dominio, enMadrid } from '../../src/lib/crmEntrada';
 import { calcularAvisos } from '../../src/lib/avisos';
 import { sinCapital, ingresosDeCapital } from '../../src/lib/aportaciones';
 import { soundResults, soundResultsDeSublinea, soundTrimestres } from '../../src/lib/resultados';
@@ -215,6 +217,38 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
 
   reg('list_leads', 'Leads del CRM SIN datos personales (aparecen como «Lead #123»): canal, quién recomendó, fechas, servicios pedidos, evento, zona, invitados, importes, responsable, seguimientos, estado y motivo de pérdida.', { estado: z.enum(['pendiente', 'convertido', 'no_convertido', 'cerrado']).optional().describe('no_convertido = Perdido; cerrado = cerrado sin saber el resultado'), canal: z.enum(CANALES).optional(), servicio: z.enum(SERVICIOS_PEDIDOS).optional(), atiende: z.enum(PERSONAS_CRM).optional(), sin_asignar: z.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
     async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor)));
+  reg('list_inbound_emails', 'Correos recibidos por la entrada automática del CRM y qué se hizo con cada uno (lead creado, añadido a un lead, ignorado con su motivo, error para reprocesar). Sin datos personales: solo el dominio del remitente y el número de lead.', {
+    resultado: z.enum(['lead_creado', 'actividad', 'ignorado', 'error', 'pendiente']).optional(), desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), limit: z.number().int().min(1).max(200).optional(),
+  }, async (a, c, d) => {
+    const [cs, ls] = await Promise.all([c.acceso.leer<Record<string, any>>('crm_correos', 'id,recibido_en,de,canal,resultado,motivo,lead_id,adjuntos,datos,intentos'), d.leads()]);
+    const num = new Map(ls.map((l) => [l.id, l.numero]));
+    const out = cs.filter((x) => (!a.resultado || x.resultado === a.resultado) && (!a.desde || enMadrid(x.recibido_en).fecha >= a.desde)).sort((x, y) => String(y.recibido_en).localeCompare(String(x.recibido_en))).slice(0, a.limit ?? 50)
+      .map((x) => ({ id: x.id, recibido: x.recibido_en, remitente_dominio: dominio(String(x.de)) || null, canal: x.canal, resultado: x.resultado, motivo: String(x.motivo).replace(/Lead #\d+/g, (m) => m), lead: x.lead_id ? `Lead #${num.get(x.lead_id) ?? '¿?'}` : null, lead_id: x.lead_id, adjuntos: (x.adjuntos ?? []).length, revisar: (x.datos?.revisar ?? []).map((k: string) => ETIQUETA_REVISAR[k] ?? k), intentos: x.intentos }));
+    const cuenta = (r: string) => cs.filter((x) => x.resultado === r).length;
+    return ok({ total: cs.length, por_resultado: { lead_creado: cuenta('lead_creado'), actividad: cuenta('actividad'), ignorado: cuenta('ignorado'), error: cuenta('error'), pendiente: cuenta('pendiente') }, correos: out });
+  });
+  reg('list_crm_alerts', 'Avisos del CRM ahora mismo: leads pendientes de revisar (modo revisión), sin contactar (en rojo desde las 10:00 del día siguiente), primer aviso del día pendiente, los que cumplen 7 días, y los avisos enviados en los últimos 7 días. Sin datos personales.', { atiende: z.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
+    const m = enMadrid(new Date()), ahora = momento(m.fecha, m.hora);
+    const cfg = (await c.acceso.leer<{ automatico: boolean; automatico_desde: string | null }>('crm_config', 'automatico,automatico_desde'))[0], desde = cfg?.automatico ? cfg.automatico_desde : null;
+    const rojo = (l: Lead) => !!desde && l.fecha >= desde && enRojo(l, ahora);
+    const ls = (await d.leads()).filter((l) => !l.anonimizado_en && l.estado === 'pendiente' && (!a.atiende || l.contacto === a.atiende));
+    const acts = await c.acceso.leer<Record<string, any>>('crm_actividades', 'lead_id,creado_en,tipo,texto', { tipo: 'aviso' });
+    const num = new Map((await d.leads()).map((l) => [l.id, l.numero]));
+    const revisados = (await d.leads()).filter((l) => l.origen === 'correo' && l.aprobado_sin_cambios != null);
+    const corto = (l: Lead) => ({ ...leadOut(l, c.hoy), ...(l.revisar?.length && { revisar: l.revisar.map((k) => ETIQUETA_REVISAR[k] ?? k) }) });
+    return ok({
+      momento: ahora,
+      pendientes_de_revisar: ls.filter((l) => l.en_revision).map(corto),
+      aprobados_sin_cambios_pct: revisados.length ? Math.round((revisados.filter((l) => l.aprobado_sin_cambios).length / revisados.length) * 100) : null,
+      crm_automatico: desde ? `encendido desde ${desde}` : 'apagado',
+      sin_contactar_en_rojo: ls.filter(rojo).map(corto),
+      sin_contactar_hoy: ls.filter((l) => !!desde && l.fecha >= desde && sinContactar(l) && !l.en_revision && !rojo(l)).map((l) => ({ ...corto(l), primer_aviso: primerAviso(l) })),
+      cumplen_7_dias: ls.filter((l) => !sinContactar(l) && tocaEscribir(l, c.hoy)).map(corto),
+      sin_asignar: ls.filter((l) => !l.contacto.trim()).map(corto),
+      avisos_enviados_7_dias: acts.filter((x) => String(x.creado_en) >= new Date(Date.now() - 7 * 86_400_000).toISOString()).sort((x, y) => String(y.creado_en).localeCompare(String(x.creado_en))).slice(0, 100)
+        .map((x) => ({ lead: `Lead #${num.get(x.lead_id) ?? '¿?'}`, lead_id: x.lead_id, cuando: x.creado_en, aviso: String(x.texto) })),
+    });
+  });
   reg('list_followups', 'Avisos de «Volver a escribir»: leads pendientes con 7 días o más sin escribirles, por responsable, sin datos personales.', { atiende: z.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
     const ls = (await d.leads()).filter((l) => tocaEscribir(l, c.hoy) && (!a.atiende || l.contacto === a.atiende)).map((l) => leadOut(l, c.hoy)).sort((x, y) => (y.dias_sin_escribir ?? 0) - (x.dias_sin_escribir ?? 0));
     return ok({ total: ls.length, por_persona: ls.reduce<Record<string, number>>((m, l) => { const k = l.atiende ?? 'Sin asignar'; m[k] = (m[k] ?? 0) + 1; return m; }, {}), leads: ls });

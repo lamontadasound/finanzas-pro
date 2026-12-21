@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {Link,useNavigate,useSearchParams} from 'react-router-dom';
 import {motion} from 'framer-motion';
-import {Plus,ChevronDown,Bell} from 'lucide-react';
+import {Plus,ChevronDown,Bell,Mail,Settings} from 'lucide-react';
 import {PageHeader,YearStepper,Btn,Metric,Pill,Segmented,FormGroup,Field,Chips} from '../../components/kit';
 import {fmtShort} from '../../utils/helpers';
 import {defaultYear} from '../../components/kit/utils';
@@ -16,9 +16,15 @@ import {leadToday,type Lead} from '../../lib/soundLeads';
 import {CANALES,DIAS_CIERRE,MOTIVOS,PERSONAS_CRM,SERVICIOS_PEDIDOS,cerrar,cerradoDelContacto,paraCerrar,diasSinEscribir,errorDeLead,errorDePerdida,escritoHoy,fechaBorrado,importeLead,mantener,metricasCRM,nombreLead,reabrir,seBorraPronto,textoRespuesta,tocaEscribir,type MotivoPerdida} from '../../lib/crm';
 import {activarPush,pushActivo} from '../../lib/pushCrm';
 import {useLeadsAviso} from '../../store/useLeadsAviso';
+import {ETAPAS_LEAD,enRojo,marcarEtapa,momento,type EtapaLead} from '../../lib/crmAvisos';
+import {ETIQUETA_REVISAR,enMadrid} from '../../lib/crmEntrada';
 
 const VISIBLES=8;
-type Vista='todos'|'volver'|'sin_asignar'|'borrado'|'pendiente'|'convertido'|'no_convertido'|'cerrado'|'metricas';
+type Vista='todos'|'volver'|'sin_asignar'|'borrado'|'pendiente'|'convertido'|'no_convertido'|'cerrado'|'metricas'|'revision'|'sin_contactar';
+const VISTAS_URL:Vista[]=['volver','pendiente','revision','sin_contactar','sin_asignar'];
+const CANALES_CONTACTO=[['llamada','Llamada'],['whatsapp','WhatsApp'],['email','Email'],['bodasnet','Bodas.net']] as const;
+type Actividad={id:string;creado_en:string;tipo:string;canal:string|null;texto:string};
+const TIPO_EVENTO:Record<string,string>={boda:'Boda',corporativo:'Evento corporativo',privado:'Fiesta',alquiler:'Alquiler'};
 const ahora=()=>new Date().toTimeString().slice(0,5);
 const corta=(f:string)=>`${f.slice(8,10)}/${f.slice(5,7)}/${f.slice(0,4)}`;
 /** Vacío, nulo y ausente son lo mismo al comparar. */
@@ -28,13 +34,17 @@ const MOTIVOS_OPC=Object.entries(MOTIVOS).map(([value,label])=>({value:value as 
 const empty=():Lead=>({id:crypto.randomUUID(),nombre:'',email:'',telefono:'',contacto:'',nif:'',direccion:'',canal:'',canal_otro:'',recomendado_por:'',servicio:'otro',servicios_ofrecidos:[],estado:'pendiente',motivo:'',notas:'',fecha:leadToday(),hora_entrada:ahora(),cierre:null});
 
 export function SoundProspects(){
- const create=useAuthStore(s=>s.canCreateLinea('montada_sound')),edit=useAuthStore(s=>s.canEditLinea('montada_sound')),remove=useAuthStore(s=>s.canDeleteLinea('montada_sound'));
+ const uid=useAuthStore(s=>(s as {user?:{id:string}|null}).user?.id),create=useAuthStore(s=>s.canCreateLinea('montada_sound')),edit=useAuthStore(s=>s.canEditLinea('montada_sound')),remove=useAuthStore(s=>s.canDeleteLinea('montada_sound'));
  const [params]=useSearchParams(),refrescar=useLeadsAviso(s=>s.cargar);
  const [rows,setRows]=useState<Lead[]>([]),[inicio,setInicio]=useState<string|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[aviso,setAviso]=useState(''),[busy,setBusy]=useState(false);
  const [form,setForm]=useState<Lead|null>(null),[original,setOriginal]=useState<Lead|null>(null),[deleting,setDeleting]=useState<Lead|null>(null);
  const [perder,setPerder]=useState<{lead:Lead;motivo:MotivoPerdida|null;texto:string}|null>(null);
- const [vista,setVista]=useState<Vista>(params.get('vista')==='volver'?'volver':'todos'),[year,setYear]=useState(new Date().getFullYear()),[expanded,setExpanded]=useState(false);
+ const [vista,setVista]=useState<Vista>(VISTAS_URL.includes(params.get('vista') as Vista)?params.get('vista') as Vista:'todos'),[year,setYear]=useState(new Date().getFullYear()),[expanded,setExpanded]=useState(false);
  const [push,setPush]=useState(true);
+ const navegar=useNavigate(),[,setParams]=useSearchParams();
+ /** Quién soy en el CRM (para «Me lo quedo»), la actividad de la ficha abierta y el «¿Cómo está?» de los 7 días. */
+ const [auto,setAuto]=useState<string|null>(null),[yo,setYo]=useState(''),[actividad,setActividad]=useState<Actividad[]>([]),[como,setComo]=useState<Lead|null>(null);
+ const ahoraMadrid=(()=>{const m=enMadrid(new Date());return momento(m.fecha,m.hora);})();
  /** Cierre de varios leads: los elegidos a mano o «pendientes con más de X días sin actividad». */
  const [sel,setSel]=useState<Set<string>|null>(null);
  const [cierre,setCierre]=useState<{inactivos:boolean;dias:number;base:string[];ids:Set<string>;nota:string}|null>(null);
@@ -44,8 +54,28 @@ export function SoundProspects(){
  useEffect(()=>{let active=true;
   void supabase.from('sound_leads').select('*').eq('eliminado',false).order('fecha',{ascending:false}).then(({data,error:e})=>{if(active){if(e)setError(e.message);else{setRows(data??[]);setYear(defaultYear([...new Set((data??[]).map((r:Lead)=>Number(r.fecha.slice(0,4))).filter(Boolean))]));}setLoading(false);}});
   void supabase.from('crm_config').select('activo_desde').limit(1).then(({data})=>{if(active)setInicio((data as {activo_desde:string|null}[]|null)?.[0]?.activo_desde??null);});
-  return()=>{active=false;};},[]);
+  void supabase.from('crm_config').select('automatico,automatico_desde').limit(1).then(({data})=>{const c=(data as {automatico?:boolean;automatico_desde?:string|null}[]|null)?.[0];if(active)setAuto(c?.automatico&&c.automatico_desde?c.automatico_desde:null);});
+  if(uid)void supabase.from('crm_personas').select('nombre').eq('usuario_id',uid).maybeSingle().then(({data:p})=>{if(active&&p)setYo((p as {nombre:string}).nombre);});
+  return()=>{active=false;};},[uid]);
 
+ // Enlaces de los avisos y del panel de correos: ?lead=…&accion=… y ?desde_correo=…
+ useEffect(()=>{if(loading)return;const id=params.get('lead'),accion=params.get('accion'),correo=params.get('desde_correo');if(!id&&!correo)return;
+  setParams(p=>{p.delete('lead');p.delete('accion');p.delete('desde_correo');return p;},{replace:true});
+  if(correo){void supabase.from('crm_correos').select('de,de_nombre,asunto,texto,canal,datos').eq('id',correo).maybeSingle().then(({data})=>{if(!data)return;const d=(data.datos??{}) as Record<string,any>;setOriginal(null);setActividad([]);setForm({...empty(),nombre:d.nombre||data.de_nombre||'',email:d.email||data.de||'',telefono:d.telefono||'',canal:(CANALES as readonly string[]).includes(data.canal)?data.canal:'Email',fecha_evento:d.fechaEvento||null,zona:d.zona||'',invitados:d.invitados??null,servicios_ofrecidos:d.servicios??[],servicio:d.tipoEvento||'otro',notas:(d.mensaje||data.texto||'').slice(0,2000),origen:'correo'});});return;}
+  const l=rows.find(r=>r.id===id);if(!l)return;
+  if(accion==='estado'&&l.estado==='pendiente')setComo(l);else if(accion==='perdido'&&l.estado==='pendiente')setPerder({lead:l,motivo:null,texto:''});else if(accion==='convertido'&&l.estado==='pendiente')void convertir(l);else open(l);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[loading]);
+ const apuntar=(l:Lead,tipo:string,texto:string,canal?:string)=>{if(uid)void supabase.from('crm_actividades').insert({lead_id:l.id,tipo,texto,canal:canal??null,usuario_id:uid}).then(()=>undefined);};
+ const contactado=async(l:Lead,canal:string,etiqueta:string)=>{if(await cambiar(l,escritoHoy(l,hoy,ahora()),`${nombreLead(l)}: contactado hoy por ${etiqueta}.`))apuntar(l,'contactado',`Contactado por ${etiqueta}${yo?` (${yo})`:''}`,canal);};
+ const meLoQuedo=async(l:Lead)=>{if(!yo){setError('Tu usuario no está en la lista de personas del CRM.');return;}if(await cambiar(l,{contacto:yo},`${nombreLead(l)}: ahora lo llevas tú.`))apuntar(l,'asignado',`${yo} se lo ha quedado`);};
+ const aprobar=async(l:Lead)=>{if(await cambiar(l,{en_revision:false,aprobado_sin_cambios:true},`${nombreLead(l)}: aprobado.`))apuntar(l,'revision','Aprobado sin cambios');};
+ const etapa=async(l:Lead,e:EtapaLead)=>{if(await cambiar(l,marcarEtapa(e,hoy),`${nombreLead(l)}: ${ETAPAS_LEAD[e].toLowerCase()}.`)){apuntar(l,'estado',ETAPAS_LEAD[e]);setComo(null);}};
+ /** Convertido: se marca y se abre un evento nuevo con sus datos. */
+ const convertir=async(l:Lead)=>{if(!await cambiar(l,{estado:'convertido',cierre:hoy},`${nombreLead(l)}: convertido.`))return;apuntar(l,'estado','Convertido');setComo(null);
+  const q=new URLSearchParams({nuevo:'1',cliente:l.nombre,concepto:`${TIPO_EVENTO[l.servicio]??'Evento'} ${l.nombre}`,...(l.fecha_evento&&{fecha:l.fecha_evento}),...(TIPO_EVENTO[l.servicio]&&{tipo:TIPO_EVENTO[l.servicio]})});navegar(`/lineas/montada-sound/eventos?${q}`);};
+ /** «Sin contactar» (en rojo): solo con el CRM automático encendido y leads que entraron desde entonces. */
+ const rojo=(l:Lead)=>!!auto&&l.fecha>=auto&&enRojo(l,ahoraMadrid);
  const poner=(l:Lead)=>{setRows(old=>old.some(r=>r.id===l.id)?old.map(r=>r.id===l.id?l:r):[l,...old]);void refrescar(true);};
  /** Acción rápida: cambia solo esos campos. */
  const cambiar=async(l:Lead,c:Partial<Lead>,ok:string)=>{setBusy(true);setError('');setAviso('');const {data,error:e}=await supabase.from('sound_leads').update(c).eq('id',l.id).select().single();setBusy(false);if(e||!data){setError(e?.message??'No se pudo guardar.');return false;}poner(data as Lead);setAviso(ok);return true;};
@@ -57,12 +87,13 @@ export function SoundProspects(){
   if(form.primer_contacto&&form.primer_contacto<form.fecha)throw Error('El primer contacto no puede ser anterior a la solicitud.');
   if(form.ultimo_contacto&&form.primer_contacto&&form.ultimo_contacto<form.primer_contacto)throw Error('El último contacto no puede ser anterior al primero.');
   const perdido=form.estado==='no_convertido',conNota=perdido||form.estado==='cerrado',reabierto=form.estado==='pendiente'&&!!original&&original.estado!=='pendiente';
-  const limpio:Lead={...form,nombre:form.nombre.trim(),servicios_ofrecidos:(form.servicios_ofrecidos??[]).filter(s=>(SERVICIOS_PEDIDOS as readonly string[]).includes(s)),canal_otro:form.canal==='Otro'?form.canal_otro?.trim():'',recomendado_por:form.canal==='Recomendación'?form.recomendado_por?.trim():'',motivo_perdida:perdido?form.motivo_perdida:null,motivo:conNota?form.motivo.trim():'',cierre:form.estado==='pendiente'?null:form.cierre||hoy,...(reabierto?reabrir(hoy):{})};
+  const revisado=original?.en_revision?{en_revision:false,aprobado_sin_cambios:false}:{},sinRevisar=original?.revisar?.length?{revisar:[]}:{};
+  const limpio:Lead={...form,...revisado,...sinRevisar,nombre:form.nombre.trim(),servicios_ofrecidos:(form.servicios_ofrecidos??[]).filter(s=>(SERVICIOS_PEDIDOS as readonly string[]).includes(s)),canal_otro:form.canal==='Otro'?form.canal_otro?.trim():'',recomendado_por:form.canal==='Recomendación'?form.recomendado_por?.trim():'',motivo_perdida:perdido?form.motivo_perdida:null,motivo:conNota?form.motivo.trim():'',cierre:form.estado==='pendiente'?null:form.cierre||hoy,...(reabierto?reabrir(hoy):{})};
   // En un lead que ya existe se guarda solo lo que ha cambiado.
   const cambios=original?Object.fromEntries(Object.entries(limpio).filter(([k,v])=>norm(v)!==norm(original[k as keyof Lead]))):limpio;
   if(original&&!Object.keys(cambios).length){setForm(null);return;}
   const r=original?await supabase.from('sound_leads').update(cambios).eq('id',form.id).select().single():await supabase.from('sound_leads').insert(cambios).select().single();
-  if(r.error)throw r.error;poner(r.data);setForm(null);
+  if(r.error)throw r.error;poner(r.data);setForm(null);if(original?.en_revision)apuntar(original,'revision','Corregido y aprobado');
  }catch(e){setError((e as {message?:string})?.message||'No se pudo guardar');}finally{setBusy(false);}};
  const deleteRow=async()=>{if(!deleting)return;setBusy(true);setError('');const {error:e,data}=await supabase.from('sound_leads').delete().eq('id',deleting.id).select('id');if(e||!data?.length)setError(e?.message||'No se pudo borrar con tus permisos.');else{setRows(old=>old.filter(r=>r.id!==deleting.id));setDeleting(null);void refrescar(true);}setBusy(false);};
  const marcarPerdido=async()=>{if(!perder)return;const mal=errorDePerdida(perder.motivo,perder.texto);if(mal){setError(mal);return;}if(await cambiar(perder.lead,{estado:'no_convertido',motivo_perdida:perder.motivo,motivo:perder.texto.trim(),cierre:hoy},`${nombreLead(perder.lead)}: marcado como perdido.`))setPerder(null);};
@@ -84,11 +115,12 @@ export function SoundProspects(){
   // Lo que hay que hacer no depende del año elegido.
   volver:rows.filter(r=>tocaEscribir(r,hoy)).sort((a,b)=>diasSinEscribir(b,hoy)-diasSinEscribir(a,hoy)),
   sin_asignar:rows.filter(r=>!r.contacto.trim()),borrado:rows.filter(r=>seBorraPronto(r,hoy,inicio)),
+  revision:rows.filter(r=>r.en_revision&&r.estado==='pendiente'),sin_contactar:rows.filter(r=>rojo(r)),
  };
- const etiquetas:[Exclude<Vista,'metricas'>,string][]=[['todos','Todos'],['volver','Volver a escribir'],['sin_asignar','Sin asignar'],['borrado','Se borran pronto'],['pendiente','Pendientes'],['convertido','Convertidos'],['no_convertido','Perdidos'],['cerrado','Ver cerrados']];
+ const etiquetas:[Exclude<Vista,'metricas'>,string][]=[['todos','Todos'],['revision','Pendiente de revisar'],['sin_contactar','Sin contactar'],['volver','Volver a escribir'],['sin_asignar','Sin asignar'],['borrado','Se borran pronto'],['pendiente','Pendientes'],['convertido','Convertidos'],['no_convertido','Perdidos'],['cerrado','Ver cerrados']];
  const list=vista==='metricas'?[]:vista==='volver'?por.volver:[...por[vista]].sort((a,b)=>b.fecha.localeCompare(a.fecha));
  const total=metricasCRM(delAnio).total;
- const open=(r:Lead)=>{setOriginal(r);setForm({...r});setError('');setAviso('');};
+ const open=(r:Lead)=>{setOriginal(r);setForm({...r});setError('');setAviso('');setActividad([]);void supabase.from('crm_actividades').select('id,creado_en,tipo,canal,texto').eq('lead_id',r.id).order('creado_en',{ascending:false}).then(({data})=>setActividad(((data??[]) as Actividad[]).slice(0,30)));};
  const set=(c:Partial<Lead>)=>setForm(f=>f&&{...f,...c});
  const anonimo=!!form?.anonimizado_en;
  const alerta=error&&<div role="alert" className="banner banner-danger mb-4">{error}</div>;
@@ -96,9 +128,11 @@ export function SoundProspects(){
   <PageHeader title="CRM">
    {years.length>0&&<YearStepper year={year} years={years} onChange={setYear}/>}
    {!push&&<Btn disabled={busy} onClick={()=>void conectarPush()}><Bell size={16}/>Activar avisos</Btn>}
+   <Link to="/lineas/montada-sound/crm/correos" className="btn btn-ghost"><Mail size={16}/>Correos</Link>
+   {edit&&<Link to="/lineas/montada-sound/crm/ajustes" className="btn btn-ghost" aria-label="Ajustes del CRM"><Settings size={16}/>Ajustes</Link>}
    {create&&<Btn variant="primary" onClick={()=>{setOriginal(null);setForm(empty());setError('');setAviso('');}}><Plus size={16} strokeWidth={2.4}/>Nuevo contacto</Btn>}
   </PageHeader>
-  {!form&&!perder&&!deleting&&!cierre&&alerta}
+  {!form&&!perder&&!deleting&&!cierre&&!como&&alerta}
   {aviso&&<p role="status" className="text-[14px] text-ink-2 mb-4">{aviso}</p>}
   {loading?<p role="status" className="text-ink-3">Cargando…</p>:<div className="bento">
    <Metric label="Captados" value={total.total} kind="count"/>
@@ -108,7 +142,7 @@ export function SoundProspects(){
 
    <div className="span-full mt-2"><Segmented id="crm-ver" value={vista==='metricas'?'metricas':'leads'} onChange={v=>setVista(v==='metricas'?'metricas':'todos')} options={[{value:'leads',label:'Leads'},{value:'metricas',label:'Métricas'}]}/></div>
    {vista==='metricas'?<MetricasCRM leads={delAnio}/>:<>
-   <div className="span-full"><Chips label="Ver" value={vista as Exclude<Vista,'metricas'>} onChange={setVista} options={etiquetas.filter(([v])=>v!=='borrado'||por.borrado.length>0).map(([v,l])=>({value:v,label:<>{l} <span className="opacity-60 num">{por[v].length}</span></>}))}/></div>
+   <div className="span-full"><Chips label="Ver" value={vista as Exclude<Vista,'metricas'>} onChange={setVista} options={etiquetas.filter(([v])=>!['borrado','revision','sin_contactar'].includes(v)||por[v].length>0).map(([v,l])=>({value:v,label:<>{l} <span className="opacity-60 num">{por[v].length}</span></>}))}/></div>
    {edit&&(vista==='todos'||vista==='pendiente'||vista==='volver')&&<div className="span-full flex flex-wrap items-center gap-2">
     {sel?<><span className="text-[14px] text-ink-2">{sel.size} {sel.size===1?'seleccionado':'seleccionados'}</span><Btn variant="primary" disabled={busy||!sel.size} onClick={()=>abrirCierre(false,[...sel])}>Cerrar seleccionados</Btn><Btn variant="ghost" disabled={busy} onClick={()=>setSel(null)}>Cancelar</Btn></>
     :<><Btn variant="ghost" disabled={busy} onClick={()=>setSel(new Set())}>Seleccionar varios</Btn><Btn variant="ghost" disabled={busy} onClick={()=>abrirCierre(true,[])}>Cerrar pendientes sin actividad…</Btn></>}
@@ -121,13 +155,19 @@ export function SoundProspects(){
       <span className="list-main"><b>{nombre}</b><small>{[r.canal==='Otro'?r.canal_otro||'Otro':r.canal||'Sin canal',r.recomendado_por,r.contacto?`atiende ${r.contacto}`:'sin asignar',(r.servicios_ofrecidos??[]).join(', ')||SERVICIOS_CRM[r.servicio as keyof typeof SERVICIOS_CRM]||r.servicio,r.fecha_evento&&`evento ${corta(r.fecha_evento)}`].filter(Boolean).join(' · ')}</small></span>
       <span className="hidden sm:flex flex-col items-end text-[12.5px] text-ink-3 mr-2"><span>Entró {corta(r.fecha)}</span>{r.estado==='pendiente'?<span>{diasSinEscribir(r,hoy)} d sin escribirle</span>:r.estado==='no_convertido'?<span>{r.motivo_perdida?MOTIVOS[r.motivo_perdida]:r.motivo}</span>:r.estado==='cerrado'&&r.cierre&&<span>Cerrado {corta(r.cierre)}</span>}</span>
       {imp!=null&&<span className="list-amount num hidden sm:flex">{fmtShort(Number(imp))}</span>}
+      {r.en_revision&&r.estado==='pendiente'?<Pill tone="info">Pendiente de revisar</Pill>:rojo(r)&&<Pill tone="negative">Sin contactar</Pill>}
+      {!!r.revisar?.length&&r.estado==='pendiente'&&<span className="mr-1"><Pill tone="warning">Revisar</Pill></span>}
       <Pill tone={tono}>{estado}</Pill>
      </motion.button></div>
-     {edit&&!r.anonimizado_en&&(vista==='sin_asignar'||vista==='borrado'||(vista==='cerrado'&&r.estado==='cerrado')||((vista==='volver'||vista==='pendiente')&&r.estado==='pendiente'))&&<div className="flex flex-wrap items-center gap-2 px-4 pb-3 -mt-1">
-      {vista==='sin_asignar'?PERSONAS_CRM.map(p=><button key={p} type="button" className="chip" disabled={busy} aria-label={`Asignar ${nombre} a ${p}`} onClick={()=>void cambiar(r,{contacto:p},`${nombre}: lo atiende ${p}.`)}>{p}</button>)
+     {edit&&!r.anonimizado_en&&(vista==='sin_asignar'||vista==='borrado'||(vista==='cerrado'&&r.estado==='cerrado')||((vista==='volver'||vista==='pendiente'||vista==='revision'||vista==='sin_contactar')&&r.estado==='pendiente'))&&<div className="flex flex-wrap items-center gap-2 px-4 pb-3 -mt-1">
+      {vista==='revision'?<><Btn variant="primary" disabled={busy} aria-label={`Aprobar ${nombre}`} onClick={()=>void aprobar(r)}>Aprobar</Btn><Btn disabled={busy} aria-label={`Corregir ${nombre}`} onClick={()=>open(r)}>Corregir</Btn>{!!r.revisar?.length&&<span className="text-[12.5px] text-ink-3">Revisar: {r.revisar.map(k=>ETIQUETA_REVISAR[k]??k).join(', ')}</span>}</>
+      :vista==='sin_asignar'?<>{yo&&<Btn variant="primary" disabled={busy} onClick={()=>void meLoQuedo(r)}>Me lo quedo</Btn>}{PERSONAS_CRM.map(p=><button key={p} type="button" className="chip" disabled={busy} aria-label={`Asignar ${nombre} a ${p}`} onClick={()=>void cambiar(r,{contacto:p},`${nombre}: lo atiende ${p}.`)}>{p}</button>)}</>
       :vista==='borrado'?<><Btn disabled={busy} onClick={()=>void cambiar(r,mantener(r,hoy,inicio),`${nombre}: se mantiene 30 días más.`)}>Mantener 30 días más</Btn>{borra&&<span className="text-[12.5px] text-ink-3">Sus datos personales se borran el {corta(borra)}</span>}</>
       :vista==='cerrado'?<Btn disabled={busy} aria-label={`Reabrir ${nombre}`} onClick={()=>void cambiar(r,reabrir(hoy),`${nombre}: reabierto como Pendiente.`)}>Reabrir</Btn>
-      :<><Btn disabled={busy} aria-label={`Escrito hoy a ${nombre}`} onClick={()=>void cambiar(r,escritoHoy(r,hoy,ahora()),`${nombre}: apuntado como escrito hoy.`)}>Escrito hoy</Btn><Btn variant="ghost" disabled={busy} aria-label={`Perdido: ${nombre}`} onClick={()=>{setError('');setPerder({lead:r,motivo:null,texto:''});}}>Perdido</Btn><Btn variant="ghost" disabled={busy} aria-label={`Cerrar ${nombre}`} onClick={()=>abrirCierre(false,[r.id])}>Cerrar</Btn></>}
+      :<><span className="text-[12.5px] text-ink-3">Contactado hoy:</span>{CANALES_CONTACTO.map(([c,t])=><button key={c} type="button" className="chip" disabled={busy} aria-label={`Contactado hoy por ${t}: ${nombre}`} onClick={()=>void contactado(r,c,t)}>{t}</button>)}
+       <Btn disabled={busy} aria-label={`Escrito hoy a ${nombre}`} onClick={()=>void cambiar(r,escritoHoy(r,hoy,ahora()),`${nombre}: apuntado como escrito hoy.`).then(ok=>ok&&apuntar(r,'escrito','Escrito hoy'))}>Escrito hoy</Btn>
+       {yo&&r.contacto.trim()!==yo&&<Btn variant="ghost" disabled={busy} onClick={()=>void meLoQuedo(r)}>Me lo quedo</Btn>}
+       {r.ultimo_contacto&&diasSinEscribir(r,hoy)>=7&&<Btn variant="ghost" disabled={busy} onClick={()=>setComo(r)}>¿Cómo está?</Btn>}<Btn variant="ghost" disabled={busy} aria-label={`Perdido: ${nombre}`} onClick={()=>{setError('');setPerder({lead:r,motivo:null,texto:''});}}>Perdido</Btn><Btn variant="ghost" disabled={busy} aria-label={`Cerrar ${nombre}`} onClick={()=>abrirCierre(false,[r.id])}>Cerrar</Btn></>}
      </div>}
     </div>;})}
     {list.length>VISIBLES&&<button type="button" onClick={()=>setExpanded(x=>!x)} aria-expanded={expanded} className="w-full py-3.5 text-[14px] font-medium text-ink-2 hover:text-ink border-t border-black/[.06] flex items-center justify-center gap-1.5">
@@ -136,6 +176,8 @@ export function SoundProspects(){
   </div>}
  <Modal isOpen={!!form} onClose={()=>!busy&&setForm(null)} title={newRow?'Nuevo contacto CRM':`Ficha CRM${form?.numero?` · Lead #${form.numero}`:''}`} size="lg">{form&&<form noValidate onSubmit={e=>{e.preventDefault();void save();}}>
  <fieldset disabled={busy||anonimo||(!newRow&&!edit)}>
+ {form.en_revision&&<p className="banner mb-4 text-[13.5px]">Entró por correo y está pendiente de revisar. Al guardar los cambios queda aprobado (corregido).</p>}
+ {!!form.revisar?.length&&<p className="banner banner-warn mb-4 text-[13.5px]">Revisar: {form.revisar.map(k=>ETIQUETA_REVISAR[k]??k).join(', ')}. No estaba claro en el correo.</p>}
  {anonimo&&<p className="text-[14px] text-ink-3 mb-4">Los datos personales de este lead se borraron el {corta(form.anonimizado_en!)}. Solo queda lo necesario para las métricas.</p>}
  <FormGroup title="Contacto">
   {!anonimo&&<Field label="Nombre" wide><input required className="input-form" value={form.nombre} onChange={e=>set({nombre:e.target.value})}/></Field>}
@@ -179,6 +221,7 @@ export function SoundProspects(){
   {!anonimo&&<Field label="Comentarios" wide><textarea className="input-form" rows={3} value={form.notas} onChange={e=>set({notas:e.target.value})}/></Field>}
  </FormGroup>
  </fieldset>
+ {!newRow&&actividad.length>0&&<FormGroup title="Actividad"><ul className="field field-wide text-[13px] text-ink-2 space-y-1">{actividad.map(a=><li key={a.id}><span className="text-ink-3 num">{new Date(a.creado_en).toLocaleString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span> · {a.texto}</li>)}</ul></FormGroup>}
  {alerta}
  <div className="sheet-actions">{original&&remove&&<Btn type="button" variant="danger" size="lg" disabled={busy} onClick={()=>{const r=original;setForm(null);setDeleting(r);}}>Borrar</Btn>}{!anonimo&&(newRow?create:edit)&&<Btn type="submit" variant="primary" size="lg" disabled={busy}>Guardar contacto</Btn>}</div>
 </form>}</Modal>
@@ -196,6 +239,14 @@ export function SoundProspects(){
   <div className="mt-3">{alerta}</div>
   <div className="sheet-actions"><Btn type="button" size="lg" disabled={busy} onClick={()=>setCierre(null)}>Cancelar</Btn><Btn type="submit" variant="primary" size="lg" disabled={busy||!elegidos.length}>{elegidos.length===1?'Cerrar 1 lead':`Cerrar ${elegidos.length} leads`}</Btn></div>
  </form>}</Modal>
+ <Modal isOpen={!!como} onClose={()=>!busy&&setComo(null)} title={como?`¿Cómo está ${nombreLead(como)}?`:''}>{como&&<div>
+  <p className="text-[13.5px] text-ink-2 mb-3">Lleva {diasSinEscribir(como,hoy)} días sin un contacto apuntado. «Sigue en conversación» y «Presupuesto enviado» vuelven a contar 7 días.</p>
+  <div className="flex flex-wrap gap-2">{(Object.keys(ETAPAS_LEAD) as EtapaLead[]).map(e=><Btn key={e} disabled={busy} variant={e==='conversacion'?'primary':'secondary'} onClick={()=>void etapa(como,e)}>{ETAPAS_LEAD[e]}</Btn>)}
+   <Btn disabled={busy} onClick={()=>void convertir(como)}>Convertido (crear el evento)</Btn>
+   <Btn variant="ghost" disabled={busy} onClick={()=>{const l=como;setComo(null);setPerder({lead:l,motivo:null,texto:''});}}>Perdido</Btn>
+   <Btn variant="ghost" disabled={busy} onClick={()=>{const l=como;void cambiar(l,cerrar(hoy),`${nombreLead(l)}: cerrado.`).then(ok=>{if(ok){apuntar(l,'estado','Cerrado');setComo(null);}});}}>Cerrado</Btn></div>
+  {error&&<p role="alert" className="mt-3">{error}</p>}
+ </div>}</Modal>
  <Modal isOpen={!!deleting} onClose={()=>!busy&&setDeleting(null)} title="Borrar contacto CRM"><p>¿Borrar a {deleting&&nombreLead(deleting)}? Su ficha independiente en Clientes no se modifica.</p><div className="flex gap-2 mt-4"><Button2 disabled={busy} onClick={()=>setDeleting(null)}>Cancelar</Button2><Button2 disabled={busy} variant="danger" onClick={deleteRow}>Confirmar borrado</Button2></div>{error&&<p role="alert">{error}</p>}</Modal>
  </div>;
 }
