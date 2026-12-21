@@ -18,7 +18,7 @@ const Grupos = ({ gs, importe }: { gs: GrupoCRM[]; importe?: boolean }) => {
     <div className="space-y-3.5">{gs.map((g) => (
       <div key={g.clave}>
         <div className="flex justify-between gap-3 text-[14px] mb-1.5"><span className={g.clave.startsWith('Sin ') ? 'text-ink-3' : 'font-medium'}>{g.clave}</span>
-          <span className="text-ink-3 text-right"><b className="text-ink num">{g.total}</b> · {pct(g.conversion)} convierten{importe && g.importeMedio != null && <> · media <span className="num">{fmtShort(g.importeMedio)}</span></>}</span></div>
+          <span className="text-ink-3 text-right"><b className="text-ink num">{g.total}</b> · {pct(g.conversion)} convierten{g.conversionConocida != null && g.cerrados + g.pendientes > 0 && <> ({pct(g.conversionConocida)} con resultado)</>}{importe && g.importeMedio != null && <> · media <span className="num">{fmtShort(g.importeMedio)}</span></>}</span></div>
         <Barra a={g.convertidos} b={g.total - g.convertidos} max={max} />
       </div>))}</div>
   ) : <Vacio />;
@@ -27,12 +27,20 @@ const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct
 
 export function MetricasCRM({ leads }: { leads: Lead[] }) {
   const m = metricasCRM(leads), maxMotivo = Math.max(1, ...m.motivos.map((x) => x.n)), maxCelda = Math.max(1, ...m.canalPorMes.flatMap((x) => Object.values(x.canales)));
+  const t = m.total;
   return <>
+    <Widget className="span-full" title="Resultado de los leads">
+      {t.total === 0 ? <Vacio /> : <div className="grid grid-cols-2 sm:grid-cols-6 gap-4">
+        {([['Convertidos', t.convertidos], ['Perdidos', t.perdidos], ['Cerrados', t.cerrados], ['Pendientes', t.pendientes]] as const).map(([k, n]) => <div key={k}><p className="metric-label">{k}</p><p className="metric-value num">{n}</p>{k === 'Cerrados' && <p className="metric-foot">sin saber el resultado</p>}</div>)}
+        <div><p className="metric-label">Conversión sobre todos</p><p className="metric-value num">{pct(t.conversion)}</p><p className="metric-foot">{t.convertidos} de {t.total}</p></div>
+        <div><p className="metric-label">Con resultado conocido</p><p className="metric-value num">{t.conversionConocida == null ? '—' : pct(t.conversionConocida)}</p><p className="metric-foot">{t.convertidos} de {t.convertidos + t.perdidos} (convertidos + perdidos)</p></div>
+      </div>}
+    </Widget>
     <Widget className="span-full" title="Quién cierra más">
-      {m.personas.length === 0 ? <Vacio /> : <div className="overflow-x-auto"><table className="w-full text-[14px] min-w-[560px]">
-        <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="font-medium py-1.5">Persona</th>{['Atendidos', 'Convertidos', '% conversión', 'Importe ganado', '1.ª respuesta'].map((t) => <th key={t} className="font-medium text-right pl-3">{t}</th>)}</tr></thead>
+      {m.personas.length === 0 ? <Vacio /> : <div className="overflow-x-auto"><table className="w-full text-[14px] min-w-[760px]">
+        <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="font-medium py-1.5">Persona</th>{['Atendidos', 'Convertidos', 'Perdidos', 'Cerrados', '% conversión', '% con resultado', 'Importe ganado', '1.ª respuesta'].map((t) => <th key={t} className="font-medium text-right pl-3">{t}</th>)}</tr></thead>
         <tbody>{m.personas.map((p) => <tr key={p.clave} className="border-t border-black/[.06]">
-          <td className={`py-2.5 ${p.clave === 'Sin asignar' ? 'text-ink-3' : 'font-medium'}`}>{p.clave}</td><td className="text-right num">{p.total}</td><td className="text-right num">{p.convertidos}</td><td className="text-right num">{pct(p.conversion)}</td><td className="text-right num">{fmtShort(p.importe)}</td><td className="text-right text-ink-3">{textoRespuesta(p.respuestaHoras, p.respuestaExacta)}</td>
+          <td className={`py-2.5 ${p.clave === 'Sin asignar' ? 'text-ink-3' : 'font-medium'}`}>{p.clave}</td><td className="text-right num">{p.total}</td><td className="text-right num">{p.convertidos}</td><td className="text-right num">{p.perdidos}</td><td className="text-right num">{p.cerrados}</td><td className="text-right num">{pct(p.conversion)}</td><td className="text-right num">{p.conversionConocida == null ? '—' : pct(p.conversionConocida)}</td><td className="text-right num">{fmtShort(p.importe)}</td><td className="text-right text-ink-3">{textoRespuesta(p.respuestaHoras, p.respuestaExacta)}</td>
         </tr>)}</tbody></table></div>}
     </Widget>
     <Widget className="span-2" title="Canales de entrada"><Grupos gs={m.canales} /></Widget>

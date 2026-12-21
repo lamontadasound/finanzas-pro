@@ -43109,6 +43109,7 @@ var DIAS_AVISO = 7;
 var DIAS_GHOSTING = 30;
 var DIAS_BORRADO = 30;
 var DIAS_PREAVISO = 3;
+var sinSeguimiento = (l) => l.estado === "no_convertido" || l.estado === "cerrado";
 var MS = 864e5;
 var sumarDias = (f, n) => new Date(Date.parse(`${f.slice(0, 10)}T00:00:00Z`) + n * MS).toISOString().slice(0, 10);
 var mayor = (...xs) => xs.filter((x) => !!x).map((x) => x.slice(0, 10)).sort().at(-1) ?? "";
@@ -43117,7 +43118,7 @@ var ultimaActividad = (l) => mayor(l.fecha, l.primer_contacto, l.ultimo_contacto
 var diasSinEscribir = (l, hoy) => Math.max(0, diasEntre(ultimaActividad(l), hoy));
 var tocaEscribir = (l, hoy) => l.estado === "pendiente" && !l.anonimizado_en && diasSinEscribir(l, hoy) >= DIAS_AVISO;
 function fechaBorrado(l, inicio) {
-  if (l.estado !== "no_convertido" || l.anonimizado_en || !inicio) return null;
+  if (!sinSeguimiento(l) || l.anonimizado_en || !inicio) return null;
   return mayor(sumarDias(mayor(l.cierre ?? l.fecha, inicio), DIAS_BORRADO), l.conservar_hasta);
 }
 function planDiario(leads, hoy, inicio) {
@@ -43237,7 +43238,7 @@ async function ejecutar(db, hoy) {
     for (const l of plan.borrar) {
       if (ok(await db.rpc("crm_anonimizar", { p_id: l.id })) == null) continue;
       borrados.push(l);
-      await apuntar(l, "crm_borrar_datos", null, { motivo: "30 d\xEDas perdido: datos personales borrados" });
+      await apuntar(l, "crm_borrar_datos", null, { motivo: `30 d\xEDas ${l.estado === "cerrado" ? "cerrado" : "perdido"}: datos personales borrados` });
     }
     const ghosting = [];
     for (const l of plan.ghosting) {

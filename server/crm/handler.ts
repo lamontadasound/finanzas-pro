@@ -65,7 +65,7 @@ export async function ejecutar(db: SupabaseClient, hoy: string) {
     const borrados: Lead[] = [];
     for (const l of plan.borrar) {
       if (ok(await db.rpc('crm_anonimizar', { p_id: l.id })) == null) continue; // alguien lo ha cambiado o mantenido mientras tanto
-      borrados.push(l); await apuntar(l, 'crm_borrar_datos', null, { motivo: '30 días perdido: datos personales borrados' });
+      borrados.push(l); await apuntar(l, 'crm_borrar_datos', null, { motivo: `30 días ${l.estado === 'cerrado' ? 'cerrado' : 'perdido'}: datos personales borrados` });
     }
     const ghosting: Lead[] = [];
     for (const l of plan.ghosting) {

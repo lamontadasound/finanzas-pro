@@ -62743,6 +62743,7 @@ var MOTIVOS = {
 };
 var DIAS_AVISO2 = 7;
 var DIAS_GHOSTING = 30;
+var DIAS_CIERRE = 60;
 var DESDE_PRIMER_CONTACTO = "2026-12-15";
 var MS = 864e5;
 var sumarDias = (f, n) => new Date(Date.parse(`${f.slice(0, 10)}T00:00:00Z`) + n * MS).toISOString().slice(0, 10);
@@ -62757,6 +62758,14 @@ function escritoHoy(l, hoy, hora) {
     ultimo_aviso_en: null,
     ...!l.primer_contacto && l.fecha >= DESDE_PRIMER_CONTACTO ? { primer_contacto: hoy, hora_primer_contacto: hora } : {}
   };
+}
+var cerrar = (hoy, nota) => ({ estado: "cerrado", cierre: hoy, motivo_perdida: null, ...nota?.trim() && { motivo: nota.trim() }, ultimo_aviso_en: null });
+var paraCerrar = (ls, hoy, dias2 = DIAS_CIERRE) => ls.filter((l) => l.estado === "pendiente" && !l.anonimizado_en && diasSinEscribir(l, hoy) >= dias2).sort((a, b) => diasSinEscribir(b, hoy) - diasSinEscribir(a, hoy));
+var soloDigitos = (t) => (t ?? "").replace(/\D/g, "").replace(/^(00)?34(?=\d{9}$)/, "");
+function cerradoDelContacto(ls, c) {
+  const e = (c.email ?? "").trim().toLowerCase(), t = soloDigitos(c.telefono);
+  if (!e && t.length < 6) return void 0;
+  return ls.filter((l) => l.estado === "cerrado" && !l.anonimizado_en && (e && (l.email ?? "").trim().toLowerCase() === e || t.length >= 6 && soloDigitos(l.telefono) === t)).sort((a, b) => (b.cierre ?? b.fecha).localeCompare(a.cierre ?? a.fecha))[0];
 }
 var reabrir = (hoy) => ({ estado: "pendiente", cierre: null, motivo: "", motivo_perdida: null, conservar_hasta: sumarDias(hoy, DIAS_GHOSTING) });
 function errorDeLead(l) {
@@ -62783,13 +62792,16 @@ var media = (xs) => xs.length ? r27(xs.reduce((a, b) => a + b, 0) / xs.length) :
 function grupo(clave, ls) {
   const ganados = ls.filter((l) => l.estado === "convertido"), imp = ganados.map(importeLead).filter((n) => n != null).map(Number);
   const rs = ls.map(respuesta).filter((x) => x != null);
+  const perdidos = ls.filter((l) => l.estado === "no_convertido").length, conocidos = ganados.length + perdidos;
   return {
     clave,
     total: ls.length,
     convertidos: ganados.length,
-    perdidos: ls.filter((l) => l.estado === "no_convertido").length,
+    perdidos,
     pendientes: ls.filter((l) => l.estado === "pendiente").length,
+    cerrados: ls.filter((l) => l.estado === "cerrado").length,
     conversion: ls.length ? Math.round(1e3 * ganados.length / ls.length) / 10 : 0,
+    conversionConocida: conocidos ? Math.round(1e3 * ganados.length / conocidos) / 10 : null,
     importe: r27(imp.reduce((a, b) => a + b, 0)),
     importeMedio: media(imp),
     respuestaHoras: media(rs.map((x) => x.horas)),
@@ -63276,7 +63288,7 @@ function registrarLectura(server, ctx) {
   reg(
     "list_leads",
     "Leads del CRM SIN datos personales (aparecen como \xABLead #123\xBB): canal, qui\xE9n recomend\xF3, fechas, servicios pedidos, evento, zona, invitados, importes, responsable, seguimientos, estado y motivo de p\xE9rdida.",
-    { estado: external_exports.enum(["pendiente", "convertido", "no_convertido"]).optional().describe("no_convertido = Perdido"), canal: external_exports.enum(CANALES).optional(), servicio: external_exports.enum(SERVICIOS_PEDIDOS).optional(), atiende: external_exports.enum(PERSONAS_CRM).optional(), sin_asignar: external_exports.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
+    { estado: external_exports.enum(["pendiente", "convertido", "no_convertido", "cerrado"]).optional().describe("no_convertido = Perdido; cerrado = cerrado sin saber el resultado"), canal: external_exports.enum(CANALES).optional(), servicio: external_exports.enum(SERVICIOS_PEDIDOS).optional(), atiende: external_exports.enum(PERSONAS_CRM).optional(), sin_asignar: external_exports.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
     async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor))
   );
   reg("list_followups", "Avisos de \xABVolver a escribir\xBB: leads pendientes con 7 d\xEDas o m\xE1s sin escribirles, por responsable, sin datos personales.", { atiende: external_exports.enum(PERSONAS_CRM).optional() }, async (a, c, d) => {
@@ -63287,9 +63299,9 @@ function registrarLectura(server, ctx) {
       return m;
     }, {}), leads: ls });
   });
-  reg("get_crm_stats", "M\xE9tricas del CRM en un periodo, contando los leads ya an\xF3nimos: leads por canal y mes; conversi\xF3n por canal, servicio, persona y tiempo de primera respuesta (en horas); qui\xE9n recomienda; motivos de p\xE9rdida; presupuesto medio ganado y perdido.", { desde: Fecha.optional(), hasta: Fecha.optional() }, async (a, _c, d) => {
+  reg("get_crm_stats", "M\xE9tricas del CRM en un periodo, contando los leads ya an\xF3nimos. Los cerrados (sin saber el resultado) van aparte: conversion_pct es sobre todos los leads y conversion_resultado_conocido_pct solo sobre convertidos + perdidos: leads por canal y mes; conversi\xF3n por canal, servicio, persona y tiempo de primera respuesta (en horas); qui\xE9n recomienda; motivos de p\xE9rdida; presupuesto medio ganado y perdido.", { desde: Fecha.optional(), hasta: Fecha.optional() }, async (a, _c, d) => {
     const m = metricasCRM((await d.leads()).filter((l) => enRango(l.fecha, a.desde, a.hasta)));
-    const g = (x) => ({ clave: x.clave, leads: x.total, convertidos: x.convertidos, perdidos: x.perdidos, pendientes: x.pendientes, conversion_pct: x.conversion, importe_ganado: x.importe, importe_medio: x.importeMedio, primera_respuesta_horas: x.respuestaHoras });
+    const g = (x) => ({ clave: x.clave, leads: x.total, convertidos: x.convertidos, perdidos: x.perdidos, cerrados_sin_resultado: x.cerrados, conversion_resultado_conocido_pct: x.conversionConocida, pendientes: x.pendientes, conversion_pct: x.conversion, importe_ganado: x.importe, importe_medio: x.importeMedio, primera_respuesta_horas: x.respuestaHoras });
     return ok({ total: g(m.total), por_canal: m.canales.map(g), por_servicio: m.servicios.map(g), quien_cierra: m.personas.map(g), por_tiempo_de_respuesta: m.porRespuesta.map(g), quien_recomienda: m.recomendadores.map(g), leads_por_canal_y_mes: m.canalPorMes, motivos_de_perdida: m.motivos, presupuesto_medio: m.presupuestoMedio });
   });
   reg("get_cash", "Caja de La Montada. Con la caja calculada activada: saldo de cada cuenta = \xFAltimo saldo real apuntado + cobros \u2212 pagos posteriores (hasta hoy), movimientos sin cuenta y descuadres de m\xE1s de 50 \u20AC. Avisa de las cuentas con m\xE1s de 7 d\xEDas sin apuntar el saldo real.", {}, async (_a3, c, d) => {
@@ -63800,7 +63812,7 @@ function registrarEscritura(server, ctx) {
     });
   };
   const IdLead = external_exports.string().min(1).describe("id del lead o su n\xFAmero (123)");
-  reg("create_lead", "Apunta un contacto nuevo en el CRM (lead). Son obligatorios qui\xE9n atiende, el canal y qu\xE9 pide.", {
+  reg("create_lead", "Apunta un contacto nuevo en el CRM (lead). Son obligatorios qui\xE9n atiende, el canal y qu\xE9 pide. Si el email o el tel\xE9fono son de un lead Cerrado, se reabre ese lead (vuelve a Pendiente) en vez de crear otro.", {
     nombre: external_exports.string().min(1).max(200),
     atiende: external_exports.enum(PERSONAS_CRM),
     canal: external_exports.enum(CANALES),
@@ -63810,18 +63822,21 @@ function registrarEscritura(server, ctx) {
     email: external_exports.string().email().optional(),
     telefono: external_exports.string().max(40).optional(),
     ...CamposLead
-  }, async (a, c) => {
+  }, async (a, c, d) => {
     const l = { id: crypto.randomUUID(), nombre: a.nombre.trim(), email: a.email ?? "", telefono: a.telefono ?? "", contacto: "", nif: "", direccion: "", canal: "", servicio: "otro", estado: "pendiente", motivo: "", notas: "", fecha: a.fecha ?? c.hoy, hora_entrada: a.hora ?? null, cierre: null, ...aColumnas(a) };
     const mal = errorDeLead(l);
     if (mal) throw new Error(mal);
+    const previo = cerradoDelContacto(await d.leads(), l);
+    if (previo) return cambiarLead(c, "reopen_lead", a, previo, reabrir(c.hoy));
     return escribir(c, "create_lead", a, { entidad: "lead", entidadId: l.id, despues: sinPersonales(l) }, async () => {
       const r = await c.acceso.insertar("sound_leads", l, "id,numero");
       return { creado: true, ...leadOut({ ...l, numero: r.numero }, c.hoy) };
     });
   });
-  reg("update_lead", "Cambia los datos o el estado de un lead. Para marcarlo como perdido (no_convertido) hay que indicar motivo_perdida.", {
+  reg("update_lead", "Cambia los datos o el estado de un lead. Para marcarlo como perdido (no_convertido) hay que indicar motivo_perdida. \xABcerrado\xBB = cerrado sin saber el resultado (sin motivo; nota opcional): no avisa, no cuenta como perdido ni convertido y sus datos personales se borran a los 30 d\xEDas. estado \xABpendiente\xBB reabre un lead cerrado o perdido.", {
     id: IdLead,
-    estado: external_exports.enum(["pendiente", "convertido", "no_convertido"]).optional(),
+    estado: external_exports.enum(["pendiente", "convertido", "no_convertido", "cerrado"]).optional(),
+    nota: external_exports.string().max(300).optional().describe("Nota opcional al cerrar (estado cerrado)"),
     motivo_perdida: external_exports.enum(Object.keys(MOTIVOS)).optional().describe(Object.entries(MOTIVOS).map(([k, v]) => `${k} = ${v}`).join("; ")),
     motivo_texto: external_exports.string().max(300).optional().describe("Obligatorio si el motivo es \xABotro\xBB"),
     atiende: external_exports.enum(PERSONAS_CRM).optional(),
@@ -63832,6 +63847,7 @@ function registrarEscritura(server, ctx) {
   }, async (a, c, d) => {
     const l = await buscarLead(d, a.id), estado2 = a.estado ?? l.estado;
     if (a.motivo_perdida && estado2 !== "no_convertido") throw new Error("El motivo de p\xE9rdida solo se pone al marcarlo como perdido.");
+    if (a.nota !== void 0 && estado2 !== "cerrado") throw new Error("La nota solo se pone al cerrarlo (estado cerrado).");
     const motivo = a.motivo_perdida ?? l.motivo_perdida, texto = a.motivo_texto ?? l.motivo;
     if (estado2 === "no_convertido" && (a.estado || a.motivo_perdida)) {
       const mal = errorDePerdida(motivo, texto);
@@ -63842,8 +63858,43 @@ function registrarEscritura(server, ctx) {
       ...aColumnas(a),
       ...a.precio_acordado !== void 0 && { precio_acordado: a.precio_acordado },
       ...estado2 === "no_convertido" && { ...a.motivo_perdida && { motivo_perdida: a.motivo_perdida }, ...a.motivo_texto !== void 0 && { motivo: a.motivo_texto } },
-      ...a.estado && a.estado !== l.estado && (a.estado === "pendiente" ? reabrir(c.hoy) : { estado: a.estado, cierre: c.hoy, ...a.estado === "convertido" && { motivo: "", motivo_perdida: null } })
+      ...estado2 === "cerrado" && a.nota !== void 0 && { motivo: a.nota.trim() },
+      ...a.estado && a.estado !== l.estado && (a.estado === "pendiente" ? reabrir(c.hoy) : a.estado === "cerrado" ? cerrar(c.hoy, a.nota) : { estado: a.estado, cierre: c.hoy, ...a.estado === "convertido" && { motivo: "", motivo_perdida: null } })
     });
+  });
+  reg("close_leads", "Cierra varios leads pendientes de golpe (Cerrado = sin saber el resultado). Indica ids, o dias_sin_actividad para cerrar todos los pendientes con esos d\xEDas o m\xE1s sin actividad (por defecto 60). Usa primero dry_run=true para ense\xF1ar la lista y pedir confirmaci\xF3n.", {
+    ids: external_exports.array(IdLead).min(1).max(500).optional(),
+    dias_sin_actividad: external_exports.number().int().min(1).max(3650).optional(),
+    nota: external_exports.string().max(300).optional()
+  }, async (a, c, d) => {
+    const ls = await d.leads();
+    const elegidos = a.ids ? a.ids.map((id) => {
+      const l = ls.find((x) => x.id === id || String(x.numero) === id.replace(/^(lead\s*)?#/i, ""));
+      if (!l) throw new Error(`Lead ${id} no encontrado.`);
+      if (l.estado !== "pendiente" || l.anonimizado_en) throw new Error(`Lead #${l.numero} no est\xE1 pendiente.`);
+      return l;
+    }) : paraCerrar(ls, c.hoy, a.dias_sin_actividad ?? DIAS_CIERRE);
+    if (!elegidos.length) throw new Error("No hay leads pendientes que cerrar con ese criterio.");
+    const lista = elegidos.map((l) => ({ id: l.id, lead: `Lead #${l.numero}`, atiende: l.contacto || null, entrada: l.fecha, dias_sin_actividad: diasSinEscribir(l, c.hoy) }));
+    return escribir(c, "close_leads", a, { entidad: "lead", entidadId: elegidos.map((l) => l.id).join(","), antes: { estado: "pendiente" }, despues: { estado: "cerrado", leads: lista.map((x) => x.lead), ...a.nota && { con_nota: true } } }, async () => {
+      for (const l of elegidos) await guardar("sound_leads", cerrar(c.hoy, a.nota), l.id);
+      return { cerrados: lista.length, leads: lista };
+    });
+  });
+  reg("register_incoming_message", "Ha llegado un correo o mensaje nuevo de un contacto: busca su lead (por id, n\xFAmero, email o tel\xE9fono) y, si estaba Cerrado, lo reabre a Pendiente. Si no hay lead, ind\xEDcalo para crear uno con create_lead.", {
+    id: IdLead.optional(),
+    email: external_exports.string().email().optional(),
+    telefono: external_exports.string().max(40).optional()
+  }, async (a, c, d) => {
+    if (!a.id && !a.email && !a.telefono) throw new Error("Indica el lead o el email o tel\xE9fono del contacto.");
+    const ls = await d.leads();
+    const l = a.id ? await buscarLead(d, a.id) : cerradoDelContacto(ls, a);
+    if (!l) {
+      const abierto = ls.find((x) => !x.anonimizado_en && x.estado !== "cerrado" && (a.email && (x.email ?? "").toLowerCase() === a.email.toLowerCase() || a.telefono && (x.telefono ?? "").replace(/\D/g, "").endsWith(a.telefono.replace(/\D/g, "").slice(-9))));
+      return ok(abierto ? { reabierto: false, lead: leadOut(abierto, c.hoy), aviso: "El lead no estaba cerrado: no cambia nada." } : { reabierto: false, aviso: "No hay ning\xFAn lead de ese contacto: cr\xE9alo con create_lead." });
+    }
+    if (l.estado !== "cerrado") return ok({ reabierto: false, lead: leadOut(l, c.hoy), aviso: "El lead no estaba cerrado: no cambia nada." });
+    return cambiarLead(c, "reopen_lead", a, l, reabrir(c.hoy));
   });
   reg("log_lead_contact", "Bot\xF3n \xABEscrito hoy\xBB: apunta que hoy se ha escrito a un lead pendiente y reinicia los 7 d\xEDas del aviso.", { id: IdLead }, async (a, c, d) => {
     const l = await buscarLead(d, a.id);

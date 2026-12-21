@@ -11,7 +11,9 @@ export const MOTIVOS = {
   zona: 'Fuera de zona / desplazamiento', cancelo: 'Canceló o aplazó el evento', otro: 'Otro',
 } as const;
 export type MotivoPerdida = keyof typeof MOTIVOS;
-export const DIAS_AVISO = 7, DIAS_GHOSTING = 30, DIAS_BORRADO = 30, DIAS_PREAVISO = 3;
+export const DIAS_AVISO = 7, DIAS_GHOSTING = 30, DIAS_BORRADO = 30, DIAS_PREAVISO = 3, DIAS_CIERRE = 60;
+/** Estados sin seguimiento cuyos datos personales se borran a los 30 días: Perdido y Cerrado (sin saber el resultado). */
+export const sinSeguimiento = (l: Lead) => l.estado === 'no_convertido' || l.estado === 'cerrado';
 /** Desde aquí «Escrito hoy» rellena solo el primer contacto; antes no se sabe cuándo se respondió. */
 const DESDE_PRIMER_CONTACTO = '2026-12-15';
 
@@ -30,13 +32,26 @@ export function escritoHoy(l: Lead, hoy: string, hora: string): Partial<Lead> {
   return { ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null,
     ...(!l.primer_contacto && l.fecha >= DESDE_PRIMER_CONTACTO ? { primer_contacto: hoy, hora_primer_contacto: hora } : {}) };
 }
-/** Reabrir un lead perdido: 30 días de margen antes de que vuelva a cerrarse solo. */
+/** Cerrar sin saber el resultado: no pide motivo; la nota es opcional. */
+export const cerrar = (hoy: string, nota?: string): Partial<Lead> => ({ estado: 'cerrado', cierre: hoy, motivo_perdida: null, ...(nota?.trim() && { motivo: nota.trim() }), ultimo_aviso_en: null });
+/** Pendientes con `dias` o más sin actividad: candidatos al cierre masivo. */
+export const paraCerrar = (ls: Lead[], hoy: string, dias = DIAS_CIERRE) =>
+  ls.filter((l) => l.estado === 'pendiente' && !l.anonimizado_en && diasSinEscribir(l, hoy) >= dias).sort((a, b) => diasSinEscribir(b, hoy) - diasSinEscribir(a, hoy));
+const soloDigitos = (t?: string | null) => (t ?? '').replace(/\D/g, '').replace(/^(00)?34(?=\d{9}$)/, '');
+/** Lead cerrado del mismo contacto (email o teléfono): si vuelve a escribir, se reabre ese en vez de crear otro. */
+export function cerradoDelContacto(ls: Lead[], c: { email?: string | null; telefono?: string | null }): Lead | undefined {
+  const e = (c.email ?? '').trim().toLowerCase(), t = soloDigitos(c.telefono);
+  if (!e && t.length < 6) return undefined;
+  return ls.filter((l) => l.estado === 'cerrado' && !l.anonimizado_en && ((e && (l.email ?? '').trim().toLowerCase() === e) || (t.length >= 6 && soloDigitos(l.telefono) === t)))
+    .sort((a, b) => (b.cierre ?? b.fecha).localeCompare(a.cierre ?? a.fecha))[0];
+}
+/** Reabrir un lead perdido o cerrado: 30 días de margen antes de que vuelva a cerrarse solo. */
 export const reabrir = (hoy: string): Partial<Lead> => ({ estado: 'pendiente', cierre: null, motivo: '', motivo_perdida: null, conservar_hasta: sumarDias(hoy, DIAS_GHOSTING) });
 /** Botón «Mantener 30 días más». */
 export const mantener = (l: Lead, hoy: string, inicio: string | null): Partial<Lead> => ({ conservar_hasta: sumarDias(mayor(hoy, fechaBorrado(l, inicio)), DIAS_BORRADO), aviso_borrado_en: null, aviso_borrado_para: null });
-/** Día en que se borrarían los datos personales de un lead perdido. `inicio` = cuándo se encendió el borrado. */
+/** Día en que se borrarían los datos personales de un lead perdido o cerrado. `inicio` = cuándo se encendió el borrado. */
 export function fechaBorrado(l: Lead, inicio: string | null): string | null {
-  if (l.estado !== 'no_convertido' || l.anonimizado_en || !inicio) return null;
+  if (!sinSeguimiento(l) || l.anonimizado_en || !inicio) return null;
   return mayor(sumarDias(mayor(l.cierre ?? l.fecha, inicio), DIAS_BORRADO), l.conservar_hasta);
 }
 export interface PlanCRM { avisar: Lead[]; ghosting: Lead[]; preavisar: { lead: Lead; fecha: string; para: string }[]; borrar: Lead[] }
@@ -61,7 +76,7 @@ export function planDiario(leads: Lead[], hoy: string, inicio: string | null): P
   return p;
 }
 
-/** Leads perdidos cuyos datos se borran en los próximos días. */
+/** Leads perdidos o cerrados cuyos datos se borran en los próximos días. */
 export const seBorraPronto = (l: Lead, hoy: string, inicio: string | null) => { const f = fechaBorrado(l, inicio); return !!f && diasEntre(hoy, f) <= DIAS_PREAVISO; };
 
 // ── Validación ───────────────────────────────────────────────────────────────
@@ -93,12 +108,15 @@ export const textoRespuesta = (horas: number | null, exacta = false) => horas ==
 export const importeLead = (l: Lead) => l.precio_acordado ?? l.presupuesto_importe ?? null;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const media = (xs: number[]) => (xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
-export interface GrupoCRM { clave: string; total: number; convertidos: number; perdidos: number; pendientes: number; conversion: number; importe: number; importeMedio: number | null; respuestaHoras: number | null; respuestaExacta: boolean }
+export interface GrupoCRM { clave: string; total: number; convertidos: number; perdidos: number; pendientes: number; cerrados: number;
+  /** Convertidos sobre todos los leads. */ conversion: number;
+  /** Convertidos sobre los de resultado conocido (convertidos + perdidos); null si no hay ninguno. */ conversionConocida: number | null; importe: number; importeMedio: number | null; respuestaHoras: number | null; respuestaExacta: boolean }
 export function grupo(clave: string, ls: Lead[]): GrupoCRM {
   const ganados = ls.filter((l) => l.estado === 'convertido'), imp = ganados.map(importeLead).filter((n): n is number => n != null).map(Number);
   const rs = ls.map(respuesta).filter((x) => x != null);
-  return { clave, total: ls.length, convertidos: ganados.length, perdidos: ls.filter((l) => l.estado === 'no_convertido').length, pendientes: ls.filter((l) => l.estado === 'pendiente').length,
-    conversion: ls.length ? Math.round((1000 * ganados.length) / ls.length) / 10 : 0, importe: r2(imp.reduce((a, b) => a + b, 0)), importeMedio: media(imp),
+  const perdidos = ls.filter((l) => l.estado === 'no_convertido').length, conocidos = ganados.length + perdidos;
+  return { clave, total: ls.length, convertidos: ganados.length, perdidos, pendientes: ls.filter((l) => l.estado === 'pendiente').length, cerrados: ls.filter((l) => l.estado === 'cerrado').length,
+    conversion: ls.length ? Math.round((1000 * ganados.length) / ls.length) / 10 : 0, conversionConocida: conocidos ? Math.round((1000 * ganados.length) / conocidos) / 10 : null, importe: r2(imp.reduce((a, b) => a + b, 0)), importeMedio: media(imp),
     respuestaHoras: media(rs.map((x) => x.horas)), respuestaExacta: rs.length > 0 && rs.every((x) => x.exacta) };
 }
 function agrupar(ls: Lead[], claves: (l: Lead) => string[]): GrupoCRM[] {
