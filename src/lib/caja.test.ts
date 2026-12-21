@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { estadoCaja, diasEntre, validarSaldo, ordenarSaldos, mapSaldo, toDbSaldo, type CuentaCaja, type SaldoCaja } from './caja';
 
 const cuentas: CuentaCaja[] = [
-  { id: 'r', nombre: 'Revolut', tipo: 'banco', activa: true, orden: 1 },
-  { id: 'b', nombre: 'BBVA', tipo: 'banco', activa: true, orden: 2 },
-  { id: 'e', nombre: 'Efectivo', tipo: 'efectivo', activa: true, orden: 3 },
-  { id: 'x', nombre: 'Vieja', tipo: 'banco', activa: false, orden: 4 },
+  { id: 'r', nombre: 'Revolut', tipo: 'banco', activa: true, orden: 1, metodos: [] },
+  { id: 'b', nombre: 'BBVA', tipo: 'banco', activa: true, orden: 2, metodos: [] },
+  { id: 'e', nombre: 'Efectivo', tipo: 'efectivo', activa: true, orden: 3, metodos: [] },
+  { id: 'x', nombre: 'Vieja', tipo: 'banco', activa: false, orden: 4, metodos: [] },
 ];
 const s = (id: string, cuentaId: string, fecha: string, importe: number, createdAt = `${fecha}T10:00`): SaldoCaja => ({ id, cuentaId, fecha, importe, createdAt });
 

@@ -21,7 +21,8 @@ const rutaDe = (x: Movimiento) =>
   x.origen === 'cobro' ? `${m}/eventos?abrir=${encodeURIComponent(x.origenId)}`
     : x.origen === 'gasto_evento' ? `${m}/gastos-eventos?abrir=${encodeURIComponent(x.origenId)}`
       : x.origen === 'gasto_general' ? `${m}/gastos?abrir=${encodeURIComponent(x.origenId)}`
-        : `${m}/reparto-socios`;
+        : x.origen === 'inversion' ? `${m}/inversiones`
+          : `${m}/reparto-socios`;
 
 function useEstrecha() {
   const [e, setE] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
@@ -60,12 +61,12 @@ export function MontadaMovimientos() {
     const idsSocios = new Set(store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound').map((s) => s.id));
     const base = { ingresos, gastos: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'), gastosEvento: store.gastosEvento.filter((g) => ids.has(g.ingresoId)) };
     return {
-      movs: conSaldo(construirMovimientos({ ...base, movimientosSocios: store.movimientosSocios.filter((x) => idsSocios.has(x.socioId)), socios: store.socios, facturas: store.facturas }), inicioCaja)
+      movs: conSaldo(construirMovimientos({ ...base, movimientosSocios: store.movimientosSocios.filter((x) => idsSocios.has(x.socioId)), socios: store.socios, facturas: store.facturas, equipo: store.equipo.filter((e) => e.area === 'montada') }), inicioCaja)
         .map((x) => (x.origen === 'cobro' && capital.has(x.origenId) ? { ...x, categoria: 'Aportación de capital' } : x)),
       pendientes: construirPendientes(base),
       socios,
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, store.facturas, inicioCaja]);
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, store.facturas, store.equipo, inicioCaja]);
 
   const fuente = pestana === 'movimientos' ? datos.movs : datos.pendientes;
   const filtrados = useMemo(() => {

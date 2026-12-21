@@ -4,7 +4,8 @@ import type { Lead } from '../../src/lib/soundLeads';
 import type { Acceso } from './acceso';
 import { mapIngreso, mapGasto, mapGastoEvento, mapFactura, mapSocio, mapMovimientoSocio, mapEquipo } from '../../src/lib/dbMap';
 import { lineaDeIngreso, lineaDeGasto, lineaDeFactura } from '../../src/lib/contabilidad';
-import { mapCuenta, mapSaldo, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../src/lib/caja';
+import { movimientosMontada } from '../../src/lib/movimientos';
+import { CLAVE_CAJA_DESDE, cajaCalculada, leerFecha, mapCuenta, mapSaldo, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../src/lib/caja';
 import { CLAVE_DEUDA, leerDeuda, mapAsignacion, mapPorcentaje, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../src/lib/repartoTrimestre';
 import type { Ingreso, Gasto, GastoEvento, Factura, Socio, MovimientoSocio, Equipo } from '../../src/types';
 
@@ -31,6 +32,13 @@ export class Datos {
   asignaciones = () => this.una('asignaciones', async () => (await this.acceso.leer<RawAsignacion>('reparto_asignaciones', 'movimiento_id,anio,trimestre,sublinea,importe')).map(mapAsignacion) as AsignacionReparto[]);
   colchon = () => this.una('colchon', async () => Number((await this.acceso.leer('ajustes_linea', 'valor', { clave: 'colchon_caja' }))[0]?.valor ?? 5000) || 5000);
   deuda = () => this.una('deuda', async () => leerDeuda((await this.acceso.leer('ajustes_linea', 'valor', { clave: CLAVE_DEUDA }))[0]?.valor));
+  cajaDesde = () => this.una('cajaDesde', async () => leerFecha((await this.acceso.leer('ajustes_linea', 'valor', { clave: CLAVE_CAJA_DESDE }))[0]?.valor));
+  /** Caja calculada (la misma que la app): último saldo real + cobros − pagos posteriores. */
+  async caja(hoy: string) {
+    const [cuentas, saldos, desde, ingresos, gastos, gastosEvento, movimientosSocios, socios, facturas, equipo] = await Promise.all([this.cuentas(), this.saldos(), this.cajaDesde(), this.ingresos(), this.gastos(), this.gastosEvento(), this.movimientos(), this.socios(), this.facturas(), this.equipo()]);
+    const est = cajaCalculada(cuentas, saldos, movimientosMontada({ ingresos, gastos, gastosEvento, movimientosSocios, socios, facturas, equipo }), hoy, desde);
+    return { est, saldoCaja: est.filas.some((f) => f.calculado !== null) ? est.total : null };
+  }
   enlaces = () => this.una('enlaces', async () => this.acceso.leer<{ factura_id: string; ingreso_id: string }>('factura_eventos', 'factura_id,ingreso_id'));
   equipo = () => this.una('equipo', async () => (await this.acceso.leer('equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
   leads = () => this.una('leads', async () => (await this.acceso.leer<Lead>('sound_leads', '*', { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? '', canal: l.canal ?? '' })));

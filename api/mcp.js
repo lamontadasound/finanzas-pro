@@ -61979,7 +61979,10 @@ var mapEquipo = (r) => ({
   eventoRelacionadoId: r.evento_relacionado_id ?? void 0,
   valorResidual: r.valor_residual ?? void 0,
   documentoId: r.documento_id ?? void 0,
-  cantidad: r.cantidad ?? void 0
+  cantidad: r.cantidad ?? void 0,
+  cuentaId: r.cuenta_id ?? void 0,
+  enCaja: r.en_caja ?? false,
+  iva303: r.iva_303 ?? false
 });
 var mapGastoEvento = (r) => ({
   id: r.id,
@@ -62184,7 +62187,10 @@ var toDbEquipo = (e) => ({
   evento_relacionado_id: e.eventoRelacionadoId ?? null,
   valor_residual: e.valorResidual ?? null,
   documento_id: e.documentoId ?? null,
-  cantidad: e.cantidad ?? 1
+  cantidad: e.cantidad ?? 1,
+  cuenta_id: e.cuentaId ?? null,
+  en_caja: e.enCaja ?? false,
+  iva_303: e.iva303 ?? false
 });
 var toDbGastoEvento = (g) => ({
   id: g.id,
@@ -62267,38 +62273,64 @@ var lineaDeIngreso = (i) => resolveLinea({ id: i.id, area: i.area, tipoEvento: i
 var lineaDeGasto = (g) => resolveLinea(g);
 var lineaDeFactura = (f) => resolveLinea(f);
 
-// src/lib/caja.ts
-var r2 = (x) => Math.round((Number(x) || 0) * 100) / 100 || 0;
-var mapCuenta = (r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo === "efectivo" ? "efectivo" : "banco", iban: r.iban ?? void 0, activa: r.activa, orden: r.orden });
-var mapSaldo = (r) => ({ id: r.id, cuentaId: r.cuenta_id, fecha: r.fecha, importe: r2(r.importe), nota: r.nota ?? void 0, createdBy: r.created_by ?? void 0, createdAt: r.created_at });
-var diasEntre = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
-var ordenarSaldos = (xs) => [...xs].sort((a, b) => b.fecha.localeCompare(a.fecha) || b.createdAt.localeCompare(a.createdAt));
-var DIAS_AVISO = 7;
-function estadoCaja(cuentas, saldos, hoy) {
-  const ord = ordenarSaldos(saldos);
-  const filas = cuentas.filter((c) => c.activa).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre)).map((c) => {
-    const ultimo = ord.find((s) => s.cuentaId === c.id);
-    const dias2 = ultimo ? diasEntre(ultimo.fecha, hoy) : null;
-    return { cuenta: c, ultimo, dias: dias2, desactualizada: dias2 === null || dias2 > DIAS_AVISO };
-  });
-  const conSaldo2 = filas.filter((f) => f.ultimo);
-  return {
-    filas,
-    total: r2(conSaldo2.reduce((a, f) => a + f.ultimo.importe, 0)),
-    banco: r2(conSaldo2.filter((f) => f.cuenta.tipo === "banco").reduce((a, f) => a + f.ultimo.importe, 0)),
-    efectivo: r2(conSaldo2.filter((f) => f.cuenta.tipo === "efectivo").reduce((a, f) => a + f.ultimo.importe, 0)),
-    ultimoApunte: conSaldo2.map((f) => f.ultimo.fecha).sort().pop(),
-    avisos: filas.filter((f) => f.desactualizada).map((f) => f.cuenta.nombre)
+// src/lib/cobros.ts
+var r2 = (n) => Math.round(n * 100) / 100;
+function desgloseResto(i, resto, rs) {
+  if (i.estadoPago === "pagado") return hastaElEvento(i, resto, rs);
+  if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
+  const base = ivaPorCobros(i) && i.restanteIncluyeIva ? r2(resto / (1 + tasaCobro(i) / 100)) : r2(desgloseCobro(i, resto).base);
+  return { base, iva: r2(resto - base), total: resto };
+}
+var hastaElEvento = (i, importe2, ya) => {
+  const base = Math.min(importe2, Math.max(0, r2(i.baseImponible - ya.reduce((a, c) => a + c.base, 0))));
+  return { base, iva: r2(importe2 - base), total: importe2 };
+};
+var desglosePendiente = (i) => hastaElEvento(i, r2(pendienteDe(i)), cobrosDeIngreso(i));
+function cobrosDeIngreso(i) {
+  if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") return [];
+  const out = [];
+  const add = (sufijo, { base, iva, total: importe2 }, tipo2, fecha, metodo) => {
+    if (!(importe2 > 4e-3)) return;
+    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r2(importe2), base: r2(base), iva: r2(iva), tipo: tipo2, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
   };
+  const rs = reservasDe(i);
+  if (i.tieneReserva) {
+    add("r1", rs[0], "Reserva", i.fechaCobroReserva, i.metodoPagoReserva);
+    if (i.numeroReservas === 2) add("r2", rs[1], "Segunda reserva", i.fechaCobroReserva2, i.metodoPagoReserva2);
+  }
+  const reservas = totalReservasDe(i);
+  const resto = r2(cobradoDe(i) - reservas);
+  const tipo = i.estadoPago === "pagado" ? reservas > 0 ? "Resto del pago" : "Pago completo" : "Pago parcial";
+  add("pago", desgloseResto(i, resto, rs), tipo, i.fechaPago, i.metodoPago);
+  return out;
 }
-function validarSaldo(e, cuentas, hoy) {
-  if (!cuentas.some((c) => c.id === e.cuentaId)) return "Elige la cuenta.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.fecha)) return "Pon la fecha del saldo.";
-  if (e.fecha > hoy) return "La fecha no puede ser futura.";
-  if (e.importe === void 0 || !Number.isFinite(e.importe)) return "Escribe el importe.";
-  return null;
+function pagosPosibles(i) {
+  const r1 = !!i.tieneReserva && (i.reserva ?? 0) > 0, segunda = i.numeroReservas === 2 && (i.reserva2 ?? 0) > 0;
+  return [...r1 ? [] : ["reserva"], ...r1 && !segunda ? ["reserva2"] : [], "resto"];
 }
-var toDbSaldo = (e) => ({ cuenta_id: e.cuentaId, fecha: e.fecha, importe: r2(e.importe), nota: e.nota.trim() || null });
+function aplicarCobro(i, c) {
+  if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") throw new Error("Este evento est\xE1 cancelado o es un presupuesto: cambia antes su estado.");
+  if (i.estadoPago === "pagado") throw new Error("Este evento ya est\xE1 cobrado del todo.");
+  if (!(c.importe > 0)) throw new Error("El importe tiene que ser mayor que 0.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(c.fecha)) throw new Error("Pon la fecha del cobro.");
+  if (!pagosPosibles(i).includes(c.pago)) throw new Error(c.pago === "reserva2" && !i.tieneReserva ? "Primero apunta la reserva." : "Esa reserva ya est\xE1 apuntada: ed\xEDtala o apunta el resto del pago.");
+  const importe2 = r2(c.importe);
+  const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r2((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe2, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
+  if (ivaPorCobros(i)) {
+    if (c.pago === "resto" && (i.pagosRecibidos ?? 0) > 0 && !!i.restanteIncluyeIva !== !!c.incluyeIva) {
+      throw new Error(`El pago restante ya tiene una parte apuntada ${i.restanteIncluyeIva ? "con" : "sin"} IVA. Ap\xFAntalo igual o c\xE1mbialo en \xABEditar cobros\xBB.`);
+    }
+    Object.assign(patch, totalesEvento({ ...i, ...patch }));
+  }
+  const total = r2(patch.total ?? i.total);
+  let cobrado = r2(cobradoDe({ ...i, ...patch, estadoPago: "parcial" }));
+  if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
+    if (patch.pagosRecibidos !== void 0) patch.pagosRecibidos = r2(patch.pagosRecibidos + total - cobrado);
+    cobrado = total;
+  }
+  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrar\xEDan ${cobrado} \u20AC y el evento es de ${total} \u20AC con IVA. Revisa el importe: se escribe la base, sin IVA.`);
+  return { ...patch, estadoPago: estadoPagoDesdeCobrado(total, cobrado) };
+}
 
 // src/lib/ingresoRentabilidad.ts
 var gastoEventoSinIVA = (g) => g.baseImponible ?? g.importe - (g.importeIVA ?? 0);
@@ -62342,9 +62374,175 @@ function resultadosPorSublinea(ingresos, generales, gastosEvento) {
   });
 }
 
+// src/lib/movimientos.ts
+var r23 = (n) => Math.round(n * 100) / 100 || 0;
+var LABEL_SOCIO = {
+  aportacion_personal: "Aportaci\xF3n de capital",
+  reintegro_aportacion: "Retirada de capital",
+  reparto_beneficio_cobrado: "Reparto de beneficio",
+  adelanto_socio: "Adelanto del socio",
+  devolucion_adelanto: "Devoluci\xF3n de adelanto",
+  beneficio_reinvertido: "Beneficio reinvertido",
+  ajuste: "Ajuste"
+};
+var SIGNO_SOCIO = { aportacion_personal: 1, adelanto_socio: 1, reintegro_aportacion: -1, reparto_beneficio_cobrado: -1, devolucion_adelanto: -1, beneficio_reinvertido: 0, ajuste: 0 };
+function construirMovimientos(o) {
+  const out = [];
+  const ev = new Map(o.ingresos.map((i) => [i.id, i]));
+  for (const i of o.ingresos) {
+    for (const c of cobrosDeIngreso(i)) {
+      const cuentaId = c.tipo === "Reserva" ? i.cuentaReserva : c.tipo === "Segunda reserva" ? i.cuentaReserva2 : i.cuentaPago;
+      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: "Entrada", origen: "cobro", origenId: i.id, concepto: `${c.tipo} \xB7 ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r23(c.importe), pago: c.tipo === "Reserva" ? "reserva" : c.tipo === "Segunda reserva" ? "reserva2" : "resto" });
+    }
+  }
+  for (const g of o.gastosEvento) {
+    if (g.estadoPago !== "pagado") continue;
+    const i = ev.get(g.ingresoId);
+    const base = r23(gastoEventoSinIVA(g)), total = r23(gastoEventoConIVA(g));
+    out.push({ id: `gev:${g.id}`, fecha: g.fecha.slice(0, 10), tipo: "Salida", origen: "gasto_evento", origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : void 0, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base, iva: r23(total - base), total });
+  }
+  for (const g of o.gastos) {
+    if (g.estadoPago !== "pagado") continue;
+    out.push({ id: `gas:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: "Salida", origen: "gasto_general", origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base: r23(g.baseImponible), iva: r23(g.importeIVA), total: r23(g.total) });
+  }
+  const socios = new Map(o.socios.map((s) => [s.id, s.nombre]));
+  const facturas = new Map((o.facturas ?? []).map((f) => [f.id, f]));
+  for (const m of o.movimientosSocios) {
+    const signo = SIGNO_SOCIO[m.tipo] ?? 0;
+    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId || m.formaAportacion === "trabajo" || m.estadoAportacion === "pendiente") continue;
+    const fac = m.facturaId ? facturas.get(m.facturaId) : void 0;
+    const iva = fac && fac.estado !== "anulada" ? r23(fac.importeIVA || 0) : 0;
+    out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? "Entrada" : "Salida", origen: "socio", origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` \xB7 ${m.concepto}` : ""}`, contraparte: fac?.cliente ?? socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r23(m.cantidad), iva, total: r23(m.cantidad + iva) });
+  }
+  for (const e of o.equipo ?? []) {
+    if (!e.enCaja) continue;
+    const n = e.cantidad ?? 1, base = r23(e.baseImponible * n), total = r23(e.total * n);
+    out.push({ id: `inv:${e.id}`, fecha: e.fechaCompra.slice(0, 10), tipo: "Salida", origen: "inversion", origenId: e.id, concepto: n > 1 ? `${e.nombre} (\xD7${n})` : e.nombre, contraparte: e.proveedor, categoria: "Inversi\xF3n", cuentaId: e.cuentaId, metodo: e.formaPago, base, iva: r23(total - base), total });
+  }
+  return out;
+}
+function movimientosMontada(o) {
+  const ingresos = o.ingresos.filter((i) => lineaDeIngreso(i) === "montada_sound" && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto");
+  const ids = new Set(ingresos.map((i) => i.id));
+  const socios = new Set(o.socios.filter((s) => (s.lineaNegocio ?? "montada_sound") === "montada_sound").map((s) => s.id));
+  return construirMovimientos({
+    ingresos,
+    gastos: o.gastos.filter((g) => lineaDeGasto(g) === "montada_sound"),
+    gastosEvento: o.gastosEvento.filter((g) => ids.has(g.ingresoId)),
+    movimientosSocios: o.movimientosSocios.filter((m) => socios.has(m.socioId)),
+    socios: o.socios,
+    facturas: o.facturas,
+    equipo: (o.equipo ?? []).filter((e) => e.area === "montada")
+  });
+}
+function conSaldo(movs, inicio) {
+  const orden = [...movs].sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.tipo === b.tipo ? a.id.localeCompare(b.id) : a.tipo === "Entrada" ? -1 : 1));
+  let saldo = inicio?.importe ?? 0;
+  return orden.map((m) => {
+    if (inicio && m.fecha <= inicio.fecha) return { ...m, saldo: void 0 };
+    saldo = r23(saldo + (m.tipo === "Entrada" ? m.total : -m.total));
+    return { ...m, saldo };
+  });
+}
+var norm2 = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+function filtrarMovimientos(movs, f) {
+  const t = norm2(f.texto).trim();
+  return movs.filter((m) => (!f.desde || m.fecha >= f.desde) && (!f.hasta || m.fecha <= f.hasta) && (!f.tipo || m.tipo === f.tipo) && (!f.cuentaId || (f.cuentaId === "sin" ? !m.cuentaId : m.cuentaId === f.cuentaId)) && (!f.categoria || m.categoria === f.categoria) && (!f.sublinea || m.sublinea === f.sublinea) && (!f.socioId || m.socioId === f.socioId) && (!t || norm2(`${m.concepto} ${m.evento ?? ""} ${m.contraparte ?? ""} ${m.categoria ?? ""}`).includes(t)));
+}
+var totalesMov = (movs) => {
+  const entradas = r23(movs.filter((m) => m.tipo === "Entrada").reduce((a, m) => a + m.total, 0));
+  const salidas = r23(movs.filter((m) => m.tipo === "Salida").reduce((a, m) => a + m.total, 0));
+  return { entradas, salidas, diferencia: r23(entradas - salidas) };
+};
+
+// src/lib/caja.ts
+var r24 = (x) => Math.round((Number(x) || 0) * 100) / 100 || 0;
+var mapCuenta = (r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo === "efectivo" ? "efectivo" : "banco", iban: r.iban ?? void 0, activa: r.activa, orden: r.orden, metodos: Array.isArray(r.metodos) ? r.metodos : [] });
+var mapSaldo = (r) => ({ id: r.id, cuentaId: r.cuenta_id, fecha: r.fecha, importe: r24(r.importe), nota: r.nota ?? void 0, createdBy: r.created_by ?? void 0, createdAt: r.created_at });
+var diasEntre = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+var ordenarSaldos = (xs) => [...xs].sort((a, b) => b.fecha.localeCompare(a.fecha) || b.createdAt.localeCompare(a.createdAt));
+var DIAS_AVISO = 7;
+function estadoCaja(cuentas, saldos, hoy) {
+  const ord = ordenarSaldos(saldos);
+  const filas = cuentas.filter((c) => c.activa).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre)).map((c) => {
+    const ultimo = ord.find((s) => s.cuentaId === c.id);
+    const dias2 = ultimo ? diasEntre(ultimo.fecha, hoy) : null;
+    return { cuenta: c, ultimo, dias: dias2, desactualizada: dias2 === null || dias2 > DIAS_AVISO };
+  });
+  const conSaldo2 = filas.filter((f) => f.ultimo);
+  return {
+    filas,
+    total: r24(conSaldo2.reduce((a, f) => a + f.ultimo.importe, 0)),
+    banco: r24(conSaldo2.filter((f) => f.cuenta.tipo === "banco").reduce((a, f) => a + f.ultimo.importe, 0)),
+    efectivo: r24(conSaldo2.filter((f) => f.cuenta.tipo === "efectivo").reduce((a, f) => a + f.ultimo.importe, 0)),
+    ultimoApunte: conSaldo2.map((f) => f.ultimo.fecha).sort().pop(),
+    avisos: filas.filter((f) => f.desactualizada).map((f) => f.cuenta.nombre)
+  };
+}
+function validarSaldo(e, cuentas, hoy) {
+  if (!cuentas.some((c) => c.id === e.cuentaId)) return "Elige la cuenta.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.fecha)) return "Pon la fecha del saldo.";
+  if (e.fecha > hoy) return "La fecha no puede ser futura.";
+  if (e.importe === void 0 || !Number.isFinite(e.importe)) return "Escribe el importe.";
+  return null;
+}
+var toDbSaldo = (e) => ({ cuenta_id: e.cuentaId, fecha: e.fecha, importe: r24(e.importe), nota: e.nota.trim() || null });
+var CLAVE_CAJA_DESDE = "caja_calculada_desde";
+var DIFERENCIA_AVISO = 50;
+var leerFecha = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+var cuentaDeMovimiento = (m, cuentas) => m.cuentaId && cuentas.some((c) => c.id === m.cuentaId) ? m.cuentaId : m.metodo ? cuentas.find((c) => c.activa && c.metodos.includes(m.metodo))?.id : void 0;
+var efecto = (m) => m.tipo === "Entrada" ? m.total : -m.total;
+var suma = (ms) => r24(ms.reduce((a, m) => a + efecto(m), 0));
+function cajaCalculada(cuentas, saldos, movs, hoy, desde) {
+  if (!desde) {
+    const e = estadoCaja(cuentas, saldos, hoy);
+    return {
+      ...e,
+      activa: false,
+      desde: null,
+      sinCuenta: [],
+      descuadres: [],
+      filas: e.filas.map((f) => ({ ...f, calculado: f.ultimo?.importe ?? null, movimientos: [], descuadre: null, descuadrada: false, propios: [] }))
+    };
+  }
+  const ord = ordenarSaldos(saldos.filter((s) => s.fecha >= desde));
+  const vivos = movs.filter((m) => m.fecha > desde && m.fecha <= hoy).map((m) => ({ m, cuentaId: cuentaDeMovimiento(m, cuentas) }));
+  const filas = cuentas.filter((c) => c.activa).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre)).map((c) => {
+    const aps = ord.filter((s) => s.cuentaId === c.id), ultimo = aps[0], previo = aps[1];
+    const propios = vivos.filter((x) => x.cuentaId === c.id).map((x) => x.m);
+    const movimientos = ultimo ? propios.filter((m) => m.fecha > ultimo.fecha) : [];
+    const descuadre = ultimo && previo ? r24(ultimo.importe - (previo.importe + suma(propios.filter((m) => m.fecha > previo.fecha && m.fecha <= ultimo.fecha)))) : null;
+    const dias2 = ultimo ? diasEntre(ultimo.fecha, hoy) : null;
+    return {
+      cuenta: c,
+      ultimo,
+      dias: dias2,
+      desactualizada: dias2 === null || dias2 > DIAS_AVISO,
+      calculado: ultimo ? r24(ultimo.importe + suma(movimientos)) : null,
+      movimientos,
+      descuadre,
+      descuadrada: descuadre !== null && Math.abs(descuadre) > DIFERENCIA_AVISO,
+      propios
+    };
+  });
+  const con = filas.filter((f) => f.calculado !== null), tot = (fs) => r24(fs.reduce((a, f) => a + f.calculado, 0));
+  return {
+    activa: true,
+    desde,
+    filas,
+    total: tot(con),
+    banco: tot(con.filter((f) => f.cuenta.tipo === "banco")),
+    efectivo: tot(con.filter((f) => f.cuenta.tipo === "efectivo")),
+    ultimoApunte: con.map((f) => f.ultimo.fecha).sort().pop(),
+    avisos: filas.filter((f) => f.desactualizada).map((f) => f.cuenta.nombre),
+    descuadres: filas.filter((f) => f.descuadrada).map((f) => f.cuenta.nombre),
+    sinCuenta: vivos.filter((x) => !x.cuentaId).map((x) => x.m).sort((a, b) => b.fecha.localeCompare(a.fecha))
+  };
+}
+
 // src/lib/repartoTrimestre.ts
 var mapPorcentaje = (r) => ({ sublinea: r.sublinea, socioId: r.socio_id, porcentaje: Number(r.porcentaje) || 0, desde: r.desde });
-var r23 = (n) => Math.round(n * 100) / 100 || 0;
+var r25 = (n) => Math.round(n * 100) / 100 || 0;
 var trimestre = (year, q) => {
   const m0 = (q - 1) * 3 + 1, m1 = m0 + 2;
   const fin = new Date(Date.UTC(year, m1, 0)).getUTCDate();
@@ -62371,7 +62569,7 @@ function asignacionesDe(m, todas) {
   if (propias.length) return propias;
   const e = m.concepto?.trim().match(ETIQUETA);
   const t = e ? { year: +e[2], q: +e[1] } : trimestreDe(m.fecha);
-  return [{ movimientoId: m.id, anio: t.year, trimestre: t.q, sublinea: null, importe: r23(m.cantidad) }];
+  return [{ movimientoId: m.id, anio: t.year, trimestre: t.q, sublinea: null, importe: r25(m.cantidad) }];
 }
 var ceroSub = () => Object.fromEntries(SUBLINEAS.map((s) => [s.id, 0]));
 var ceroRet = () => ({ ...ceroSub(), sin: 0 });
@@ -62385,8 +62583,8 @@ function beneficioTrimestre(o, year, q) {
   const ing = o.ingresos.filter((i) => en(i.fechaEvento) && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto");
   const ids = new Set(ing.map((i) => i.id));
   const reales = resultadosPorSublinea(ing, o.generales.filter((g) => en(g.fecha)), o.gastosEvento.filter((g) => ids.has(g.ingresoId)));
-  const sublineas = REPARTO_SOLO_AUDIOVISUAL ? reales.map((x) => x.id === "principal" ? { ...x, beneficio: r23(reales.reduce((n, y) => n + y.beneficio, 0)) } : { ...x, beneficio: 0 }) : reales;
-  return { t, sublineas, beneficio: r23(sublineas.reduce((a, x) => a + x.beneficio, 0)) };
+  const sublineas = REPARTO_SOLO_AUDIOVISUAL ? reales.map((x) => x.id === "principal" ? { ...x, beneficio: r25(reales.reduce((n, y) => n + y.beneficio, 0)) } : { ...x, beneficio: 0 }) : reales;
+  return { t, sublineas, beneficio: r25(sublineas.reduce((a, x) => a + x.beneficio, 0)) };
 }
 function trasDeuda(o, q, beneficio) {
   if (o.deuda === void 0 || o.year < ANIO_SIN_REPARTO) return { repartible: beneficio, deudaRestante: null };
@@ -62394,7 +62592,7 @@ function trasDeuda(o, q, beneficio) {
   let antes = 0;
   for (let y = ANIO_SIN_REPARTO + 1; y <= o.year; y++) for (const n of [1, 2, 3, 4]) if (y < o.year || n < q) antes += beneficioTrimestre(o, y, n).beneficio;
   const despues = antes + beneficio, sobra = (b) => Math.max(0, b - o.deuda);
-  return { repartible: r23(sobra(despues) - sobra(antes)), deudaRestante: r23(Math.max(0, o.deuda - despues)) };
+  return { repartible: r25(sobra(despues) - sobra(antes)), deudaRestante: r25(Math.max(0, o.deuda - despues)) };
 }
 function baseTrimestre(o, q) {
   const { t, sublineas, beneficio } = beneficioTrimestre(o, o.year, q);
@@ -62405,11 +62603,11 @@ function baseTrimestre(o, q) {
   const filas = o.socios.filter((s) => s.activo !== false).map((s) => {
     const porSublinea = Object.fromEntries(SUBLINEAS.map((sl) => [sl.id, sublineas.find((x) => x.id === sl.id).beneficio * parte * (pct[sl.id].get(s.id) ?? 0) / 100]));
     const retiradoPorSublinea = ceroRet();
-    for (const a of asign) if (a.socioId === s.id) retiradoPorSublinea[a.sublinea ?? "sin"] = r23(retiradoPorSublinea[a.sublinea ?? "sin"] + a.importe);
+    for (const a of asign) if (a.socioId === s.id) retiradoPorSublinea[a.sublinea ?? "sin"] = r25(retiradoPorSublinea[a.sublinea ?? "sin"] + a.importe);
     const bruto = Object.values(porSublinea).reduce((a, b) => a + b, 0);
-    return { socio: s, porSublinea, bruto, corresponde: r23(bruto), retiradoPorSublinea, retirado: r23(Object.values(retiradoPorSublinea).reduce((a, b) => a + b, 0)), tienePct: SUBLINEAS.some((sl) => pct[sl.id].has(s.id)) };
+    return { socio: s, porSublinea, bruto, corresponde: r25(bruto), retiradoPorSublinea, retirado: r25(Object.values(retiradoPorSublinea).reduce((a, b) => a + b, 0)), tienePct: SUBLINEAS.some((sl) => pct[sl.id].has(s.id)) };
   });
-  return { ...t, q, sublineas, pct, filas, beneficio, repartible, aDeuda: r23(beneficio - repartible), deudaRestante };
+  return { ...t, q, sublineas, pct, filas, beneficio, repartible, aDeuda: r25(beneficio - repartible), deudaRestante };
 }
 var sinReparto = (o) => o.deuda !== void 0 && o.year === ANIO_SIN_REPARTO;
 function calcularReparto(opts) {
@@ -62421,17 +62619,17 @@ function calcularReparto(opts) {
     return acc + (f ? f.bruto - f.retirado : 0);
   }, 0);
   const filas = b.filas.map(({ tienePct: _t, bruto, ...f }) => {
-    const ab = cerrado ? 0 : arrastreBruto(f.socio.id), arrastre = r23(ab), acumulado = cerrado ? 0 : r23(bruto - f.retirado + ab);
+    const ab = cerrado ? 0 : arrastreBruto(f.socio.id), arrastre = r25(ab), acumulado = cerrado ? 0 : r25(bruto - f.retirado + ab);
     return { ...f, arrastre, acumulado, pendiente: Math.max(0, acumulado) };
   }).filter((f) => f.corresponde !== 0 || f.retirado !== 0 || f.arrastre !== 0 || b.filas.find((x) => x.socio.id === f.socio.id)?.tienePct);
-  const pendienteTotal = r23(filas.reduce((a, f) => a + f.pendiente, 0));
-  const maximo = opts.saldoCaja === null ? 0 : r23(Math.max(0, opts.saldoCaja - opts.colchon));
-  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r23([...b.pct[s.id].values()].reduce((a, x) => a + x, 0))]));
+  const pendienteTotal = r25(filas.reduce((a, f) => a + f.pendiente, 0));
+  const maximo = opts.saldoCaja === null ? 0 : r25(Math.max(0, opts.saldoCaja - opts.colchon));
+  const sumaPct = Object.fromEntries(SUBLINEAS.map((s) => [s.id, r25([...b.pct[s.id].values()].reduce((a, x) => a + x, 0))]));
   return { inicio: b.inicio, fin: b.fin, etiqueta: b.etiqueta, q: b.q, sublineas: b.sublineas, beneficio: b.beneficio, repartible: b.repartible, aDeuda: b.aDeuda, deudaRestante: b.deudaRestante, sinReparto: cerrado, filas, pendienteTotal, maximo, cabe: pendienteTotal <= maximo, sumaPct, conceptoReparto: conceptoReparto(b.etiqueta) };
 }
 
 // server/mcp/datos.ts
-var r24 = (n) => Math.round((Number(n) || 0) * 100) / 100 || 0;
+var r26 = (n) => Math.round((Number(n) || 0) * 100) / 100 || 0;
 var hoyISO = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 var Datos = class {
   constructor(acceso) {
@@ -62461,6 +62659,13 @@ var Datos = class {
   asignaciones = () => this.una("asignaciones", async () => (await this.acceso.leer("reparto_asignaciones", "movimiento_id,anio,trimestre,sublinea,importe")).map(mapAsignacion));
   colchon = () => this.una("colchon", async () => Number((await this.acceso.leer("ajustes_linea", "valor", { clave: "colchon_caja" }))[0]?.valor ?? 5e3) || 5e3);
   deuda = () => this.una("deuda", async () => leerDeuda((await this.acceso.leer("ajustes_linea", "valor", { clave: CLAVE_DEUDA }))[0]?.valor));
+  cajaDesde = () => this.una("cajaDesde", async () => leerFecha((await this.acceso.leer("ajustes_linea", "valor", { clave: CLAVE_CAJA_DESDE }))[0]?.valor));
+  /** Caja calculada (la misma que la app): último saldo real + cobros − pagos posteriores. */
+  async caja(hoy) {
+    const [cuentas, saldos, desde, ingresos, gastos, gastosEvento, movimientosSocios, socios, facturas, equipo] = await Promise.all([this.cuentas(), this.saldos(), this.cajaDesde(), this.ingresos(), this.gastos(), this.gastosEvento(), this.movimientos(), this.socios(), this.facturas(), this.equipo()]);
+    const est = cajaCalculada(cuentas, saldos, movimientosMontada({ ingresos, gastos, gastosEvento, movimientosSocios, socios, facturas, equipo }), hoy, desde);
+    return { est, saldoCaja: est.filas.some((f) => f.calculado !== null) ? est.total : null };
+  }
   enlaces = () => this.una("enlaces", async () => this.acceso.leer("factura_eventos", "factura_id,ingreso_id"));
   equipo = () => this.una("equipo", async () => (await this.acceso.leer("equipo")).map((r) => mapEquipo(r)).filter((e) => e.area === "montada"));
   leads = () => this.una("leads", async () => (await this.acceso.leer("sound_leads", "*", { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? "", canal: l.canal ?? "" })));
@@ -62486,9 +62691,9 @@ function paginar(xs, limit = 50, cursor) {
   return { total: xs.length, items, next_cursor: sig };
 }
 var enRango = (fecha, desde, hasta) => !!fecha && (!desde || fecha.slice(0, 10) >= desde) && (!hasta || fecha.slice(0, 10) <= hasta);
-var norm2 = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-var contiene = (texto, q) => !q || norm2(texto).includes(norm2(q).trim());
-var importe = (base, iva, total) => ({ base: r24(base), iva: r24(iva), total: r24(total ?? base + iva) });
+var norm3 = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+var contiene = (texto, q) => !q || norm3(texto).includes(norm3(q).trim());
+var importe = (base, iva, total) => ({ base: r26(base), iva: r26(iva), total: r26(total ?? base + iva) });
 async function escribir(ctx, herramienta, o, plan, aplicar) {
   if (o.dry_run) return ok({ dry_run: true, haria: { herramienta, entidad: plan.entidad, id: plan.entidadId ?? null, antes: plan.antes ?? null, despues: plan.despues }, aviso: "No se ha guardado nada." });
   const clave = o.idempotency_key?.trim();
@@ -62502,127 +62707,6 @@ async function escribir(ctx, herramienta, o, plan, aplicar) {
   if (!apuntado) return ok({ ...resultado, aviso_historial: "El cambio S\xCD se ha guardado, pero no se pudo apuntar en el Historial. No lo repitas." });
   return ok(resultado);
 }
-
-// src/lib/cobros.ts
-var r25 = (n) => Math.round(n * 100) / 100;
-function desgloseResto(i, resto, rs) {
-  if (i.estadoPago === "pagado") return hastaElEvento(i, resto, rs);
-  if (i.restanteIncluyeIva === false) return { ...desgloseCobro(i, resto, false) };
-  const base = ivaPorCobros(i) && i.restanteIncluyeIva ? r25(resto / (1 + tasaCobro(i) / 100)) : r25(desgloseCobro(i, resto).base);
-  return { base, iva: r25(resto - base), total: resto };
-}
-var hastaElEvento = (i, importe2, ya) => {
-  const base = Math.min(importe2, Math.max(0, r25(i.baseImponible - ya.reduce((a, c) => a + c.base, 0))));
-  return { base, iva: r25(importe2 - base), total: importe2 };
-};
-var desglosePendiente = (i) => hastaElEvento(i, r25(pendienteDe(i)), cobrosDeIngreso(i));
-function cobrosDeIngreso(i) {
-  if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") return [];
-  const out = [];
-  const add = (sufijo, { base, iva, total: importe2 }, tipo2, fecha, metodo) => {
-    if (!(importe2 > 4e-3)) return;
-    out.push({ id: `${i.id}:${sufijo}`, ingreso: i, importe: r25(importe2), base: r25(base), iva: r25(iva), tipo: tipo2, fecha: fecha || i.fechaEvento, metodo, sinFecha: !fecha });
-  };
-  const rs = reservasDe(i);
-  if (i.tieneReserva) {
-    add("r1", rs[0], "Reserva", i.fechaCobroReserva, i.metodoPagoReserva);
-    if (i.numeroReservas === 2) add("r2", rs[1], "Segunda reserva", i.fechaCobroReserva2, i.metodoPagoReserva2);
-  }
-  const reservas = totalReservasDe(i);
-  const resto = r25(cobradoDe(i) - reservas);
-  const tipo = i.estadoPago === "pagado" ? reservas > 0 ? "Resto del pago" : "Pago completo" : "Pago parcial";
-  add("pago", desgloseResto(i, resto, rs), tipo, i.fechaPago, i.metodoPago);
-  return out;
-}
-function pagosPosibles(i) {
-  const r1 = !!i.tieneReserva && (i.reserva ?? 0) > 0, segunda = i.numeroReservas === 2 && (i.reserva2 ?? 0) > 0;
-  return [...r1 ? [] : ["reserva"], ...r1 && !segunda ? ["reserva2"] : [], "resto"];
-}
-function aplicarCobro(i, c) {
-  if (i.estadoPago === "cancelado" || i.estadoPago === "presupuesto") throw new Error("Este evento est\xE1 cancelado o es un presupuesto: cambia antes su estado.");
-  if (i.estadoPago === "pagado") throw new Error("Este evento ya est\xE1 cobrado del todo.");
-  if (!(c.importe > 0)) throw new Error("El importe tiene que ser mayor que 0.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(c.fecha)) throw new Error("Pon la fecha del cobro.");
-  if (!pagosPosibles(i).includes(c.pago)) throw new Error(c.pago === "reserva2" && !i.tieneReserva ? "Primero apunta la reserva." : "Esa reserva ya est\xE1 apuntada: ed\xEDtala o apunta el resto del pago.");
-  const importe2 = r25(c.importe);
-  const patch = c.pago === "reserva" ? { tieneReserva: true, numeroReservas: i.numeroReservas ?? 1, reserva: importe2, fechaCobroReserva: c.fecha, metodoPagoReserva: c.metodo, reservaIncluyeIva: c.incluyeIva, cuentaReserva: c.cuenta } : c.pago === "reserva2" ? { numeroReservas: 2, reserva2: importe2, fechaCobroReserva2: c.fecha, metodoPagoReserva2: c.metodo, reserva2IncluyeIva: c.incluyeIva, cuentaReserva2: c.cuenta } : { pagosRecibidos: r25((i.pagosRecibidos ?? 0) + desgloseCobro(i, importe2, c.incluyeIva).total), fechaPago: c.fecha, metodoPago: c.metodo ?? i.metodoPago, restanteIncluyeIva: c.incluyeIva, cuentaPago: c.cuenta ?? i.cuentaPago };
-  if (ivaPorCobros(i)) {
-    if (c.pago === "resto" && (i.pagosRecibidos ?? 0) > 0 && !!i.restanteIncluyeIva !== !!c.incluyeIva) {
-      throw new Error(`El pago restante ya tiene una parte apuntada ${i.restanteIncluyeIva ? "con" : "sin"} IVA. Ap\xFAntalo igual o c\xE1mbialo en \xABEditar cobros\xBB.`);
-    }
-    Object.assign(patch, totalesEvento({ ...i, ...patch }));
-  }
-  const total = r25(patch.total ?? i.total);
-  let cobrado = r25(cobradoDe({ ...i, ...patch, estadoPago: "parcial" }));
-  if (cobrado !== total && Math.abs(cobrado - total) < 0.015) {
-    if (patch.pagosRecibidos !== void 0) patch.pagosRecibidos = r25(patch.pagosRecibidos + total - cobrado);
-    cobrado = total;
-  }
-  if (cobrado > total + 0.01) throw new Error(`Con este cobro se cobrar\xEDan ${cobrado} \u20AC y el evento es de ${total} \u20AC con IVA. Revisa el importe: se escribe la base, sin IVA.`);
-  return { ...patch, estadoPago: estadoPagoDesdeCobrado(total, cobrado) };
-}
-
-// src/lib/movimientos.ts
-var r26 = (n) => Math.round(n * 100) / 100 || 0;
-var LABEL_SOCIO = {
-  aportacion_personal: "Aportaci\xF3n de capital",
-  reintegro_aportacion: "Retirada de capital",
-  reparto_beneficio_cobrado: "Reparto de beneficio",
-  adelanto_socio: "Adelanto del socio",
-  devolucion_adelanto: "Devoluci\xF3n de adelanto",
-  beneficio_reinvertido: "Beneficio reinvertido",
-  ajuste: "Ajuste"
-};
-var SIGNO_SOCIO = { aportacion_personal: 1, adelanto_socio: 1, reintegro_aportacion: -1, reparto_beneficio_cobrado: -1, devolucion_adelanto: -1, beneficio_reinvertido: 0, ajuste: 0 };
-function construirMovimientos(o) {
-  const out = [];
-  const ev = new Map(o.ingresos.map((i) => [i.id, i]));
-  for (const i of o.ingresos) {
-    for (const c of cobrosDeIngreso(i)) {
-      const cuentaId = c.tipo === "Reserva" ? i.cuentaReserva : c.tipo === "Segunda reserva" ? i.cuentaReserva2 : i.cuentaPago;
-      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: "Entrada", origen: "cobro", origenId: i.id, concepto: `${c.tipo} \xB7 ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r26(c.importe) });
-    }
-  }
-  for (const g of o.gastosEvento) {
-    if (g.estadoPago !== "pagado") continue;
-    const i = ev.get(g.ingresoId);
-    const base = r26(gastoEventoSinIVA(g)), total = r26(gastoEventoConIVA(g));
-    out.push({ id: `gev:${g.id}`, fecha: g.fecha.slice(0, 10), tipo: "Salida", origen: "gasto_evento", origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : void 0, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base, iva: r26(total - base), total });
-  }
-  for (const g of o.gastos) {
-    if (g.estadoPago !== "pagado") continue;
-    out.push({ id: `gas:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: "Salida", origen: "gasto_general", origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base: r26(g.baseImponible), iva: r26(g.importeIVA), total: r26(g.total) });
-  }
-  const socios = new Map(o.socios.map((s) => [s.id, s.nombre]));
-  const facturas = new Map((o.facturas ?? []).map((f) => [f.id, f]));
-  for (const m of o.movimientosSocios) {
-    const signo = SIGNO_SOCIO[m.tipo] ?? 0;
-    if (!signo || !(m.cantidad > 0) || m.sinEfectoCaja || m.ingresoId || m.formaAportacion === "trabajo" || m.estadoAportacion === "pendiente") continue;
-    const fac = m.facturaId ? facturas.get(m.facturaId) : void 0;
-    const iva = fac && fac.estado !== "anulada" ? r26(fac.importeIVA || 0) : 0;
-    out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? "Entrada" : "Salida", origen: "socio", origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` \xB7 ${m.concepto}` : ""}`, contraparte: fac?.cliente ?? socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r26(m.cantidad), iva, total: r26(m.cantidad + iva) });
-  }
-  return out;
-}
-function conSaldo(movs, inicio) {
-  const orden = [...movs].sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.tipo === b.tipo ? a.id.localeCompare(b.id) : a.tipo === "Entrada" ? -1 : 1));
-  let saldo = inicio?.importe ?? 0;
-  return orden.map((m) => {
-    if (inicio && m.fecha <= inicio.fecha) return { ...m, saldo: void 0 };
-    saldo = r26(saldo + (m.tipo === "Entrada" ? m.total : -m.total));
-    return { ...m, saldo };
-  });
-}
-var norm3 = (s) => (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-function filtrarMovimientos(movs, f) {
-  const t = norm3(f.texto).trim();
-  return movs.filter((m) => (!f.desde || m.fecha >= f.desde) && (!f.hasta || m.fecha <= f.hasta) && (!f.tipo || m.tipo === f.tipo) && (!f.cuentaId || (f.cuentaId === "sin" ? !m.cuentaId : m.cuentaId === f.cuentaId)) && (!f.categoria || m.categoria === f.categoria) && (!f.sublinea || m.sublinea === f.sublinea) && (!f.socioId || m.socioId === f.socioId) && (!t || norm3(`${m.concepto} ${m.evento ?? ""} ${m.contraparte ?? ""} ${m.categoria ?? ""}`).includes(t)));
-}
-var totalesMov = (movs) => {
-  const entradas = r26(movs.filter((m) => m.tipo === "Entrada").reduce((a, m) => a + m.total, 0));
-  const salidas = r26(movs.filter((m) => m.tipo === "Salida").reduce((a, m) => a + m.total, 0));
-  return { entradas, salidas, diferencia: r26(entradas - salidas) };
-};
 
 // src/lib/cierreEvento.ts
 var eur = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "EUR", useGrouping: "always" });
@@ -62850,7 +62934,8 @@ function soundResultsDeSublinea(ingresos, gastos, eventos, year, sub, cap = {}) 
 }
 var facturaFiscal = (f) => f.tipo === "emitida" && f.estado !== "borrador" && f.estado !== "anulada" && lineaDeFactura(f) === "montada_sound";
 var gastoSinDesglose = (g) => g.baseImponible == null && g.importeIVA == null && !g.sinIva;
-function soundTrimestres(ingresos, gastos, eventos, facturas, year, cap = {}) {
+var ivaInversion = (e) => Math.round((e.importeIVA || 0) * (e.cantidad ?? 1) * 100) / 100;
+function soundTrimestres(ingresos, gastos, eventos, facturas, year, cap = {}, equipo = []) {
   const all = sinCapital(ingresos.filter((i) => lineaDeIngreso(i) === "montada_sound" && i.estadoPago !== "cancelado" && i.estadoPago !== "presupuesto"), cap.movimientos ?? []);
   const ids = new Set(all.map((i) => i.id));
   const general = gastos.filter((g) => lineaDeGasto(g) === "montada_sound");
@@ -62864,8 +62949,9 @@ function soundTrimestres(ingresos, gastos, eventos, facturas, year, cap = {}) {
     const gastosSinIva = r29(gen.reduce((n, g) => n + g.baseImponible, 0) + ev.reduce((n, g) => n + gastoEventoSinIVA(g), 0));
     const facs = facturas.filter((f) => facturaFiscal(f) && en(f.fecha));
     const repercutido = r29(facs.reduce((n, f) => n + (f.importeIVA || 0), 0));
-    const soportado = r29(gen.filter((g) => g.deducible !== false).reduce((n, g) => n + (g.importeIVA || 0), 0) + evFecha.filter((g) => !g.sinIva).reduce((n, g) => n + (g.importeIVA ?? 0), 0));
-    return { q, etiqueta: t.etiqueta, inicio: t.inicio, fin: t.fin, ingresosSinIva, gastosSinIva, resultado: r29(ingresosSinIva - gastosSinIva), facturas: facs.length, repercutido, soportado, aPagar: r29(repercutido - soportado), sinDesglose: ev.filter(gastoSinDesglose) };
+    const inv = equipo.filter((e) => e.iva303 && e.area === "montada" && en(e.fechaCompra));
+    const soportado = r29(inv.reduce((n, e) => n + ivaInversion(e), 0) + gen.filter((g) => g.deducible !== false).reduce((n, g) => n + (g.importeIVA || 0), 0) + evFecha.filter((g) => !g.sinIva).reduce((n, g) => n + (g.importeIVA ?? 0), 0));
+    return { q, etiqueta: t.etiqueta, inicio: t.inicio, fin: t.fin, ingresosSinIva, gastosSinIva, resultado: r29(ingresosSinIva - gastosSinIva), facturas: facs.length, repercutido, soportado, aPagar: r29(repercutido - soportado), ivaInversiones: r29(inv.reduce((n, e) => n + ivaInversion(e), 0)), sinDesglose: ev.filter(gastoSinDesglose) };
   });
 }
 
@@ -62909,8 +62995,8 @@ var eventoResumen = (i) => ({
   sublinea: labelSublinea(sublineaDeIngreso(i)),
   iva_pct: i.porcentajeIVA,
   ...importe(i.baseImponible, i.importeIVA, i.total),
-  cobrado: r24(cobradoDe(i)),
-  pendiente: r24(pendienteDe(i)),
+  cobrado: r26(cobradoDe(i)),
+  pendiente: r26(pendienteDe(i)),
   estado_pago: i.estadoPago,
   estado_cierre: i.estadoCierre ?? "abierto",
   responsable_socio_id: i.responsableSocioId ?? null
@@ -62953,9 +63039,9 @@ async function panel(ctx, d) {
   const hoy = ctx.hoy;
   const ingresos = await eventosNegocio(d);
   const ids = new Set(ingresos.map((i) => i.id));
-  const [generales, gEv, cuentas, saldos, porcentajes, colchon, socios, movs] = await Promise.all([d.gastos(), d.gastosEvento(), d.cuentas(), d.saldos(), d.porcentajes(), d.colchon(), d.socios(), d.movimientos()]);
+  const [generales, gEv, porcentajes, colchon, socios, movs, cajaD] = await Promise.all([d.gastos(), d.gastosEvento(), d.porcentajes(), d.colchon(), d.socios(), d.movimientos(), d.caja(hoy)]);
   const gastosEvento = gEv.filter((g) => ids.has(g.ingresoId));
-  const caja = estadoCaja(cuentas, saldos, hoy);
+  const caja = cajaD.est;
   let vencido = 0, futuro = 0;
   for (const i of ingresos) {
     const p = pendienteDe(i);
@@ -62975,14 +63061,14 @@ async function panel(ctx, d) {
   const fin12 = /* @__PURE__ */ new Date(`${hoy}T12:00:00Z`);
   fin12.setUTCMonth(fin12.getUTCMonth() + 12);
   const cartera = ingresos.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= fin12.toISOString().slice(0, 10));
-  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), deuda: await d.deuda(), saldoCaja: saldos.length ? caja.total : null });
+  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), deuda: await d.deuda(), saldoCaja: cajaD.saldoCaja });
   return {
     fecha: hoy,
-    banco: { total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
-    por_cobrar: { vencido: r24(vencido), futuro: r24(futuro), total: r24(vencido + futuro) },
-    por_pagar: r24(porPagar),
-    beneficio_sin_iva: { trimestre: tq.etiqueta, trimestre_total: r24(bt.reduce((a, s) => a + s.beneficio, 0)), anio: t.year, anio_total: r24(ba.reduce((a, s) => a + s.beneficio, 0)), por_sublinea_trimestre: bt.map((s) => ({ sublinea: s.label, beneficio: s.beneficio })) },
-    cartera_12_meses: { eventos: cartera.length, base: r24(cartera.reduce((a, i) => a + i.baseImponible, 0)) },
+    banco: { calculada: caja.activa, total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, movimientos_sin_cuenta: caja.sinCuenta.length, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.calculado, saldo_real: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
+    por_cobrar: { vencido: r26(vencido), futuro: r26(futuro), total: r26(vencido + futuro) },
+    por_pagar: r26(porPagar),
+    beneficio_sin_iva: { trimestre: tq.etiqueta, trimestre_total: r26(bt.reduce((a, s) => a + s.beneficio, 0)), anio: t.year, anio_total: r26(ba.reduce((a, s) => a + s.beneficio, 0)), por_sublinea_trimestre: bt.map((s) => ({ sublinea: s.label, beneficio: s.beneficio })) },
+    cartera_12_meses: { eventos: cartera.length, base: r26(cartera.reduce((a, i) => a + i.baseImponible, 0)) },
     reparto_pendiente: { trimestre: tq.etiqueta, hay_reparto: !reparto.sinReparto, beneficio_para_la_deuda: reparto.aDeuda, maximo_repartible: reparto.maximo, colchon, por_socio: reparto.filas.map((f) => ({ socio: f.socio.nombre, le_toca: f.corresponde, retirado: f.retirado, pendiente: f.pendiente })) }
   };
 }
@@ -63052,7 +63138,7 @@ function registrarLectura(server, ctx) {
     const [ingresos, gastos, gEv, movs, socios, cuentas, saldos, facturas] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.movimientos(), d.socios(), d.cuentas(), d.saldos(), d.facturas()]);
     const cap = ingresosDeCapital(movs);
     const primera = [...saldos].sort((x, y) => x.fecha.localeCompare(y.fecha))[0]?.fecha;
-    const inicio = primera ? { fecha: primera, importe: r24(saldos.filter((s) => s.fecha === primera).reduce((x, s) => x + s.importe, 0)) } : void 0;
+    const inicio = primera ? { fecha: primera, importe: r26(saldos.filter((s) => s.fecha === primera).reduce((x, s) => x + s.importe, 0)) } : void 0;
     const todos = conSaldo(construirMovimientos({ ingresos: ingresos.filter(activo2), gastos, gastosEvento: gEv, movimientosSocios: movs, socios, facturas }), inicio).map((m) => m.origen === "cobro" && cap.has(m.origenId) ? { ...m, categoria: "Aportaci\xF3n de capital" } : m);
     const cuentaId = a.cuenta ? cuentas.find((x) => x.id === a.cuenta || x.nombre.toLowerCase() === String(a.cuenta).toLowerCase())?.id ?? "__no__" : void 0;
     const socioId = a.socio ? socios.find((s) => s.id === a.socio || s.nombre.toLowerCase() === String(a.socio).toLowerCase())?.id ?? "__no__" : void 0;
@@ -63085,7 +63171,7 @@ function registrarLectura(server, ctx) {
       const [gEv, fs, contratos, presupuestos] = await Promise.all([d.gastosEvento(), d.facturasDe(i.id, false), d.contratos(), d.presupuestos()]);
       const gastos = gEv.filter((g) => g.ingresoId === i.id);
       const fiscales = fs.filter((f) => f.tipo === "emitida" && f.estado !== "borrador" && f.estado !== "anulada");
-      const facturado = r24(fiscales.reduce((s, f) => s + (f.baseImponible || 0), 0));
+      const facturado = r26(fiscales.reduce((s, f) => s + (f.baseImponible || 0), 0));
       const cli = (i.cliente ?? "").toLowerCase().trim();
       return ok({
         ...eventoResumen(i),
@@ -63096,7 +63182,7 @@ function registrarLectura(server, ctx) {
         gastos: gastos.map(gastoEventoOut),
         facturas: fs.map((f) => ({ id: f.id, numero: f.numero || null, estado: f.estado, fecha: f.fecha, ...importe(f.baseImponible, f.importeIVA, f.total) })),
         facturado_sin_iva: facturado,
-        diferencia_facturado_menos_evento: r24(facturado - i.baseImponible),
+        diferencia_facturado_menos_evento: r26(facturado - i.baseImponible),
         contratos: contratos.filter((k) => String(k.contenido?.cliente ?? "").toLowerCase().trim() === cli && cli).map((k) => ({ id: k.id, titulo: k.titulo, tipo: k.tipo })),
         presupuestos: presupuestos.filter((p) => String(p.contenido?.cliente ?? "").toLowerCase().trim() === cli && cli).map((p) => ({ id: p.id, numero: p.numero })),
         falta_para_cerrar: faltasDetalladas(i, gEv, fiscales.length).map((f) => f.texto)
@@ -63112,7 +63198,7 @@ function registrarLectura(server, ctx) {
         const p = desglosePendiente(i);
         return { evento_id: i.id, fecha: i.fechaEvento.slice(0, 10), concepto: i.concepto, cliente: i.cliente, pendiente: importe(p.base, p.iva, p.total), dias_desde_evento: diasEntre(i.fechaEvento.slice(0, 10), c.hoy), vencido: i.fechaEvento.slice(0, 10) < c.hoy };
       });
-      return ok({ total_pendiente: r24(xs.reduce((s, x) => s + x.pendiente.total, 0)), ...paginar(xs, a.limit, a.cursor) });
+      return ok({ total_pendiente: r26(xs.reduce((s, x) => s + x.pendiente.total, 0)), ...paginar(xs, a.limit, a.cursor) });
     }
   );
   reg(
@@ -63122,7 +63208,7 @@ function registrarLectura(server, ctx) {
     async (a, _c, d) => {
       const [g, ge] = await Promise.all([d.gastos(), d.gastosEvento()]);
       const xs = [...g.filter((x) => x.estadoPago === "pendiente").map(gastoGeneralOut), ...ge.filter((x) => x.estadoPago === "pendiente").map(gastoEventoOut)].sort((x, y) => x.fecha.localeCompare(y.fecha));
-      return ok({ importe_total: r24(xs.reduce((s, x) => s + x.total, 0)), ...paginar(xs, a.limit, a.cursor) });
+      return ok({ importe_total: r26(xs.reduce((s, x) => s + x.total, 0)), ...paginar(xs, a.limit, a.cursor) });
     }
   );
   reg("list_expenses", "Gastos de evento o generales con base, IVA, total, estado de pago, socio (si es un pago a un socio por trabajar) y cuenta.", {
@@ -63206,9 +63292,18 @@ function registrarLectura(server, ctx) {
     const g = (x) => ({ clave: x.clave, leads: x.total, convertidos: x.convertidos, perdidos: x.perdidos, pendientes: x.pendientes, conversion_pct: x.conversion, importe_ganado: x.importe, importe_medio: x.importeMedio, primera_respuesta_horas: x.respuestaHoras });
     return ok({ total: g(m.total), por_canal: m.canales.map(g), por_servicio: m.servicios.map(g), quien_cierra: m.personas.map(g), por_tiempo_de_respuesta: m.porRespuesta.map(g), quien_recomienda: m.recomendadores.map(g), leads_por_canal_y_mes: m.canalPorMes, motivos_de_perdida: m.motivos, presupuesto_medio: m.presupuestoMedio });
   });
-  reg("get_cash", "Caja: \xFAltimo saldo de cada cuenta, total y fecha del \xFAltimo apunte. Avisa de las cuentas sin actualizar en m\xE1s de 7 d\xEDas.", {}, async (_a3, c, d) => {
-    const e = estadoCaja(await d.cuentas(), await d.saldos(), c.hoy);
-    return ok({ total: e.total, banco: e.banco, efectivo: e.efectivo, ultimo_apunte: e.ultimoApunte ?? null, cuentas: e.filas.map((f) => ({ id: f.cuenta.id, cuenta: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias: f.dias, sin_actualizar: f.desactualizada })) });
+  reg("get_cash", "Caja de La Montada. Con la caja calculada activada: saldo de cada cuenta = \xFAltimo saldo real apuntado + cobros \u2212 pagos posteriores (hasta hoy), movimientos sin cuenta y descuadres de m\xE1s de 50 \u20AC. Avisa de las cuentas con m\xE1s de 7 d\xEDas sin apuntar el saldo real.", {}, async (_a3, c, d) => {
+    const { est: e } = await d.caja(c.hoy);
+    return ok({
+      calculada: e.activa,
+      desde: e.desde,
+      total: e.total,
+      banco: e.banco,
+      efectivo: e.efectivo,
+      ultimo_apunte: e.ultimoApunte ?? null,
+      cuentas: e.filas.map((f) => ({ id: f.cuenta.id, cuenta: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.calculado, saldo_real: f.ultimo?.importe ?? null, fecha_saldo_real: f.ultimo?.fecha ?? null, dias: f.dias, sin_actualizar: f.desactualizada, movimientos_desde_saldo_real: f.movimientos.length, descuadre_ultimo_apunte: f.descuadre, descuadrada: f.descuadrada, metodos: f.cuenta.metodos })),
+      sin_cuenta: e.sinCuenta.map((m) => ({ fecha: m.fecha, tipo: m.tipo, concepto: m.concepto, total: m.total, metodo: m.metodo ?? null, origen: m.origen, origen_id: m.origenId }))
+    });
   });
   reg("list_cash_history", "Historial de saldos apuntados en Caja.", { cuenta: external_exports.string().optional().describe("Nombre o id de la cuenta"), ...Pag }, async (a, _c, d) => {
     const cs = await d.cuentas();
@@ -63223,13 +63318,13 @@ function registrarLectura(server, ctx) {
     return ok({ periodo: a.periodo, sublinea: a.sublinea ? labelSublinea(a.sublinea) : "todas", ingresos_sin_iva: r.income, gastos_sin_iva: r.expenses, resultado_antes_de_impuestos: r.result, iva_repercutido_estimado: r.outputVat, iva_soportado: r.inputVat, gastos_sin_desglose_iva: total.pending });
   });
   reg("get_vat", "IVA de un trimestre (modelo 303 estimado): repercutido de las facturas emitidas en el trimestre, soportado de los gastos, a pagar o compensar, y gastos sin desglose de IVA.", { trimestre: external_exports.number().int().min(1).max(4), anio: external_exports.number().int() }, async (a, _c, d) => {
-    const [ing, g, ge, fs, movs] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.facturas(), d.movimientos()]);
-    const t = soundTrimestres(ing, g, ge, fs, a.anio, { movimientos: movs })[a.trimestre - 1];
-    return ok({ trimestre: t.etiqueta, desde: t.inicio, hasta: t.fin, iva_repercutido: t.repercutido, facturas_emitidas: t.facturas, iva_soportado: t.soportado, a_pagar: t.aPagar, resultado_sin_iva: t.resultado, gastos_sin_desglose: t.sinDesglose.map(gastoEventoOut), aviso: "Estimaci\xF3n para preparar el 303; la declaraci\xF3n la hace la gestor\xEDa." });
+    const [ing, g, ge, fs, movs, eq] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.facturas(), d.movimientos(), d.equipo()]);
+    const t = soundTrimestres(ing, g, ge, fs, a.anio, { movimientos: movs }, eq)[a.trimestre - 1];
+    return ok({ trimestre: t.etiqueta, desde: t.inicio, hasta: t.fin, iva_repercutido: t.repercutido, facturas_emitidas: t.facturas, iva_soportado: t.soportado, iva_soportado_inversiones: t.ivaInversiones, a_pagar: t.aPagar, resultado_sin_iva: t.resultado, gastos_sin_desglose: t.sinDesglose.map(gastoEventoOut), aviso: "Estimaci\xF3n para preparar el 303; la declaraci\xF3n la hace la gestor\xEDa." });
   });
   reg("get_partner_split", "Reparto del trimestre: beneficio por subl\xEDnea, lo que toca a cada socio seg\xFAn sus porcentajes, lo retirado, lo pendiente y el m\xE1ximo repartible con el colch\xF3n de caja. En 2026 no hay reparto (todo el beneficio va a la deuda) y desde 2027 se paga primero la deuda que quede.", { trimestre: external_exports.number().int().min(1).max(4), anio: external_exports.number().int() }, async (a, c, d) => {
-    const [g, ge, socios, movs, pct, colchon, cuentas, saldos] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.cuentas(), d.saldos()]);
-    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), deuda: await d.deuda(), colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
+    const [g, ge, socios, movs, pct, colchon, cajaD] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.caja(c.hoy)]);
+    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), deuda: await d.deuda(), colchon, saldoCaja: cajaD.saldoCaja });
     return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, hay_reparto: !r.sinReparto, beneficio_para_la_deuda: r.aDeuda, deuda_restante: r.deudaRestante, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, retirado_sin_sublinea: f.retiradoPorSublinea.sin, arrastre_trimestres_anteriores: f.arrastre, pendiente_acumulado: f.acumulado })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
   });
   reg("list_partner_movements", "Movimientos de socios: repartos de beneficio, aportaciones y retiradas de capital (con si tienen efecto en caja y la factura o ingreso con que se pagaron).", { socio: external_exports.string().optional(), ...Pag }, async (a, _c, d) => {
@@ -63251,7 +63346,7 @@ function registrarLectura(server, ctx) {
     const anos = e.vidaUtil && e.fechaCompra ? Math.max(0, diasEntre(e.fechaCompra.slice(0, 10), c.hoy) / 365.25) : 0;
     const uds = e.cantidad ?? 1, residual = (e.valorResidual ?? 0) * uds, coste = e.baseImponible * uds;
     const amort = e.vidaUtil ? Math.min(coste - residual, (coste - residual) / e.vidaUtil * anos) : 0;
-    return { id: e.id, nombre: e.nombre, categoria: e.categoria, cantidad: e.cantidad ?? 1, fecha_compra: e.fechaCompra, precio_unidad: importe(e.baseImponible, e.importeIVA, e.total), coste_total: importe(e.baseImponible * uds, e.importeIVA * uds, e.total * uds), vida_util_anos: e.vidaUtil ?? null, amortizado: r24(amort), valor_actual: r24(coste - amort), aviso: e.vidaUtil ? null : "Sin vida \xFAtil: no se amortiza" };
+    return { id: e.id, nombre: e.nombre, categoria: e.categoria, cantidad: e.cantidad ?? 1, fecha_compra: e.fechaCompra, precio_unidad: importe(e.baseImponible, e.importeIVA, e.total), coste_total: importe(e.baseImponible * uds, e.importeIVA * uds, e.total * uds), vida_util_anos: e.vidaUtil ?? null, amortizado: r26(amort), valor_actual: r26(coste - amort), aviso: e.vidaUtil ? null : "Sin vida \xFAtil: no se amortiza" };
   }), a.limit, a.cursor)));
   reg("get_settings", "Ajustes de La Montada: porcentajes de reparto por subl\xEDnea vigentes, cuentas de caja, colch\xF3n y categor\xEDas de gasto en uso.", {}, async (_a3, c, d) => {
     const [pct, socios, cuentas, colchon, g, ge] = await Promise.all([d.porcentajes(), d.socios(), d.cuentas(), d.colchon(), d.gastos(), d.gastosEvento()]);
@@ -63332,8 +63427,8 @@ var Comunes = {
   idempotency_key: external_exports.string().max(120).optional().describe("Clave \xFAnica de esta operaci\xF3n: si se repite, no se vuelve a guardar")
 };
 var desglose = (base, pct) => {
-  const iva = r24(base * pct / 100);
-  return { base: r24(base), iva, total: r24(base + iva) };
+  const iva = r26(base * pct / 100);
+  return { base: r26(base), iva, total: r26(base + iva) };
 };
 function registrarEscritura(server, ctx) {
   const reg = (name, description, inputSchema, fn) => server.registerTool(name, { description, inputSchema: { ...inputSchema, ...Comunes }, annotations: { readOnlyHint: false, destructiveHint: false } }, async (a) => {
@@ -63456,7 +63551,7 @@ function registrarEscritura(server, ctx) {
       c,
       "register_payment",
       a,
-      { entidad: "evento", entidadId: i.id, antes: { cobrado: r24(cobradoDe(i)), pendiente: r24(pendienteDe(i)), estado: i.estadoPago }, despues: { pago: a.pago, base: cobro.base, iva: cobro.iva, total_cobrado: cobro.total, fecha: a.fecha, cobrado: r24(cobradoNuevo), pendiente: r24(pendienteDe(n)), estado: n.estadoPago } },
+      { entidad: "evento", entidadId: i.id, antes: { cobrado: r26(cobradoDe(i)), pendiente: r26(pendienteDe(i)), estado: i.estadoPago }, despues: { pago: a.pago, base: cobro.base, iva: cobro.iva, total_cobrado: cobro.total, fecha: a.fecha, cobrado: r26(cobradoNuevo), pendiente: r26(pendienteDe(n)), estado: n.estadoPago } },
       async () => {
         await guardar("ingresos", toDbIngreso(n), i.id);
         return { cobro_apuntado: true, evento: eventoResumen(n) };
@@ -63763,7 +63858,7 @@ function registrarEscritura(server, ctx) {
     const cuentas = await d.cuentas(), id = await cuentaValida(d, a.cuenta), e = { cuentaId: id, fecha: a.fecha, importe: a.importe, nota: a.nota ?? "" };
     const err = validarSaldo(e, cuentas, c.hoy);
     if (err) throw new Error(err);
-    return escribir(c, "add_cash_balance", a, { entidad: "saldo_caja", despues: { cuenta: cuentas.find((x) => x.id === id)?.nombre, fecha: a.fecha, importe: r24(a.importe) } }, async () => {
+    return escribir(c, "add_cash_balance", a, { entidad: "saldo_caja", despues: { cuenta: cuentas.find((x) => x.id === id)?.nombre, fecha: a.fecha, importe: r26(a.importe) } }, async () => {
       const data = await c.acceso.insertar("saldos_caja", toDbSaldo(e), "id");
       return { apuntado: true, id: data.id };
     });
@@ -63779,7 +63874,7 @@ function registrarEscritura(server, ctx) {
     nota: external_exports.string().max(1e3).optional()
   }, async (a, c, d) => {
     if (a.importe <= 0) throw new Error("El importe tiene que ser mayor que 0.");
-    const m = { id: uid(), socioId: await socioValido(d, a.socio), fecha: a.fecha, tipo: a.tipo, cantidad: r24(a.importe), concepto: a.concepto.trim(), cuentaId: await cuentaValida(d, a.cuenta), sinEfectoCaja: !!a.sin_efecto_caja, observaciones: a.nota, createdAt: (/* @__PURE__ */ new Date()).toISOString() };
+    const m = { id: uid(), socioId: await socioValido(d, a.socio), fecha: a.fecha, tipo: a.tipo, cantidad: r26(a.importe), concepto: a.concepto.trim(), cuentaId: await cuentaValida(d, a.cuenta), sinEfectoCaja: !!a.sin_efecto_caja, observaciones: a.nota, createdAt: (/* @__PURE__ */ new Date()).toISOString() };
     return escribir(c, "register_partner_movement", a, { entidad: "movimiento_socio", entidadId: m.id, despues: { socio: a.socio, tipo: m.tipo, importe: m.cantidad, fecha: m.fecha, sin_efecto_caja: m.sinEfectoCaja } }, async () => {
       await guardar("movimientos_socios", toDbMovimientoSocio(m));
       return { apuntado: true, id: m.id };
@@ -63819,7 +63914,7 @@ function registrarEscritura(server, ctx) {
       cantidad: a.cantidad,
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
-    return escribir(c, "add_inventory_item", a, { entidad: "equipo", entidadId: e.id, despues: { nombre: e.nombre, cantidad: e.cantidad, total_sin_iva: r24(imp.base * a.cantidad) } }, async () => {
+    return escribir(c, "add_inventory_item", a, { entidad: "equipo", entidadId: e.id, despues: { nombre: e.nombre, cantidad: e.cantidad, total_sin_iva: r26(imp.base * a.cantidad) } }, async () => {
       await guardar("equipo", toDbEquipo(e));
       return { creado: true, id: e.id };
     });

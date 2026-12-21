@@ -17,6 +17,7 @@ import { Badge } from '../../components/ui/Badge';
 import { StatCard } from '../../components/ui/StatCard';
 import { useConfirmStore } from '../../store/useConfirmStore';
 import { subirDocumento, obtenerUrlFirmada, eliminarArchivoStorage } from '../../lib/storage';
+import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import type { InversionArea, Equipo, PaymentMethod, Ingreso, Gasto, GastoEvento } from '../../types';
 import type { LineaId } from '../../config/businessLines';
 
@@ -165,7 +166,7 @@ export const InversionesPage = ({ area }: Props) => {
     setSaveError('');
     const result = editing
       ? await updateEquipo(editing.id, form)
-      : await addEquipo({ ...EMPTY(area), ...form, id: uid(), createdAt: new Date().toISOString() } as Equipo);
+      : await addEquipo({ ...EMPTY(area), ...form, id: uid(), createdAt: new Date().toISOString(), ...((form.area ?? 'montada') === 'montada' && { enCaja: true, iva303: true }) } as Equipo);
     setSaving(false);
 
     if (!result.success) {
@@ -370,6 +371,7 @@ export const InversionesPage = ({ area }: Props) => {
                 {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
+            {(form.area ?? 'montada') === 'montada' && <div><CuentaSelect value={form.cuentaId} onChange={(v) => setField('cuentaId', v)} label="Cuenta (Caja)" /><p className="text-xs text-gray-500 mt-1">{editing && !editing.enCaja ? 'Compra anterior a la caja calculada: no sale de Caja.' : 'Sale de Caja y Movimientos; si no eliges cuenta, va a la del método de pago.'}</p></div>}
             <div>
               <label className="label-form">Quién lo ha comprado</label>
               <input value={form.comprador ?? ''} onChange={(e) => setField('comprador', e.target.value)} className="input-form" />

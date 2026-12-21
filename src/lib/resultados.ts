@@ -1,4 +1,4 @@
-import type {Ingreso,Gasto,GastoEvento,Factura,MovimientoSocio} from '../types';
+import type {Ingreso,Gasto,GastoEvento,Factura,MovimientoSocio,Equipo} from '../types';
 import {sinCapital,ivaFacturasDeCapital} from './aportaciones';
 export type OpcionesCapital={movimientos?:MovimientoSocio[];facturas?:Factura[]};
 import {lineaDeIngreso,lineaDeGasto,lineaDeFactura,pendienteDe} from './contabilidad';
@@ -50,7 +50,9 @@ export const gastoSinDesglose=(g:GastoEvento)=>g.baseImponible==null&&g.importeI
  * IVA repercutido = IVA de las facturas emitidas en el trimestre (fecha de emisión);
  * IVA soportado = IVA de los gastos del trimestre (los «Sin IVA» y sin desglose no suman).
  */
-export function soundTrimestres(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],facturas:Factura[],year:number,cap:OpcionesCapital={}){
+/** IVA de las compras de Inversiones que cuenta en el 303 (las marcadas, por su fecha de compra). */
+export const ivaInversion=(e:Equipo)=>Math.round((e.importeIVA||0)*(e.cantidad??1)*100)/100;
+export function soundTrimestres(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEvento[],facturas:Factura[],year:number,cap:OpcionesCapital={},equipo:Equipo[]=[]){
  const all=sinCapital(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&i.estadoPago!=='cancelado'&&i.estadoPago!=='presupuesto'),cap.movimientos??[]);const ids=new Set(all.map(i=>i.id));
  const general=gastos.filter(g=>lineaDeGasto(g)==='montada_sound');const event=eventos.filter(g=>ids.has(g.ingresoId));
  const r2=(n:number)=>Math.round(n*100)/100||0;
@@ -63,7 +65,8 @@ export function soundTrimestres(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoE
   const gastosSinIva=r2(gen.reduce((n,g)=>n+g.baseImponible,0)+ev.reduce((n,g)=>n+gastoEventoSinIVA(g),0));
   const facs=facturas.filter(f=>facturaFiscal(f)&&en(f.fecha));
   const repercutido=r2(facs.reduce((n,f)=>n+(f.importeIVA||0),0));
-  const soportado=r2(gen.filter(g=>g.deducible!==false).reduce((n,g)=>n+(g.importeIVA||0),0)+evFecha.filter(g=>!g.sinIva).reduce((n,g)=>n+(g.importeIVA??0),0));
-  return {q,etiqueta:t.etiqueta,inicio:t.inicio,fin:t.fin,ingresosSinIva,gastosSinIva,resultado:r2(ingresosSinIva-gastosSinIva),facturas:facs.length,repercutido,soportado,aPagar:r2(repercutido-soportado),sinDesglose:ev.filter(gastoSinDesglose)};
+  const inv=equipo.filter(e=>e.iva303&&e.area==='montada'&&en(e.fechaCompra));
+  const soportado=r2(inv.reduce((n,e)=>n+ivaInversion(e),0)+gen.filter(g=>g.deducible!==false).reduce((n,g)=>n+(g.importeIVA||0),0)+evFecha.filter(g=>!g.sinIva).reduce((n,g)=>n+(g.importeIVA??0),0));
+  return {q,etiqueta:t.etiqueta,inicio:t.inicio,fin:t.fin,ingresosSinIva,gastosSinIva,resultado:r2(ingresosSinIva-gastosSinIva),facturas:facs.length,repercutido,soportado,aPagar:r2(repercutido-soportado),ivaInversiones:r2(inv.reduce((n,e)=>n+ivaInversion(e),0)),sinDesglose:ev.filter(gastoSinDesglose)};
  });
 }

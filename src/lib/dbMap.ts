@@ -143,6 +143,7 @@ export type RawEquipo = {
   evento_relacionado_id: string | null; valor_residual: number | null;
   documento_id: string | null;
   cantidad: number | null;
+  cuenta_id?: string | null; en_caja?: boolean | null; iva_303?: boolean | null;
 };
 
 export type RawGastoEvento = {
@@ -376,6 +377,7 @@ export const mapEquipo = (r: RawEquipo): Equipo => ({
   valorResidual: r.valor_residual ?? undefined,
   documentoId: r.documento_id ?? undefined,
   cantidad: r.cantidad ?? undefined,
+  cuentaId: r.cuenta_id ?? undefined, enCaja: r.en_caja ?? false, iva303: r.iva_303 ?? false,
 });
 
 export const mapGastoEvento = (r: RawGastoEvento): GastoEvento => ({
@@ -584,6 +586,7 @@ export const toDbEquipo  = (e: Equipo): RawEquipo => ({
   evento_relacionado_id: e.eventoRelacionadoId ?? null,
   valor_residual: e.valorResidual ?? null, documento_id: e.documentoId ?? null,
   cantidad: e.cantidad ?? 1,
+  cuenta_id: e.cuentaId ?? null, en_caja: e.enCaja ?? false, iva_303: e.iva303 ?? false,
 });
 
 export const toDbGastoEvento = (g: GastoEvento): RawGastoEvento => ({

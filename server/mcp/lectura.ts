@@ -6,7 +6,7 @@ import { cobrosDeIngreso, desglosePendiente } from '../../src/lib/cobros';
 import { cobradoDe, pendienteDe } from '../../src/lib/contabilidad';
 import { gastoEventoConIVA, gastoEventoSinIVA } from '../../src/lib/ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, resultadosPorSublinea, SUBLINEAS, type SublineaId } from '../../src/lib/sublineas';
-import { estadoCaja, diasEntre } from '../../src/lib/caja';
+import { diasEntre } from '../../src/lib/caja';
 import { calcularReparto, trimestre, trimestreDe, porcentajesVigentes } from '../../src/lib/repartoTrimestre';
 import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos, totalesMov } from '../../src/lib/movimientos';
 import { faltasDetalladas, estaCerrado } from '../../src/lib/cierreEvento';
@@ -55,9 +55,9 @@ export async function panel(ctx: Contexto, d: Datos) {
   const hoy = ctx.hoy;
   const ingresos = await eventosNegocio(d);
   const ids = new Set(ingresos.map((i) => i.id));
-  const [generales, gEv, cuentas, saldos, porcentajes, colchon, socios, movs] = await Promise.all([d.gastos(), d.gastosEvento(), d.cuentas(), d.saldos(), d.porcentajes(), d.colchon(), d.socios(), d.movimientos()]);
+  const [generales, gEv, porcentajes, colchon, socios, movs, cajaD] = await Promise.all([d.gastos(), d.gastosEvento(), d.porcentajes(), d.colchon(), d.socios(), d.movimientos(), d.caja(hoy)]);
   const gastosEvento = gEv.filter((g) => ids.has(g.ingresoId));
-  const caja = estadoCaja(cuentas, saldos, hoy);
+  const caja = cajaD.est;
   let vencido = 0, futuro = 0;
   for (const i of ingresos) { const p = pendienteDe(i); if (p > 0.01) { if (i.fechaEvento.slice(0, 10) < hoy) vencido += p; else futuro += p; } }
   const porPagar = generales.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + g.total, 0) + gastosEvento.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + gastoEventoConIVA(g), 0);
@@ -66,10 +66,10 @@ export async function panel(ctx: Contexto, d: Datos) {
   const bt = benef(tq.inicio, tq.fin), ba = benef(`${t.year}-01-01`, `${t.year}-12-31`);
   const fin12 = new Date(`${hoy}T12:00:00Z`); fin12.setUTCMonth(fin12.getUTCMonth() + 12);
   const cartera = ingresos.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= fin12.toISOString().slice(0, 10));
-  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), deuda: await d.deuda(), saldoCaja: saldos.length ? caja.total : null });
+  const reparto = calcularReparto({ year: t.year, q: t.q, ingresos, generales, gastosEvento, socios, movimientos: movs, porcentajes, colchon, asignaciones: await d.asignaciones(), deuda: await d.deuda(), saldoCaja: cajaD.saldoCaja });
   return {
     fecha: hoy,
-    banco: { total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
+    banco: { calculada: caja.activa, total: caja.total, ultimo_apunte: caja.ultimoApunte ?? null, movimientos_sin_cuenta: caja.sinCuenta.length, cuentas: caja.filas.map((f) => ({ cuenta: f.cuenta.nombre, saldo: f.calculado, saldo_real: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias_sin_actualizar: f.dias })) },
     por_cobrar: { vencido: r2(vencido), futuro: r2(futuro), total: r2(vencido + futuro) },
     por_pagar: r2(porPagar),
     beneficio_sin_iva: { trimestre: tq.etiqueta, trimestre_total: r2(bt.reduce((a, s) => a + s.beneficio, 0)), anio: t.year, anio_total: r2(ba.reduce((a, s) => a + s.beneficio, 0)), por_sublinea_trimestre: bt.map((s) => ({ sublinea: s.label, beneficio: s.beneficio })) },
@@ -225,7 +225,12 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
     return ok({ total: g(m.total), por_canal: m.canales.map(g), por_servicio: m.servicios.map(g), quien_cierra: m.personas.map(g), por_tiempo_de_respuesta: m.porRespuesta.map(g), quien_recomienda: m.recomendadores.map(g), leads_por_canal_y_mes: m.canalPorMes, motivos_de_perdida: m.motivos, presupuesto_medio: m.presupuestoMedio });
   });
 
-  reg('get_cash', 'Caja: último saldo de cada cuenta, total y fecha del último apunte. Avisa de las cuentas sin actualizar en más de 7 días.', {}, async (_a, c, d) => { const e = estadoCaja(await d.cuentas(), await d.saldos(), c.hoy); return ok({ total: e.total, banco: e.banco, efectivo: e.efectivo, ultimo_apunte: e.ultimoApunte ?? null, cuentas: e.filas.map((f) => ({ id: f.cuenta.id, cuenta: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.ultimo?.importe ?? null, fecha: f.ultimo?.fecha ?? null, dias: f.dias, sin_actualizar: f.desactualizada })) }); });
+  reg('get_cash', 'Caja de La Montada. Con la caja calculada activada: saldo de cada cuenta = último saldo real apuntado + cobros − pagos posteriores (hasta hoy), movimientos sin cuenta y descuadres de más de 50 €. Avisa de las cuentas con más de 7 días sin apuntar el saldo real.', {}, async (_a, c, d) => {
+    const { est: e } = await d.caja(c.hoy);
+    return ok({ calculada: e.activa, desde: e.desde, total: e.total, banco: e.banco, efectivo: e.efectivo, ultimo_apunte: e.ultimoApunte ?? null,
+      cuentas: e.filas.map((f) => ({ id: f.cuenta.id, cuenta: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.calculado, saldo_real: f.ultimo?.importe ?? null, fecha_saldo_real: f.ultimo?.fecha ?? null, dias: f.dias, sin_actualizar: f.desactualizada, movimientos_desde_saldo_real: f.movimientos.length, descuadre_ultimo_apunte: f.descuadre, descuadrada: f.descuadrada, metodos: f.cuenta.metodos })),
+      sin_cuenta: e.sinCuenta.map((m) => ({ fecha: m.fecha, tipo: m.tipo, concepto: m.concepto, total: m.total, metodo: m.metodo ?? null, origen: m.origen, origen_id: m.origenId })) });
+  });
   reg('list_cash_history', 'Historial de saldos apuntados en Caja.', { cuenta: z.string().optional().describe('Nombre o id de la cuenta'), ...Pag }, async (a, _c, d) => { const cs = await d.cuentas(); const id = a.cuenta ? cs.find((x) => x.id === a.cuenta || x.nombre.toLowerCase() === String(a.cuenta).toLowerCase())?.id ?? '__no__' : undefined; return ok(paginar((await d.saldos()).filter((s) => !id || s.cuentaId === id).sort((x, y) => y.fecha.localeCompare(x.fecha) || y.createdAt.localeCompare(x.createdAt)).map((s) => ({ id: s.id, cuenta: cs.find((x) => x.id === s.cuentaId)?.nombre ?? null, fecha: s.fecha, importe: s.importe, nota: s.nota ?? null })), a.limit, a.cursor)); });
 
   reg('get_results', 'Cuenta de resultados de La Montada (ingresos sin IVA − gastos sin IVA) de un año o de todos, total o de una sublínea, y desglose por sublínea.', { periodo: z.string().describe('Año (AAAA) o "todos"'), sublinea: Sub.optional() }, async (a, _c, d) => {
@@ -237,14 +242,14 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
   });
 
   reg('get_vat', 'IVA de un trimestre (modelo 303 estimado): repercutido de las facturas emitidas en el trimestre, soportado de los gastos, a pagar o compensar, y gastos sin desglose de IVA.', { trimestre: z.number().int().min(1).max(4), anio: z.number().int() }, async (a, _c, d) => {
-    const [ing, g, ge, fs, movs] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.facturas(), d.movimientos()]);
-    const t = soundTrimestres(ing, g, ge, fs, a.anio, { movimientos: movs })[a.trimestre - 1];
-    return ok({ trimestre: t.etiqueta, desde: t.inicio, hasta: t.fin, iva_repercutido: t.repercutido, facturas_emitidas: t.facturas, iva_soportado: t.soportado, a_pagar: t.aPagar, resultado_sin_iva: t.resultado, gastos_sin_desglose: t.sinDesglose.map(gastoEventoOut), aviso: 'Estimación para preparar el 303; la declaración la hace la gestoría.' });
+    const [ing, g, ge, fs, movs, eq] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.facturas(), d.movimientos(), d.equipo()]);
+    const t = soundTrimestres(ing, g, ge, fs, a.anio, { movimientos: movs }, eq)[a.trimestre - 1];
+    return ok({ trimestre: t.etiqueta, desde: t.inicio, hasta: t.fin, iva_repercutido: t.repercutido, facturas_emitidas: t.facturas, iva_soportado: t.soportado, iva_soportado_inversiones: t.ivaInversiones, a_pagar: t.aPagar, resultado_sin_iva: t.resultado, gastos_sin_desglose: t.sinDesglose.map(gastoEventoOut), aviso: 'Estimación para preparar el 303; la declaración la hace la gestoría.' });
   });
 
   reg('get_partner_split', 'Reparto del trimestre: beneficio por sublínea, lo que toca a cada socio según sus porcentajes, lo retirado, lo pendiente y el máximo repartible con el colchón de caja. En 2026 no hay reparto (todo el beneficio va a la deuda) y desde 2027 se paga primero la deuda que quede.', { trimestre: z.number().int().min(1).max(4), anio: z.number().int() }, async (a, c, d) => {
-    const [g, ge, socios, movs, pct, colchon, cuentas, saldos] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.cuentas(), d.saldos()]);
-    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), deuda: await d.deuda(), colchon, saldoCaja: saldos.length ? estadoCaja(cuentas, saldos, c.hoy).total : null });
+    const [g, ge, socios, movs, pct, colchon, cajaD] = await Promise.all([d.gastos(), d.gastosEvento(), d.socios(), d.movimientos(), d.porcentajes(), d.colchon(), d.caja(c.hoy)]);
+    const r = calcularReparto({ year: a.anio, q: a.trimestre, ingresos: await eventosNegocio(d), generales: g, gastosEvento: ge, socios, movimientos: movs, porcentajes: pct, asignaciones: await d.asignaciones(), deuda: await d.deuda(), colchon, saldoCaja: cajaD.saldoCaja });
     return ok({ trimestre: r.etiqueta, beneficio: r.beneficio, hay_reparto: !r.sinReparto, beneficio_para_la_deuda: r.aDeuda, deuda_restante: r.deudaRestante, por_sublinea: r.sublineas.map((s) => ({ sublinea: s.label, ingresos: s.ingresos, gastos: s.gastos, beneficio: s.beneficio })), socios: r.filas.map((f) => ({ socio: f.socio.nombre, socio_id: f.socio.id, por_sublinea: Object.fromEntries(SUBLINEAS.map((s) => [s.label, f.porSublinea[s.id]])), le_toca: f.corresponde, retirado: f.retirado, retirado_sin_sublinea: f.retiradoPorSublinea.sin, arrastre_trimestres_anteriores: f.arrastre, pendiente_acumulado: f.acumulado })), pendiente_total: r.pendienteTotal, colchon, maximo_repartible: r.maximo, se_puede_repartir_todo: r.cabe });
   });
 

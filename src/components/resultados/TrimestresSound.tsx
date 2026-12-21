@@ -1,14 +1,14 @@
 import { Link } from 'react-router-dom';
 import { Widget } from '../kit';
 import { soundTrimestres, type OpcionesCapital } from '../../lib/resultados';
-import type { Factura, Gasto, GastoEvento, Ingreso } from '../../types';
+import type { Equipo, Factura, Gasto, GastoEvento, Ingreso } from '../../types';
 
 const eur = (n: number) => (Number.isFinite(n) ? n : 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
 
 /** Resultados por trimestre y modelo 303 (IVA repercutido − soportado), con los gastos sin desglose de IVA para corregir. */
-export function TrimestresSound({ ingresos, gastos, gastosEvento, facturas, year, cap }: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; facturas: Factura[]; year: string; cap: OpcionesCapital }) {
+export function TrimestresSound({ ingresos, gastos, gastosEvento, facturas, year, cap, equipo = [] }: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; facturas: Factura[]; year: string; cap: OpcionesCapital; equipo?: Equipo[] }) {
   const y = year === 'todos' ? new Date().getFullYear() : Number(year);
-  const ts = soundTrimestres(ingresos, gastos, gastosEvento, facturas, y, cap);
+  const ts = soundTrimestres(ingresos, gastos, gastosEvento, facturas, y, cap, equipo);
   const sinDesglose = ts.flatMap((t) => t.sinDesglose.map((g) => ({ g, t: t.etiqueta })));
   const nombreEvento = (id: string) => ingresos.find((i) => i.id === id)?.concepto ?? '';
   const total = (k: 'ingresosSinIva' | 'gastosSinIva' | 'resultado' | 'repercutido' | 'soportado' | 'aPagar') => ts.reduce((a, t) => a + t[k], 0);
@@ -30,7 +30,7 @@ export function TrimestresSound({ ingresos, gastos, gastosEvento, facturas, year
                   <td className="num text-right px-1">{eur(t.gastosSinIva)}</td>
                   <td className={`num text-right px-1 font-semibold ${t.resultado < 0 ? 'text-[#c0392b]' : ''}`}>{eur(t.resultado)}</td>
                   <td className="num text-right px-1">{eur(t.repercutido)}<small className="block text-ink-3">{t.facturas} facturas</small></td>
-                  <td className="num text-right px-1">{eur(t.soportado)}</td>
+                  <td className="num text-right px-1">{eur(t.soportado)}{t.ivaInversiones > 0 && <small className="block text-ink-3">{eur(t.ivaInversiones)} de Inversiones</small>}</td>
                   <td className={`num text-right px-1 font-semibold ${t.aPagar < 0 ? 'text-[#1f7a4d]' : ''}`}>{eur(t.aPagar)}<small className="block font-normal text-ink-3">{t.aPagar < 0 ? 'a compensar' : 'a pagar'}</small></td>
                 </tr>
               ))}
@@ -41,7 +41,7 @@ export function TrimestresSound({ ingresos, gastos, gastosEvento, facturas, year
             </tbody>
           </table>
         </div>
-        <p className="text-[12px] text-ink-3 mt-3">IVA repercutido: el de las facturas emitidas en cada trimestre (fecha de emisión), incluidas las de aportaciones de capital. Resultado: gastos de evento en la fecha de su evento (como Reparto y Panel). IVA soportado: el de los gastos generales deducibles y los gastos de evento con fecha del trimestre; los «Sin IVA» y los que no tienen desglose no suman. Es una estimación para preparar el 303: la declaración la hace la gestoría.</p>
+        <p className="text-[12px] text-ink-3 mt-3">IVA repercutido: el de las facturas emitidas en cada trimestre (fecha de emisión), incluidas las de aportaciones de capital. Resultado: gastos de evento en la fecha de su evento (como Reparto y Panel). IVA soportado: el de los gastos generales deducibles, los gastos de evento con fecha del trimestre y las compras de Inversiones (por su fecha de compra); los «Sin IVA» y los que no tienen desglose no suman. Es una estimación para preparar el 303: la declaración la hace la gestoría.</p>
       </Widget>
 
       <Widget title={`Gastos sin desglose de IVA · ${sinDesglose.length}`}>

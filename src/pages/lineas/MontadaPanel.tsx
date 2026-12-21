@@ -11,7 +11,8 @@ import { resolveLinea } from '../../config/resolveLinea';
 import { pendienteDe } from '../../lib/contabilidad';
 import { sinCapital } from '../../lib/aportaciones';
 import { resultadosPorSublinea, type FiltroSublinea } from '../../lib/sublineas';
-import { estadoCaja, mapCuenta, mapSaldo, diasEntre, type CuentaCaja, type SaldoCaja, type RawCuenta, type RawSaldo } from '../../lib/caja';
+import { diasEntre } from '../../lib/caja';
+import { useCajaMontada } from '../../hooks/useCajaMontada';
 import { CLAVE_DEUDA, calcularReparto, leerDeuda, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
 import { gastoEventoConIVA } from '../../lib/ingresoRentabilidad';
 
@@ -28,8 +29,7 @@ export function MontadaPanel() {
   const avisos = useAvisosMontada();
   const hoy = hoyISO();
   const [sub, setSub] = useState<FiltroSublinea>('todas');
-  const [cuentas, setCuentas] = useState<CuentaCaja[]>([]);
-  const [saldos, setSaldos] = useState<SaldoCaja[]>([]);
+  const cajaM = useCajaMontada();
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
   const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
   const [colchon, setColchon] = useState(5000);
@@ -38,16 +38,12 @@ export function MontadaPanel() {
   useEffect(() => {
     let vivo = true;
     void Promise.all([
-      supabase.from('cuentas_caja').select('*').eq('linea', 'montada_sound').order('orden'),
-      supabase.from('saldos_caja').select('*'),
       supabase.from('reparto_sublineas').select('sublinea,socio_id,porcentaje,desde'),
       supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', 'colchon_caja').maybeSingle(),
       supabase.from('reparto_asignaciones').select('movimiento_id,anio,trimestre,sublinea,importe'),
       supabase.from('ajustes_linea').select('valor').eq('linea', 'montada_sound').eq('clave', CLAVE_DEUDA).maybeSingle(),
-    ]).then(([c, s, p, a, ra, de]) => {
+    ]).then(([p, a, ra, de]) => {
       if (!vivo) return;
-      setCuentas((c.data ?? []).map((r) => mapCuenta(r as RawCuenta)));
-      setSaldos((s.data ?? []).map((r) => mapSaldo(r as RawSaldo)));
       setPorcentajes((p.data ?? []).map((r) => mapPorcentaje(r as RawPorcentaje)));
       setAsignaciones((ra.data ?? []).map((r) => mapAsignacion(r as RawAsignacion)));
       setDeuda(leerDeuda(de.data?.valor));
@@ -62,7 +58,7 @@ export function MontadaPanel() {
     const ids = new Set(ingresos.map((i) => i.id));
     const generales = store.gastos.filter((g) => resolveLinea(g) === 'montada_sound');
     const gastosEvento = store.gastosEvento.filter((g) => ids.has(g.ingresoId));
-    const caja = estadoCaja(cuentas, saldos, hoy);
+    const caja = cajaM.est;
 
     let vencido = 0, futuro = 0, nVencido = 0, nFuturo = 0;
     for (const i of ingresos) { const p = pendienteDe(i); if (p <= 0.01) continue; if (i.fechaEvento.slice(0, 10) < hoy) { vencido += p; nVencido++; } else { futuro += p; nFuturo++; } }
@@ -85,7 +81,7 @@ export function MontadaPanel() {
     const reparto = calcularReparto({
       year: t.year, q: t.q, ingresos, generales, gastosEvento: store.gastosEvento, porcentajes, colchon, deuda,
       socios: store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'),
-      movimientos: store.movimientosSocios, saldoCaja: saldos.length ? caja.total : null, asignaciones,
+      movimientos: store.movimientosSocios, saldoCaja: cajaM.saldoCaja, asignaciones,
     });
 
     return {
@@ -93,7 +89,7 @@ export function MontadaPanel() {
       trimestre: tq.etiqueta, benT: beneficio(tq.inicio, tq.fin), benA: beneficio(`${t.year}-01-01`, `${t.year}-12-31`), anio: t.year,
       cartera: { n: cartera.length, base: cartera.reduce((a, i) => a + i.baseImponible, 0) }, proximos, reparto,
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cuentas, saldos, porcentajes, asignaciones, colchon, deuda, sub, hoy]);
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cajaM.est, cajaM.saldoCaja, porcentajes, asignaciones, colchon, deuda, sub, hoy]);
 
   const tarjeta = 'd-4 flex flex-col';
   const ir = (to: string, texto: string) => <Link to={to} className="mt-auto pt-3 text-[13px] text-ink-3 hover:underline">{texto} →</Link>;
@@ -102,12 +98,14 @@ export function MontadaPanel() {
     <div>
       <PageHeader title="Panel" />
       <div className="dash-wrap"><div className="dash">
-        <Widget className={tarjeta} title="Dinero en banco" delay={0.02}>
+        <Widget className={tarjeta} title={d.caja.activa ? 'Caja (calculada)' : 'Dinero en banco'} delay={0.02}>
           <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={d.caja.total} /></p>
           <p className="text-[12.5px] text-ink-3">{d.caja.ultimoApunte ? `Último saldo: ${fechaCorta(d.caja.ultimoApunte)} (${diasEntre(d.caja.ultimoApunte, hoy) === 0 ? 'hoy' : `hace ${diasEntre(d.caja.ultimoApunte, hoy)} días`})` : 'Sin saldos apuntados'}</p>
           <dl className="mt-3 space-y-1 text-[13.5px]">{d.caja.filas.map((f) => (
-            <div key={f.cuenta.id} className="flex justify-between gap-3"><dt>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días` : 'sin saldo'}</span>}</dt><dd className="num">{f.ultimo ? eur(f.ultimo.importe) : '—'}</dd></div>
+            <div key={f.cuenta.id} className="flex justify-between gap-3"><dt>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días` : 'sin saldo'}</span>}</dt><dd className="num">{f.calculado !== null ? eur(f.calculado) : '—'}</dd></div>
           ))}</dl>
+          {d.caja.descuadres.length > 0 && <p className="text-[12.5px] text-[#a15c00] mt-2">Descuadre de más de 50 € en {d.caja.descuadres.join(', ')}.</p>}
+          {d.caja.sinCuenta.length > 0 && <p className="text-[12.5px] text-[#a15c00] mt-1">{d.caja.sinCuenta.length} movimientos sin cuenta.</p>}
           {ir(`${m}/caja`, 'Caja')}
         </Widget>
 

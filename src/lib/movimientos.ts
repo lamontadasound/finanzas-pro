@@ -1,18 +1,21 @@
 // Libro de movimientos de La Montada: todo el dinero que entra y sale, fila a
 // fila, leído de cobros, gastos pagados y movimientos de socios. No guarda nada.
-import type { Factura, Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
+import type { Equipo, Factura, Gasto, GastoEvento, Ingreso, MovimientoSocio, Socio } from '../types';
+import { lineaDeGasto, lineaDeIngreso } from './contabilidad';
 import { cobrosDeIngreso, desglosePendiente } from './cobros';
 import { gastoEventoConIVA, gastoEventoSinIVA } from './ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, type SublineaId } from './sublineas';
 import { pendienteDe } from './contabilidad';
 
 export type TipoMov = 'Entrada' | 'Salida';
-export type Origen = 'cobro' | 'gasto_evento' | 'gasto_general' | 'socio';
+export type Origen = 'cobro' | 'gasto_evento' | 'gasto_general' | 'socio' | 'inversion';
 export interface Movimiento {
   id: string; fecha: string; tipo: TipoMov; origen: Origen; origenId: string;
   concepto: string; evento?: string; eventoId?: string; contraparte?: string; categoria?: string;
   sublinea?: SublineaId; cuentaId?: string; metodo?: string; socioId?: string;
   base: number; iva: number; total: number; saldo?: number;
+  /** En cobros: qué pago del evento es (para guardarle la cuenta). */
+  pago?: 'reserva' | 'reserva2' | 'resto';
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
@@ -23,13 +26,13 @@ const LABEL_SOCIO: Record<string, string> = {
 /** Movimientos de socios que mueven dinero de la caja: + entra, − sale, 0 no mueve caja. */
 const SIGNO_SOCIO: Record<string, 1 | -1 | 0> = { aportacion_personal: 1, adelanto_socio: 1, reintegro_aportacion: -1, reparto_beneficio_cobrado: -1, devolucion_adelanto: -1, beneficio_reinvertido: 0, ajuste: 0 };
 
-export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; movimientosSocios: MovimientoSocio[]; socios: Socio[]; facturas?: Factura[] }): Movimiento[] {
+export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; movimientosSocios: MovimientoSocio[]; socios: Socio[]; facturas?: Factura[]; equipo?: Equipo[] }): Movimiento[] {
   const out: Movimiento[] = [];
   const ev = new Map(o.ingresos.map((i) => [i.id, i]));
   for (const i of o.ingresos) {
     for (const c of cobrosDeIngreso(i)) {
       const cuentaId = c.tipo === 'Reserva' ? i.cuentaReserva : c.tipo === 'Segunda reserva' ? i.cuentaReserva2 : i.cuentaPago;
-      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `${c.tipo} · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r2(c.importe) });
+      out.push({ id: `cobro:${c.id}`, fecha: c.fecha.slice(0, 10), tipo: 'Entrada', origen: 'cobro', origenId: i.id, concepto: `${c.tipo} · ${i.concepto}`, evento: i.concepto, eventoId: i.id, contraparte: i.cliente, categoria: i.tipoEvento, sublinea: sublineaDeIngreso(i), cuentaId, metodo: c.metodo, base: c.base, iva: c.iva, total: r2(c.importe), pago: c.tipo === 'Reserva' ? 'reserva' : c.tipo === 'Segunda reserva' ? 'reserva2' : 'resto' });
     }
   }
   for (const g of o.gastosEvento) {
@@ -53,7 +56,25 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
     const iva = fac && fac.estado !== 'anulada' ? r2(fac.importeIVA || 0) : 0;
     out.push({ id: `soc:${m.id}`, fecha: m.fecha.slice(0, 10), tipo: signo > 0 ? 'Entrada' : 'Salida', origen: 'socio', origenId: m.id, concepto: `${LABEL_SOCIO[m.tipo] ?? m.tipo}${m.concepto ? ` · ${m.concepto}` : ''}`, contraparte: fac?.cliente ?? socios.get(m.socioId), categoria: LABEL_SOCIO[m.tipo], cuentaId: m.cuentaId, socioId: m.socioId, base: r2(m.cantidad), iva, total: r2(m.cantidad + iva) });
   }
+  // Compras de Inversiones marcadas «en caja» (las nuevas desde la caja calculada).
+  for (const e of o.equipo ?? []) {
+    if (!e.enCaja) continue;
+    const n = e.cantidad ?? 1, base = r2(e.baseImponible * n), total = r2(e.total * n);
+    out.push({ id: `inv:${e.id}`, fecha: e.fechaCompra.slice(0, 10), tipo: 'Salida', origen: 'inversion', origenId: e.id, concepto: n > 1 ? `${e.nombre} (×${n})` : e.nombre, contraparte: e.proveedor, categoria: 'Inversión', cuentaId: e.cuentaId, metodo: e.formaPago, base, iva: r2(total - base), total });
+  }
   return out;
+}
+
+/** Movimientos de dinero de La Montada (los mismos que la página Movimientos), con las compras de Inversiones. */
+export function movimientosMontada(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastosEvento: GastoEvento[]; movimientosSocios: MovimientoSocio[]; socios: Socio[]; facturas?: Factura[]; equipo?: Equipo[] }): Movimiento[] {
+  const ingresos = o.ingresos.filter((i) => lineaDeIngreso(i) === 'montada_sound' && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto');
+  const ids = new Set(ingresos.map((i) => i.id));
+  const socios = new Set(o.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound').map((s) => s.id));
+  return construirMovimientos({
+    ingresos, gastos: o.gastos.filter((g) => lineaDeGasto(g) === 'montada_sound'), gastosEvento: o.gastosEvento.filter((g) => ids.has(g.ingresoId)),
+    movimientosSocios: o.movimientosSocios.filter((m) => socios.has(m.socioId)), socios: o.socios, facturas: o.facturas,
+    equipo: (o.equipo ?? []).filter((e) => e.area === 'montada'),
+  });
 }
 
 /**

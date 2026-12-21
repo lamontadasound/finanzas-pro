@@ -477,6 +477,12 @@ export interface Equipo {
   documentoId?: string;
   // Cantidad de unidades de este mismo producto
   cantidad?: number;
+  /** Cuenta de caja con la que se pagó. */
+  cuentaId?: string;
+  /** La compra sale de caja y de Movimientos (las nuevas desde la caja calculada). */
+  enCaja?: boolean;
+  /** Su IVA cuenta como soportado en el 303. */
+  iva303?: boolean;
 }
 
 // ── Reparto socios (La Montada Sound) ────────────────
