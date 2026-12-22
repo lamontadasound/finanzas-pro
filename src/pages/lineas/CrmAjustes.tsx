@@ -60,7 +60,7 @@ export function CrmAjustes() {
   const finRevision = cfg.revision_desde ? sumarDias(cfg.revision_desde, 7) : null;
   const pasos: string[] = [
     'Crea una cuenta gratuita en CloudMailin (cloudmailin.com) con el correo de La Montada. Te da una dirección del tipo algo@cloudmailin.net: no hace falta tocar el dominio.',
-    'En CloudMailin → Edit Target: pega la «URL del webhook» de abajo y elige el formato «JSON (Normalized)». Guarda.',
+    'En CloudMailin → Edit Target: pega la URL de abajo y elige el formato «JSON - Normalized». Luego, en «Authorization Settings», pon el usuario y la contraseña de abajo. Guarda.',
     'Copia aquí la dirección que te da CloudMailin y pulsa «Guardar dirección».',
     'En Hostinger: hPanel → Correos → lamontada.es → Reenvíos (Forwarders) → Crear reenvío. De: el buzón donde llegan los clientes (p. ej. info@lamontada.es). A: la dirección de CloudMailin. Guarda. No hace falta la contraseña del correo.',
     'Comprueba que los correos siguen llegando también a vuestro buzón (el reenvío deja una copia) y pulsa «Enviar correo de prueba».',
@@ -89,14 +89,15 @@ export function CrmAjustes() {
       </Field>
       {edit && <div className="field field-wide"><Btn disabled={busy || direccion.trim() === cfg.direccion_entrada} onClick={() => void guardar({ direccion_entrada: direccion.trim() }, 'Dirección de entrada guardada.')}>Guardar dirección</Btn></div>}
       {srv?.admin && srv.webhook && <div className="field field-wide">
-        <span className="field-label">URL del webhook (lleva la contraseña: no la compartas)</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <code className="text-[12.5px] break-all bg-black/[.04] rounded-lg px-2 py-1.5">{verUrl ? srv.webhook : srv.webhook.replace(/:[^:@/]+@/, ':••••••••@')}</code>
-          <Btn variant="ghost" onClick={() => setVerUrl((x) => !x)}>{verUrl ? 'Ocultar' : 'Mostrar'}</Btn>
-          <Btn variant="ghost" onClick={() => void navigator.clipboard.writeText(srv.webhook!).then(() => setAviso('URL copiada.'))}><Copy size={15} />Copiar</Btn>
-        </div>
+        <span className="field-label">Datos para CloudMailin (la contraseña no se comparte)</span>
+        <dl className="space-y-1.5 text-[13px]">{([['URL', srv.webhook.url], ['Usuario', srv.webhook.usuario], ['Contraseña', srv.webhook.clave]] as const).map(([k, v]) => <div key={k} className="flex flex-wrap items-center gap-2">
+          <dt className="w-20 text-ink-3">{k}</dt>
+          <dd className="break-all">{k === 'Contraseña' && !verUrl ? '••••••••••••' : v}</dd>
+          {k === 'Contraseña' && <Btn variant="ghost" onClick={() => setVerUrl((x) => !x)}>{verUrl ? 'Ocultar' : 'Mostrar'}</Btn>}
+          <Btn variant="ghost" aria-label={`Copiar ${k}`} onClick={() => void navigator.clipboard.writeText(v).then(() => setAviso(`${k}: copiado.`), () => setError('No se ha podido copiar.'))}><Copy size={15} />Copiar</Btn>
+        </div>)}</dl>
       </div>}
-      {srv && !srv.admin && <p className="field field-wide text-[13px] text-ink-3">La URL del webhook solo la ve quien administra la app.</p>}
+      {srv && !srv.admin && <p className="field field-wide text-[13px] text-ink-3">Los datos de conexión solo los ve quien administra la app.</p>}
       <div className="field field-wide">
         <span className="field-label">Pasos</span>
         <ol className="list-decimal pl-5 text-[13.5px] text-ink-2 space-y-1.5">{pasos.map((p) => <li key={p}>{p}</li>)}</ol>

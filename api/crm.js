@@ -82794,7 +82794,7 @@ async function handler(req, res) {
       if (ruta === "ajustes_entrada") {
         const { data: perfil } = await db.from("profiles").select("rol").eq("id", u.user.id).maybeSingle();
         const { entrada_secreto } = await secretos(db);
-        return json(res, 200, { admin: perfil?.rol === "admin", webhook: perfil?.rol === "admin" ? `${URL_APP.replace("https://", `https://crm:${entrada_secreto}@`)}/api/crm?ruta=entrada` : null, ia: hayIA(), correo: hayCorreo(), mailgun: !!(process.env.MAILGUN_SIGNING_KEY ?? "").trim(), revision: await cifrasRevision(db, enMadrid(/* @__PURE__ */ new Date()).fecha) });
+        return json(res, 200, { admin: perfil?.rol === "admin", webhook: perfil?.rol === "admin" ? { url: `${URL_APP}/api/crm?ruta=entrada`, usuario: "crm", clave: entrada_secreto } : null, ia: hayIA(), correo: hayCorreo(), mailgun: !!(process.env.MAILGUN_SIGNING_KEY ?? "").trim(), revision: await cifrasRevision(db, enMadrid(/* @__PURE__ */ new Date()).fecha) });
       }
       if (ruta === "reprocesar") {
         const body = await cuerpo(req);

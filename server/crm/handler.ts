@@ -147,10 +147,10 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       if (!puede) return json(res, 403, { error: 'No tienes permiso para editar el CRM.' });
       const cfg = await leerConfig(db);
       if (ruta === 'ajustes_entrada') {
-        // La URL lleva la contraseña del webhook: solo la ve quien administra la app.
+        // La contraseña del webhook solo la ve quien administra la app.
         const { data: perfil } = await db.from('profiles').select('rol').eq('id', u.user.id).maybeSingle();
         const { entrada_secreto } = await secretos(db);
-        return json(res, 200, { admin: perfil?.rol === 'admin', webhook: perfil?.rol === 'admin' ? `${URL_APP.replace('https://', `https://crm:${entrada_secreto}@`)}/api/crm?ruta=entrada` : null, ia: hayIA(), correo: hayCorreo(), mailgun: !!(process.env.MAILGUN_SIGNING_KEY ?? '').trim(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
+        return json(res, 200, { admin: perfil?.rol === 'admin', webhook: perfil?.rol === 'admin' ? { url: `${URL_APP}/api/crm?ruta=entrada`, usuario: 'crm', clave: entrada_secreto } : null, ia: hayIA(), correo: hayCorreo(), mailgun: !!(process.env.MAILGUN_SIGNING_KEY ?? '').trim(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
       }
       if (ruta === 'reprocesar') {
         const body = await cuerpo(req) as { id?: string };

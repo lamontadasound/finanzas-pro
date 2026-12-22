@@ -10,7 +10,7 @@ export async function llamarCRM<T = Record<string, unknown>>(ruta: string, body?
   return j;
 }
 export interface ConfigCRM { automatico: boolean; automatico_desde: string | null; modo_revision: boolean; revision_desde: string | null; responsables: string[]; ignorar: string[]; direccion_entrada: string }
-export interface AjustesEntrada { admin: boolean; webhook: string | null; ia: boolean; correo: boolean; mailgun: boolean; revision: { dia: string; recibidos: number; leads_creados: number; anadidos: number; ignorados: number; errores: number; revisados: number; aprobados_sin_cambios_pct: number | null } }
+export interface AjustesEntrada { admin: boolean; webhook: { url: string; usuario: string; clave: string } | null; ia: boolean; correo: boolean; mailgun: boolean; revision: { dia: string; recibidos: number; leads_creados: number; anadidos: number; ignorados: number; errores: number; revisados: number; aprobados_sin_cambios_pct: number | null } }
 export interface FilaCorreoCRM { id: string; message_id: string; recibido_en: string; de: string; de_nombre: string; asunto: string; texto: string; adjuntos: { nombre: string; tipo: string; tam: number }[]; canal: string | null; resultado: 'pendiente' | 'lead_creado' | 'actividad' | 'ignorado' | 'error' | 'prueba'; motivo: string; lead_id: string | null; datos: Record<string, unknown> | null; intentos: number }
 export const RESULTADOS: Record<FilaCorreoCRM['resultado'], [string, 'positive' | 'info' | 'neutral' | 'negative' | 'warning']> = {
   lead_creado: ['Lead creado', 'positive'], actividad: ['Añadido a un lead', 'info'], ignorado: ['Ignorado', 'neutral'], error: ['Error – reprocesar', 'negative'], pendiente: ['Sin procesar', 'warning'], prueba: ['Prueba', 'neutral'],
