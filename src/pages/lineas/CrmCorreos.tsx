@@ -43,7 +43,7 @@ export function CrmCorreos() {
     {aviso && <p role="status" className="text-[14px] text-ink-2 mb-4">{aviso}</p>}
     <div className="mb-3"><Chips label="Ver" value={filtro} onChange={setFiltro} options={opciones.filter((o) => o === 'todos' || cuenta(o) > 0).map((o) => ({ value: o, label: <>{o === 'todos' ? 'Todos' : RESULTADOS[o][0]} <span className="opacity-60 num">{cuenta(o)}</span></> }))} /></div>
     <div className="widget" style={{ padding: 0 }}>
-      {!lista.length ? <p className="p-6 text-ink-3">{filas.length ? 'No hay correos aquí.' : 'Aún no ha llegado ningún correo. Configura el reenvío en Ajustes del CRM.'}</p> : lista.map((f) => {
+      {!lista.length ? <p className="p-6 text-ink-3">{filas.length ? 'No hay correos aquí.' : 'Aún no se ha leído ningún correo. Cada noche a las 22:00 entran los nuevos de la carpeta «Ventas».'}</p> : lista.map((f) => {
         const [txt, tono] = RESULTADOS[f.resultado], open = abierto === f.id;
         return <div key={f.id} className="border-b border-black/[.06] last:border-b-0">
           <button type="button" className="list-row w-full text-left" style={{ borderBottom: 0 }} aria-expanded={open} onClick={() => setAbierto(open ? null : f.id)}>

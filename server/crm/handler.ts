@@ -5,10 +5,11 @@ import type { ServerResponse } from 'node:http';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'node:crypto';
 import { anonimo, cuerpo, faltan, json, servicio, type Peticion } from '../mcp/entorno';
-import { cabecerasUtiles, deFila, autorizadoBasic, firmaMailgun, leerAccion, leerAviso, procesar, type FilaCorreo } from './entrada';
-import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, leerConfig, lector, procesarCorreo, repoSimulado, repoSupabase, secretos, tick } from './automatico';
+import { deFila, leerAccion, procesar, type FilaCorreo } from './entrada';
+import { conBuzon, hayBuzon } from './carpeta';
+import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, leerCarpeta, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
 import { hayIA } from './ia';
-import { enMadrid, textoDe } from '../../src/lib/crmEntrada';
+import { enMadrid } from '../../src/lib/crmEntrada';
 import { hoyISO } from '../mcp/datos';
 import { diasSinEscribir, planDiario, tocaEscribir } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
@@ -81,7 +82,7 @@ const pagina = (res: ServerResponse, status: number, titulo: string, cuerpoHtml:
 };
 const ESCAPE: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ESCAPE[c]);
-/** Ejemplo de «Enviar correo de prueba» (datos inventados). */
+/** Ejemplo de «Probar con un ejemplo» (datos inventados). */
 const EJEMPLO = (n: string) => ({ asunto: `Nueva solicitud de Prueba ${n}`, texto: `Tienes una nueva solicitud de información.\n\nNombre: Cliente de Prueba ${n}\nEmail: prueba+${n}@example.com\nTeléfono: 600 000 ${n.slice(-3)}\nFecha del evento: 12/06/2027\nNúmero de invitados: 150\nLugar de celebración: Toledo\nMensaje: Correo de prueba del CRM. Buscamos DJ y sonorización para la boda.\n\n(Este correo lo ha mandado la app desde Ajustes → CRM.)` });
 
 export default async function handler(req: Peticion, res: ServerResponse) {
@@ -99,26 +100,6 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       const n = await enviarPush(db, data.user.id, { title: 'Avisos del CRM activados', body: 'Así te llegará «Volver a escribir a…».', url: RUTA });
       const c = await enviarCorreo(data.user.email ?? '', { asunto: 'CRM La Montada · Aviso de prueba', html: '<p>Los avisos del CRM por correo funcionan.</p>' });
       return json(res, 200, { push: n, correo: c, correo_configurado: hayCorreo() });
-    }
-    if (ruta === 'entrada') {
-      // Lo llama el servicio de correo de entrada. Contraseña en la URL (Basic) o firma de Mailgun.
-      if (req.method !== 'POST') return json(res, 405, { error: 'Usa POST.' });
-      const body = await cuerpo(req) as any, { entrada_secreto } = await secretos(db);
-      const firmaMg = (process.env.MAILGUN_SIGNING_KEY ?? '').trim();
-      if (!autorizadoBasic(auth, entrada_secreto) && !(firmaMg && firmaMailgun(body, firmaMg, Date.now()))) return json(res, 401, { error: 'No autorizado.' });
-      let correoIn;
-      try { correoIn = leerAviso(body, new Date().toISOString()); } catch (e) { return json(res, 400, { error: (e as Error).message }); }
-      const cfg = await leerConfig(db);
-      if (!cfg.automatico) {
-        // Apagado: se guarda sin procesar (nada se pierde) y se puede reprocesar al encenderlo.
-        const { guardarCorreo, actualizarCorreo } = repoSupabase(db, cfg);
-        const { fila, nuevo } = await guardarCorreo({ message_id: correoIn.messageId, recibido_en: correoIn.recibido, de: correoIn.de, de_nombre: correoIn.deNombre, asunto: correoIn.asunto.slice(0, 500), texto: textoDe(correoIn).slice(0, 20_000), adjuntos: correoIn.adjuntos, cabeceras: cabecerasUtiles(correoIn) });
-        if (nuevo) await actualizarCorreo(fila.id, { motivo: 'CRM automático apagado: guardado sin procesar.' });
-        return json(res, 200, { ok: true, guardado: true });
-      }
-      const s = await procesarCorreo(db, correoIn);
-      // Al servicio de correo le basta con un 200: un error nuestro queda guardado para reprocesar.
-      return json(res, 200, { ok: true, resultado: s.resultado });
     }
     if (ruta === 'tick') {
       const { tick_secreto } = await secretos(db);
@@ -138,7 +119,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       }
       return pagina(res, 200, esc(ACCIONES[a.a]), `<form method="post"><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px">Confirmar «${esc(ACCIONES[a.a])}»</button></form>`);
     }
-    if (ruta === 'reprocesar' || ruta === 'probar_correo' || ruta === 'ajustes_entrada') {
+    if (ruta === 'reprocesar' || ruta === 'probar_correo' || ruta === 'ajustes_entrada' || ruta === 'leer_carpeta') {
       if (req.method !== 'POST' && ruta !== 'ajustes_entrada') return json(res, 405, { error: 'Usa POST.' });
       const u = await usuario(auth);
       if (!u) return json(res, 401, { error: 'Inicia sesión.' });
@@ -146,29 +127,27 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       const { data: puede } = await db.rpc('has_section_perm', { p_user_id: u.user.id, p_linea: 'montada_sound', p_section: 'crm', p_action: 'edit' });
       if (!puede) return json(res, 403, { error: 'No tienes permiso para editar el CRM.' });
       const cfg = await leerConfig(db);
-      if (ruta === 'ajustes_entrada') {
-        // La contraseña del webhook solo la ve quien administra la app.
-        const { data: perfil } = await db.from('profiles').select('rol').eq('id', u.user.id).maybeSingle();
-        const { entrada_secreto } = await secretos(db);
-        return json(res, 200, { admin: perfil?.rol === 'admin', webhook: perfil?.rol === 'admin' ? { url: `${URL_APP}/api/crm?ruta=entrada`, usuario: 'crm', clave: entrada_secreto } : null, ia: hayIA(), correo: hayCorreo(), mailgun: !!(process.env.MAILGUN_SIGNING_KEY ?? '').trim(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
+      if (ruta === 'ajustes_entrada') return json(res, 200, { ia: hayIA(), buzon: hayBuzon(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
+      if (ruta === 'leer_carpeta') {
+        if (!hayBuzon()) return json(res, 400, { error: 'Falta la contraseña del buzón en Vercel (CORREO_USUARIO / CORREO_CLAVE).' });
+        try {
+          // Apagado: solo comprueba que se puede abrir la carpeta.
+          if (!cfg.automatico) return json(res, 200, { modo: 'comprobar', total: await conBuzon(async (b) => b.total) });
+          return json(res, 200, { modo: 'leer', ...(await leerCarpeta(db, cfg)) });
+        } catch (e) { console.error('carpeta', (e as Error).message); return json(res, 502, { error: (e as Error).message }); }
       }
       if (ruta === 'reprocesar') {
         const body = await cuerpo(req) as { id?: string };
         const f = ok(await db.from('crm_correos').select('*').eq('id', body.id ?? '').maybeSingle()) as FilaCorreo | null;
         if (!f) return json(res, 404, { error: 'Correo no encontrado.' });
-        const s = await procesar(repoSupabase(db, { ...cfg, automatico: cfg.automatico }), deFila(f), lector(), { reprocesar: true });
+        const s = await procesar(repoSupabase(db, cfg), deFila(f), lector(), { reprocesar: true, carpeta: true });
         await db.from('mcp_auditoria').insert({ user_id: u.user.id, via: 'App', herramienta: 'crm_reprocesar_correo', entidad: 'correo', entidad_id: f.id, antes: { resultado: f.resultado }, despues: { resultado: s.resultado, motivo: s.motivo } });
         return json(res, 200, s);
       }
-      // «Enviar correo de prueba»: de verdad a la dirección de entrada si hay correo configurado; si no, simulado.
+      // «Probar con un ejemplo»: pasa un correo inventado por el mismo proceso, sin guardar nada.
       const n = String(Date.now()).slice(-6), ej = EJEMPLO(n);
-      if (hayCorreo() && cfg.direccion_entrada && cfg.automatico) {
-        const id = `prueba-${n}-${crypto.randomUUID()}@finanzas-pro`;
-        const enviado = await enviarCorreo(cfg.direccion_entrada, { asunto: ej.asunto, html: `<pre style="font-family:inherit">${esc(ej.texto)}</pre>`, texto: ej.texto, messageId: `<${id}>` });
-        return json(res, 200, { modo: 'real', enviado, message_id: id });
-      }
-      const s = await procesar(repoSimulado(db, cfg), { messageId: `prueba-${n}`, de: 'solicitudes@bodas.net', deNombre: 'Bodas.net', para: cfg.direccion_entrada, asunto: ej.asunto, texto: ej.texto, html: '', cabeceras: {}, adjuntos: [], recibido: new Date().toISOString() }, lector());
-      return json(res, 200, { modo: 'simulado', motivo_simulado: !cfg.automatico ? 'El CRM automático está apagado' : !cfg.direccion_entrada ? 'Falta la dirección de entrada' : 'Falta el correo de envío (CORREO_USUARIO / CORREO_CLAVE)', ...s });
+      const s = await procesar(repoSimulado(db, cfg), { messageId: `prueba-${n}`, de: 'solicitudes@bodas.net', deNombre: 'Bodas.net', para: '', asunto: ej.asunto, texto: ej.texto, html: '', cabeceras: {}, adjuntos: [], recibido: new Date().toISOString() }, null, { carpeta: true });
+      return json(res, 200, s);
     }
     const secreto = process.env.CRON_SECRET;
     if (secreto && auth !== `Bearer ${secreto}`) return json(res, 401, { error: 'No autorizado.' });

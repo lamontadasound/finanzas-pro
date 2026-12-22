@@ -4,7 +4,9 @@ import * as webpush from 'web-push';
 import nodemailer from 'nodemailer';
 
 export const URL_APP = 'https://finanzas-pro10.vercel.app';
-const CORREO = { usuario: (process.env.CORREO_USUARIO ?? '').trim(), clave: (process.env.CORREO_CLAVE ?? '').replace(/\s/g, ''), servidor: process.env.CORREO_SERVIDOR || 'smtp.gmail.com' };
+const usuario = (process.env.CORREO_USUARIO ?? '').trim(), deGmail = /@gmail\.com$/i.test(usuario);
+// Las contraseñas de aplicación de Gmail se copian con espacios; las demás se dejan como están.
+const CORREO = { usuario, clave: (process.env.CORREO_CLAVE ?? '').trim().replace(deGmail ? /\s/g : /$^/, ''), servidor: process.env.CORREO_SERVIDOR || (deGmail ? 'smtp.gmail.com' : 'smtp.hostinger.com') };
 export const hayCorreo = () => !!CORREO.usuario && !!CORREO.clave;
 export const ok = <T,>(r: { data: T; error: { message: string } | null }): T => { if (r.error) throw new Error(r.error.message); return r.data; };
 

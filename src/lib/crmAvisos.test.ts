@@ -33,6 +33,11 @@ describe('Recordatorio del mismo día', () => {
     expect(primerAviso(lead({ hora_entrada: '23:10' }))).toBe('2026-12-22 01:10');
     expect(simular(lead({ hora_entrada: '18:20' }), '2026-12-21 18:20', '2026-12-21 23:59')).toEqual(['mismo_dia 2026-12-21 20:20']);
   });
+  it('Leído de la carpeta a las 22:00 → primer aviso a las 10:00 del día siguiente, nunca de noche', () => {
+    expect(simular(lead({ aviso_contacto: 1 }), '2026-12-21 22:00', '2026-12-23 12:00')).toEqual(['dia_siguiente 2026-12-22 10:00', 'julia 2026-12-23 10:00']);
+    // Recibido hace días y movido hoy: tampoco avisa a las 22:15.
+    expect(simular(lead({ aviso_contacto: 1 }), '2026-12-24 22:00', '2026-12-25 10:00')).toEqual(['dia_siguiente 2026-12-25 10:00']);
+  });
   it('Si se contacta, no hay más avisos', () => {
     const l = lead();
     expect(simular(l, '2026-12-21 10:30', '2026-12-21 19:00')).toEqual(['mismo_dia 2026-12-21 19:00']);

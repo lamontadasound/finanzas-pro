@@ -1,10 +1,10 @@
 // Pruebas obligatorias de la entrada de leads por correo (punto C.10). Todo con datos inventados.
 import { describe, expect, it } from 'vitest';
-import { createHmac } from 'node:crypto';
-import { autorizadoBasic, firmaMailgun, firmarAccion, leerAccion, leerAviso, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
+import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
-import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono } from '../../src/lib/crmEntrada';
+import { leerBruto, leerNuevos, type Buzon, type Marca } from './carpeta';
+import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
 // ── Base de datos en memoria ─────────────────────────────────────────────────
@@ -206,33 +206,7 @@ describe('Entrada de leads por correo · pruebas obligatorias', () => {
   });
 });
 
-describe('Lo que manda el servicio de entrada y la seguridad', () => {
-  const ahora = '2026-12-21T10:00:00.000Z';
-  it('CloudMailin (JSON normalizado)', () => {
-    const c = leerAviso({ envelope: { from: 'ana@example.com', to: 'abc@cloudmailin.net' }, headers: { from: 'Ana Pérez <ana@example.com>', subject: 'Boda', message_id: '<id-1@example.com>', date: 'Mon, 21 Dec 2026 09:58:00 +0000' }, plain: 'Hola', html: '<p>Hola</p>', attachments: [{ file_name: 'a.pdf', content_type: 'application/pdf', size: 12 }] }, ahora);
-    expect(c).toMatchObject({ messageId: 'id-1@example.com', de: 'ana@example.com', deNombre: 'Ana Pérez', asunto: 'Boda', texto: 'Hola', adjuntos: [{ nombre: 'a.pdf', tipo: 'application/pdf', tam: 12 }], recibido: '2026-12-21T09:58:00.000Z' });
-  });
-  it('Postmark y Mailgun', () => {
-    expect(leerAviso({ FromFull: { Email: 'B@Example.com', Name: 'Bea' }, Subject: 'Hola', TextBody: 't', MessageID: 'pm-1', Headers: [{ Name: 'Message-ID', Value: '<orig@x>' }] }, ahora)).toMatchObject({ de: 'b@example.com', deNombre: 'Bea', messageId: 'orig@x' });
-    expect(leerAviso({ sender: 'c@example.com', from: 'Carla <c@example.com>', subject: 'S', 'body-plain': 'x', 'Message-Id': '<mg@x>', 'message-headers': '[["List-Id","x"]]' }, ahora)).toMatchObject({ de: 'c@example.com', messageId: 'mg@x', cabeceras: { 'list-id': 'x' } });
-  });
-  it('Sin Message-ID: huella estable del contenido (reenviarlo no duplica)', () => {
-    const b = { envelope: { from: 'a@example.com' }, headers: { subject: 'x' }, plain: 'y' };
-    expect(leerAviso(b, ahora).messageId).toBe(leerAviso(b, ahora).messageId);
-    expect(() => leerAviso({ foo: 1 }, ahora)).toThrow();
-  });
-  it('Contraseña del servicio de entrada (Basic) y firma de Mailgun', () => {
-    const basic = (u: string, p: string) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
-    expect(autorizadoBasic(basic('crm', 'secreto-largo'), 'secreto-largo')).toBe(true);
-    expect(autorizadoBasic(basic('crm', 'otro'), 'secreto-largo')).toBe(false);
-    expect(autorizadoBasic('', 'secreto-largo')).toBe(false);
-    expect(autorizadoBasic(basic('crm', ''), '')).toBe(false);
-    const ts = '1798106400', token = 'tok', clave = 'clave-firma';
-    const signature = createHmac('sha256', clave).update(ts + token).digest('hex');
-    expect(firmaMailgun({ timestamp: ts, token, signature }, clave, 1798106400_000)).toBe(true);
-    expect(firmaMailgun({ timestamp: ts, token, signature }, clave, 1798106400_000 + 3_600_000)).toBe(false); // caducada
-    expect(firmaMailgun({ timestamp: ts, token, signature: 'mal' }, clave, 1798106400_000)).toBe(false);
-  });
+describe('Seguridad', () => {
   it('Botones de los avisos: firmados y con caducidad', () => {
     const t = firmarAccion('s', 'lead-1', 'contactado', 2_000);
     expect(leerAccion('s', t, 1_000)).toEqual({ l: 'lead-1', a: 'contactado' });
@@ -256,4 +230,71 @@ describe('Lectura de datos', () => {
     expect(extraerFecha('sin fecha', '2026-12-21')).toBe('');
   });
   it('HTML a texto', () => { expect(htmlATexto('<p>A&nbsp;&amp;&nbsp;B</p><br><b>C</b>')).toMatch(/^A & B\n+C$/); });
+});
+
+describe('Carpeta «Ventas»', () => {
+  const c = { carpeta: true };
+  /** Buzón de mentira: número de correo → correo. */
+  const buzon = (xs: Record<number, CorreoEntrante>, validez = 'v1'): Buzon => {
+    const uids = Object.keys(xs).map(Number);
+    return { validez, siguiente: Math.max(0, ...uids) + 1, total: uids.length, leer: async (u) => xs[u] ?? null, desdeFecha: async () => uids,
+      desdeUid: async (u) => { const r = uids.filter((x) => x >= u); return r.length ? r : uids.slice(-1); } }; // como IMAP: «n:*» siempre trae el último
+  };
+  const pasar = async (m: ReturnType<typeof memoria>, b: Buzon, marca: Marca | null, tiempo?: () => boolean) => {
+    const guardadas: Marca[] = [];
+    const r = await leerNuevos(b, marca, new Date('2026-12-20T00:00:00Z'), async (x) => (await procesar(m.repo, x, null, { reprocesar: true, ...c })).resultado, async (x) => { guardadas.push(x); }, tiempo);
+    return { ...r, guardadas };
+  };
+  it('La primera vez no importa lo que ya había; después, solo lo que se mueve a la carpeta', async () => {
+    const m = memoria(), viejo = correo({ de: 'viejo@example.com', asunto: 'Antiguo', texto: 'Hola' });
+    const a = await pasar(m, buzon({ 5: viejo }), null);
+    expect(a).toMatchObject({ primera: true, marca: { uid: 5, validez: 'v1' }, resultados: [] });
+    // Sin nada nuevo, el servidor devuelve el último: no se vuelve a leer.
+    expect((await pasar(m, buzon({ 5: viejo }), a.marca)).resultados).toEqual([]);
+    const b = await pasar(m, buzon({ 5: viejo, 8: correo({ de: 'solicitudes@bodas.net', asunto: 'Nueva solicitud', texto: BODASNET, recibido: '2026-12-19T09:00:00Z' }) }), a.marca);
+    expect(b).toMatchObject({ resultados: ['lead_creado'], marca: { uid: 8 } });
+    expect(m.leads[0]).toMatchObject({ canal: 'Bodas.net', nombre: 'Lucía Martín Pardo', aviso_contacto: 1 });
+  });
+  it('Si se acaba el tiempo, sigue por donde iba y no duplica', async () => {
+    const m = memoria(), b = buzon({ 1: correo({ de: 'uno@example.com', texto: 'DJ' }), 2: correo({ de: 'dos@example.com', texto: 'DJ' }) }); let k = 0;
+    const r = await pasar(m, b, { validez: 'v1', uid: 0 }, () => k++ < 1);
+    expect(r).toMatchObject({ terminado: false, marca: { uid: 1 } });
+    expect(await pasar(m, b, r.marca)).toMatchObject({ terminado: true, marca: { uid: 2 } });
+    expect(m.leads.map((l) => l.email)).toEqual(['uno@example.com', 'dos@example.com']);
+  });
+  it('Si el servidor renumera la carpeta, repasa por fecha sin duplicar leads', async () => {
+    const m = memoria(), x = correo({ de: 'uno@example.com', texto: 'DJ' });
+    const r = await pasar(m, buzon({ 40: x }), { validez: 'v1', uid: 39 });
+    const s = await pasar(m, buzon({ 1: x, 2: correo({ de: 'dos@example.com', texto: 'DJ' }) }, 'v2'), r.marca);
+    expect(s).toMatchObject({ resultados: ['duplicado', 'lead_creado'], marca: { validez: 'v2', uid: 2 } });
+    expect(m.leads).toHaveLength(2);
+  });
+  it('Correo normal sin IA (o con la IA caída) → lead igualmente, con lo leído en «Revisar»', async () => {
+    for (const ia of [null, iaCaida]) {
+      const m = memoria();
+      const s = await procesar(m.repo, correo({ de: 'paula.prueba@example.com', deNombre: 'Paula Serrano', asunto: 'Presupuesto', texto: 'Quería precio de DJ para una boda el 12 de junio, 150 invitados' }), ia, c);
+      expect(s.resultado).toBe('lead_creado');
+      expect(m.leads[0]).toMatchObject({ canal: 'Email', nombre: 'Paula Serrano', fecha_evento: '2027-06-12', invitados: 150 });
+      expect(m.leads[0].revisar).toEqual(expect.arrayContaining(['nombre', 'telefono', 'fecha_evento', 'servicios', 'zona']));
+    }
+  });
+  it('Lo que está en Ventas es un cliente aunque la IA dude; lo nuestro no', async () => {
+    const m = memoria();
+    expect((await procesar(m.repo, correo({ de: 'empresa@example.com', texto: 'Hola' }), iaFija({ esCliente: false }), c)).resultado).toBe('lead_creado');
+    expect((await procesar(m.repo, correo({ de: 'info@lamontada.es', asunto: 'Re: presupuesto', texto: 'Te lo mando' }), null, c)).resultado).toBe('ignorado');
+    expect((await procesar(m.repo, correo({ de: 'info@lamontada.es', asunto: 'Nueva solicitud · Boda', texto: 'Nombre: Eva\nEmail: eva.prueba@example.com' }), null, c)).canal).toBe('Web');
+  });
+  it('Nuestro teléfono en la respuesta citada no se toma por el del cliente (ni junta a dos clientes)', async () => {
+    const m = memoria(), cita = '\n\nEl lun, 21 dic 2026 a las 10:00, La Montada (<info@lamontada.es>)\nescribió:\n> Llámanos al 692 311 097\n> o al 611 22 33 44';
+    await procesar(m.repo, correo({ de: 'uno@example.com', asunto: 'Re: info', texto: `Perfecto, gracias${cita}` }), null, c);
+    await procesar(m.repo, correo({ de: 'dos@example.com', asunto: 'Re: info', texto: `El 5 de mayo nos viene bien${cita}` }), null, c);
+    expect(m.leads.map((l) => l.telefono)).toEqual(['', '']);
+    expect(m.leads[1].fecha_evento).toBe('2027-05-05');
+    expect(soloDelCliente('Hola, soy Ana, 612 345 678. Vi vuestro +34 692 311 097', 'Info')).toBe('Hola, soy Ana, 612 345 678. Vi vuestro');
+    expect(soloDelCliente('Mira esto\nDe: Ana <ana@example.com>\nEnviado: lunes\nQuiero DJ', 'RV: consulta')).toContain('Quiero DJ');
+  });
+  it('Lee un correo en bruto: remitente con acentos, texto, adjuntos e identificador', async () => {
+    const b = Buffer.from(['From: =?utf-8?B?THVjw61h?= <Lucia.Prueba@example.com>', 'To: info@lamontada.es', 'Subject: =?utf-8?Q?Informaci=C3=B3n?=', 'Message-ID: <abc@example.com>', 'Reply-To: lucia2@example.com', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=X', '', '--X', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', 'Quer=C3=ADa un DJ', '--X', 'Content-Type: application/pdf; name=plano.pdf', 'Content-Disposition: attachment; filename=plano.pdf', 'Content-Transfer-Encoding: base64', '', 'QUJD', '--X--', ''].join('\r\n'));
+    expect(await leerBruto(b, new Date('2026-12-22T10:00:00Z'))).toMatchObject({ messageId: 'abc@example.com', de: 'lucia.prueba@example.com', deNombre: 'Lucía', asunto: 'Información', texto: expect.stringContaining('Quería un DJ'), cabeceras: { 'reply-to': 'lucia2@example.com' }, adjuntos: [{ nombre: 'plano.pdf', tam: 3 }], recibido: '2026-12-22T10:00:00.000Z' });
+  });
 });

@@ -4,6 +4,8 @@ import type { Lead } from './soundLeads';
 import { diasSinEscribir, sumarDias, ultimaActividad } from './crm';
 import { diasEntre } from './caja';
 
+/** De 22:00 a 10:00 no sale ningún «sigue sin contactar». */
+const HORA_NOCHE = '22:00';
 export const HORA_MISMO_DIA = '19:00', HORA_LIMITE_TARDE = '17:00', HORA_MANANA = '10:00', HORA_RESUMEN = '09:00';
 const minutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -30,15 +32,15 @@ export interface AvisoDebido { tipo: TipoAviso; lead: Lead; /** Nuevo valor de a
  * desde que se activó (los antiguos no avisan de golpe). Los que están en revisión no avisan.
  */
 export function avisosDebidos(leads: Lead[], ahora: string, desde: string): AvisoDebido[] {
-  const out: AvisoDebido[] = [], hoy = ahora.slice(0, 10), hora = ahora.slice(11);
+  const out: AvisoDebido[] = [], hoy = ahora.slice(0, 10), hora = ahora.slice(11), deDia = hora >= HORA_MANANA && hora < HORA_NOCHE;
   for (const l of leads) {
     if (l.anonimizado_en || l.en_revision || l.estado !== 'pendiente') continue;
     if (sinContactar(l)) {
       if (l.fecha < desde) continue;
       const n = l.aviso_contacto ?? 0;
       if (n === 0 && ahora >= primerAviso(l)) out.push({ tipo: 'mismo_dia', lead: l, nivel: 1 });
-      else if (n === 1 && ahora >= momento(sumarDias(l.fecha, 1), HORA_MANANA)) out.push({ tipo: 'dia_siguiente', lead: l, nivel: 2 });
-      else if (n === 2 && ahora >= momento(sumarDias(l.fecha, 2), HORA_MANANA)) out.push({ tipo: 'julia', lead: l, nivel: 3 });
+      else if (n === 1 && deDia && ahora >= momento(sumarDias(l.fecha, 1), HORA_MANANA)) out.push({ tipo: 'dia_siguiente', lead: l, nivel: 2 });
+      else if (n === 2 && deDia && ahora >= momento(sumarDias(l.fecha, 2), HORA_MANANA)) out.push({ tipo: 'julia', lead: l, nivel: 3 });
       continue;
     }
     // 7 días desde el último contacto, y cada 7 mientras siga pendiente. A las 10:00.

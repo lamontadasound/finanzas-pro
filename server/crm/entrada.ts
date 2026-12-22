@@ -1,14 +1,14 @@
-// Entrada de leads por correo: Hostinger reenvía cada correo al servicio de entrada, que llama a
-// /api/crm?ruta=entrada. Aquí se decide qué es cada correo y se crea o actualiza el lead.
+// Entrada de leads por correo: cada noche se lee la carpeta «Ventas» del buzón (carpeta.ts).
+// Aquí se decide qué es cada correo y se crea o actualiza el lead.
 // La base de datos va detrás de `Repo` para poder probarlo todo con datos inventados.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
-  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, motivoIgnorar, normalizarEmail, textoDe, unirDatos,
+  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, esNuestro, motivoIgnorar, normalizarEmail, soloDelCliente, textoDe, unirDatos,
   type Adjunto, type CanalEntrada, type CorreoEntrante, type DatosLead,
 } from '../../src/lib/crmEntrada';
 import { reabrir } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
-import { errorIA, type LeerConIA } from './ia';
+import { errorIA, type LecturaIA, type LeerConIA } from './ia';
 
 export type Resultado = 'lead_creado' | 'actividad' | 'ignorado' | 'error' | 'prueba';
 export interface FilaCorreo {
@@ -44,8 +44,10 @@ const nombreDe = (l: Pick<Lead, 'nombre' | 'numero' | 'anonimizado_en'>) => (l.a
 /**
  * Procesa un correo. Nunca lanza por culpa del contenido: cualquier fallo deja el correo en «error»
  * para reprocesarlo. `reprocesar` vuelve a pasar un correo ya guardado (Message-ID repetido).
+ * `carpeta`: lo ha puesto alguien en «Ventas», así que es un cliente. Solo se ignora lo escrito por
+ * nosotros, y si la IA falta o falla se crea el lead igual, con lo leído marcado en «Revisar».
  */
-export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA | null, opciones: { reprocesar?: boolean } = {}): Promise<Salida> {
+export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA | null, opciones: { reprocesar?: boolean; carpeta?: boolean } = {}): Promise<Salida> {
   const { fila, nuevo } = await repo.guardarCorreo({
     message_id: correo.messageId, recibido_en: correo.recibido, de: correo.de.toLowerCase(), de_nombre: correo.deNombre, asunto: correo.asunto.slice(0, 500),
     texto: textoDe(correo).slice(0, 20_000), adjuntos: correo.adjuntos, cabeceras: cabecerasUtiles(correo),
@@ -60,18 +62,21 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
   try {
     const cfg = await repo.config();
     const canal = detectarCanal(correo);
-    const ign = motivoIgnorar(correo, canal, cfg.ignorar);
+    const ign = !opciones.carpeta ? motivoIgnorar(correo, canal, cfg.ignorar) : esNuestro(correo.de, canal) ? { motivo: 'Correo nuestro (no es un cliente)' } : null;
     if (ign) return await terminar({ resultado: 'ignorado', motivo: ign.motivo, canal });
     const { fecha: hoy, hora } = enMadrid(correo.recibido);
-    const reglas = datosSinIA(correo, canal, hoy);
+    const texto = opciones.carpeta && !FORMATO_FIJO.includes(canal) ? soloDelCliente(textoDe(correo), correo.asunto) : textoDe(correo);
+    const reglas = datosSinIA({ ...correo, texto, html: '' }, canal, hoy);
     let datos = reglas, dudosos: string[] = [];
     if (!FORMATO_FIJO.includes(canal)) {
-      if (!ia) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
-      let lectura;
-      try { lectura = await ia({ de: correo.de, asunto: correo.asunto, texto: textoDe(correo) }, hoy); }
-      catch (e) { return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
-      if (!lectura.esCliente) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
-      datos = unirDatos(reglas, lectura.datos); dudosos = lectura.dudosos;
+      if (!ia && !opciones.carpeta) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
+      let lectura: LecturaIA | null = null;
+      try { lectura = ia && await ia({ de: correo.de, asunto: correo.asunto, texto }, hoy); }
+      catch (e) { if (!opciones.carpeta) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
+      if (lectura && !lectura.esCliente && !opciones.carpeta) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
+      if (lectura) { datos = unirDatos(reglas, lectura.datos); dudosos = lectura.dudosos; }
+      // Sin IA: lo sacado por reglas de un correo libre hay que mirarlo.
+      else dudosos = [reglas.nombre && 'nombre', reglas.telefono && 'telefono', reglas.fechaEvento && 'fecha_evento', reglas.servicios.length && 'servicios', 'zona'].filter((x): x is string => !!x);
     }
     const revisar = camposRevisar(datos, dudosos);
 
@@ -95,7 +100,9 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
       nombre: (datos.nombre || `Sin nombre (${canal})`).slice(0, 200), email, telefono: datos.telefono, contacto: responsable, nif: '', direccion: '',
       canal, servicio: datos.tipoEvento || 'sin_clasificar', servicios_ofrecidos: datos.servicios, estado: 'pendiente', motivo: '', notas: datos.mensaje.slice(0, 2000),
       fecha: hoy, hora_entrada: hora, cierre: null, fecha_evento: datos.fechaEvento || null, zona: datos.zona, invitados: datos.invitados,
-      origen: 'correo', correo_id: fila.id, revisar, en_revision: cfg.modo_revision, aviso_contacto: 0, cliente_escribio_en: correo.recibido,
+      origen: 'correo', correo_id: fila.id, revisar, en_revision: cfg.modo_revision,
+      // Se lee por la noche: el primer aviso es a las 10:00 del día siguiente, no a las 22:00.
+      aviso_contacto: opciones.carpeta ? 1 : 0, cliente_escribio_en: correo.recibido,
     });
     await repo.actividad({ lead_id: nuevoLead.id, tipo: 'correo_entrante', texto: `Lead creado desde un correo (${canal}): ${correo.asunto}`.slice(0, 500), correo_id: fila.id });
     if (responsable) await repo.actividad({ lead_id: nuevoLead.id, tipo: 'asignado', texto: `Asignado por turno a ${responsable}`, correo_id: null });
@@ -107,59 +114,8 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
   }
 }
 
-// ── Lo que manda el servicio de correo ───────────────────────────────────────
-const str = (v: unknown) => (Array.isArray(v) ? String(v[0] ?? '') : v == null ? '' : String(v));
-/** «Ana Pérez <ana@x.com>» → partes. */
-export function separarRemitente(s: string): { email: string; nombre: string } {
-  const m = s.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
-  return m ? { email: m[2].trim().toLowerCase(), nombre: m[1].trim() } : { email: normalizarEmail(s), nombre: '' };
-}
-/**
- * Convierte el aviso del servicio de entrada en un correo. Admite CloudMailin (JSON normalizado),
- * Postmark (JSON) y Mailgun (formulario). Sin Message-ID se usa una huella del contenido.
- */
-export function leerAviso(body: any, ahoraISO: string): CorreoEntrante {
-  if (!body || typeof body !== 'object') throw new Error('Cuerpo vacío.');
-  let c: CorreoEntrante;
-  if (body.envelope && body.headers) { // CloudMailin
-    const h = body.headers as Record<string, unknown>, cab = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), str(v)]));
-    const r = separarRemitente(cab.from || str(body.envelope.from));
-    c = { messageId: cab.message_id || cab['message-id'] || '', de: r.email || str(body.envelope.from).toLowerCase(), deNombre: r.nombre, para: str(body.envelope.to), asunto: cab.subject ?? '', texto: str(body.plain), html: str(body.html), cabeceras: cab,
-      adjuntos: (body.attachments ?? []).map((a: any) => ({ nombre: str(a.file_name), tipo: str(a.content_type), tam: Number(a.size) || 0 })), recibido: ahoraISO };
-  } else if ('FromFull' in body || 'TextBody' in body || 'MessageID' in body) { // Postmark
-    const cab = Object.fromEntries(((body.Headers ?? []) as { Name: string; Value: string }[]).map((x) => [x.Name.toLowerCase(), x.Value]));
-    c = { messageId: cab['message-id'] || str(body.MessageID), de: str(body.FromFull?.Email ?? body.From).toLowerCase(), deNombre: str(body.FromFull?.Name ?? body.FromName), para: str(body.OriginalRecipient ?? body.To), asunto: str(body.Subject), texto: str(body.TextBody), html: str(body.HtmlBody), cabeceras: cab,
-      adjuntos: (body.Attachments ?? []).map((a: any) => ({ nombre: str(a.Name), tipo: str(a.ContentType), tam: Number(a.ContentLength) || 0 })), recibido: ahoraISO };
-  } else if ('body-plain' in body || 'stripped-text' in body || 'sender' in body) { // Mailgun
-    let lista: [string, string][] = []; try { lista = JSON.parse(str(body['message-headers'])); } catch { /* sin cabeceras */ }
-    const cab = Object.fromEntries(lista.map(([k, v]) => [k.toLowerCase(), v]));
-    const r = separarRemitente(str(body.from) || str(body.sender));
-    c = { messageId: str(body['Message-Id']) || cab['message-id'] || '', de: r.email || str(body.sender).toLowerCase(), deNombre: r.nombre, para: str(body.recipient), asunto: str(body.subject), texto: str(body['body-plain']), html: str(body['body-html']), cabeceras: cab,
-      adjuntos: Array.from({ length: Number(body['attachment-count']) || 0 }, (_, i) => ({ nombre: `adjunto ${i + 1}`, tipo: '', tam: 0 })), recibido: ahoraISO };
-  } else throw new Error('Formato de aviso desconocido.');
-  if (!c.de) throw new Error('El correo no tiene remitente.');
-  c.messageId = c.messageId.trim().replace(/^<|>$/g, '') || `sin-id-${createHmac('sha256', 'crm').update(`${c.de}|${c.asunto}|${c.texto || c.html}`).digest('hex').slice(0, 32)}`;
-  const fecha = Date.parse(cabecera(c, 'date'));
-  if (Number.isFinite(fecha) && Math.abs(fecha - Date.parse(ahoraISO)) < 3 * 86_400_000) c.recibido = new Date(fecha).toISOString();
-  return c;
-}
-
 // ── Seguridad ────────────────────────────────────────────────────────────────
 const igual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
-/** Contraseña de la URL del servicio de entrada (https://crm:SECRETO@…): llega como Basic. */
-export function autorizadoBasic(authorization: string, secreto: string): boolean {
-  if (!secreto) return false;
-  const m = authorization.match(/^Basic\s+(.+)$/i); if (!m) return false;
-  const [, clave = ''] = Buffer.from(m[1], 'base64').toString().split(/:(.*)/s);
-  return igual(clave, secreto);
-}
-/** Firma de Mailgun: HMAC-SHA256(timestamp + token) con la clave de firma; caduca a los 10 minutos. */
-export function firmaMailgun(body: any, clave: string, ahoraMs: number): boolean {
-  const sig = body?.signature && typeof body.signature === 'object' ? body.signature : body;
-  const ts = str(sig?.timestamp), token = str(sig?.token), firma = str(sig?.signature);
-  if (!clave || !ts || !token || !firma || Math.abs(ahoraMs / 1000 - Number(ts)) > 600) return false;
-  return igual(createHmac('sha256', clave).update(ts + token).digest('hex'), firma);
-}
 /** Enlaces de los botones de los avisos («Sí, contactado», «Sigue en conversación»…): firmados y con caducidad. */
 export function firmarAccion(secreto: string, leadId: string, accion: string, caducaMs: number): string {
   const p = Buffer.from(JSON.stringify({ l: leadId, a: accion, e: caducaMs })).toString('base64url');

@@ -153,6 +153,20 @@ export function detectarCanal(c: Pick<CorreoEntrante, 'de' | 'asunto' | 'texto' 
   if (/^(no-?reply|noreply|notificaciones?|notifications?|mailer-daemon|postmaster)@/.test(de)) return 'Otro';
   return 'Email';
 }
+/** Correo escrito por nosotros (los formularios de la web salen de nuestro dominio, pero son clientes). */
+export const esNuestro = (de: string, canal: CanalEntrada) => canal === 'Email' && DOMINIOS_PROPIOS.includes(dominio(de.toLowerCase()));
+/** Teléfonos de La Montada: aparecen en las respuestas citadas y no son del cliente. */
+const TELEFONOS_PROPIOS = ['692311097'];
+/** Quita lo citado de correos anteriores y nuestros teléfonos. Un reenvío se deja entero. */
+export function soloDelCliente(texto: string, asunto: string): string {
+  let t = texto;
+  if (!/^\s*(rv|fwd?|reenviado)\s*:/i.test(asunto)) {
+    const corte = t.search(/^[ \t>]*(El [^\n]{5,160}(\n(?!El )[^\n]{0,80})?escribi[oó]:|On [^\n]{5,160}(\n(?!On )[^\n]{0,80})?wrote:|-{2,}\s*(Mensaje original|Original Message)|De: [^\n]+\n\s*(Enviado|Fecha|Para)[^\n]*:)/m);
+    if (corte > 0 && t.slice(0, corte).trim()) t = t.slice(0, corte);
+    const propias = t.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n'); if (propias.trim()) t = propias;
+  }
+  return t.replace(/(?:(?:\+|00)?34[\s.-]?)?[6789](?:[\s.-]?\d){8}/g, (n) => (TELEFONOS_PROPIOS.includes(claveTelefono(n)) ? '' : n)).trim();
+}
 export type Ignorado = { motivo: string } | null;
 /**
  * Qué correos no son leads: listas y envíos masivos, spam, avisos automáticos, proveedores (lista editable)
@@ -167,7 +181,7 @@ export function motivoIgnorar(c: CorreoEntrante, canal: CanalEntrada, lista: str
     else if (de.includes(l)) return { motivo: `Lista de ignorados (remitente «${x}»)` };
   }
   if (canal === 'Bodas.net' || canal === 'Web' || canal === 'Instagram' || canal === 'Meta (anuncios)') return null;
-  if (DOMINIOS_PROPIOS.includes(dominio(de))) return { motivo: 'Correo nuestro (no es un cliente)' };
+  if (esNuestro(de, canal)) return { motivo: 'Correo nuestro (no es un cliente)' };
   if (cabecera(c, 'List-Unsubscribe') || cabecera(c, 'List-Id') || /^(bulk|list)$/i.test(cabecera(c, 'Precedence')) || /newsletter|boletin|unsubscribe|darse de baja/.test(asunto)) return { motivo: 'Newsletter o envío masivo' };
   if ((cabecera(c, 'Auto-Submitted') && !/^no$/i.test(cabecera(c, 'Auto-Submitted'))) || canal === 'Otro' || /^(respuesta automatica|automatic reply|auto(matic)?[- ]?reply|out of office|fuera de la oficina|delivery status|undeliverable|no se ha podido entregar)/.test(asunto)) return { motivo: 'Notificación automática' };
   return null;

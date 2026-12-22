@@ -1,9 +1,9 @@
-// Ajustes → CRM: correo de entrada (leads automáticos), modo revisión, turnos y lista de ignorados.
+// Ajustes → CRM: carpeta «Ventas» del correo (leads automáticos), modo revisión, turnos y lista de ignorados.
 // Apartado nuevo: no cambia la pantalla del CRM.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Copy, Send } from 'lucide-react';
-import { PageHeader, Btn, FormGroup, Field, Pill, ToggleCard, Metric } from '../../components/kit';
+import { ArrowLeft, FolderSync, Send } from 'lucide-react';
+import { PageHeader, Btn, FormGroup, Pill, ToggleCard, Metric } from '../../components/kit';
 import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../store/useAuthStore';
 import { PERSONAS_CRM, sumarDias } from '../../lib/crm';
@@ -17,16 +17,15 @@ const corta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)
 export function CrmAjustes() {
   const edit = useAuthStore((s) => s.canEditLinea('montada_sound'));
   const [cfg, setCfg] = useState<ConfigCRM | null>(null), [srv, setSrv] = useState<AjustesEntrada | null>(null);
-  const [ignorar, setIgnorar] = useState(''), [direccion, setDireccion] = useState('');
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [aviso, setAviso] = useState('');
-  const [prueba, setPrueba] = useState<Record<string, any> | null>(null), [verUrl, setVerUrl] = useState(false);
+    const [busy, setBusy] = useState(false), [error, setError] = useState(''), [aviso, setAviso] = useState('');
+  const [prueba, setPrueba] = useState<Record<string, any> | null>(null);
   const hoy = leadToday();
 
   useEffect(() => {
     let vivo = true;
-    void supabase.from('crm_config').select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,direccion_entrada').eq('id', 1).maybeSingle().then(({ data, error: e }) => {
+    void supabase.from('crm_config').select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_leida_en,carpeta_resultado').eq('id', 1).maybeSingle().then(({ data, error: e }) => {
       if (!vivo) return; if (e) { setError(e.message); return; }
-      const c = data as ConfigCRM | null; if (c) { setCfg(c); setIgnorar(c.ignorar.join('\n')); setDireccion(c.direccion_entrada); }
+      const c = data as ConfigCRM | null; if (c) { setCfg(c); }
     });
     if (edit) void llamarCRM<AjustesEntrada>('ajustes_entrada').then((r) => vivo && setSrv(r), (e: Error) => vivo && setError(e.message));
     return () => { vivo = false; };
@@ -34,7 +33,7 @@ export function CrmAjustes() {
 
   const guardar = async (c: Partial<ConfigCRM>, ok: string) => {
     setBusy(true); setError(''); setAviso('');
-    const { data, error: e } = await supabase.from('crm_config').update(c).eq('id', 1).select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,direccion_entrada').single();
+    const { data, error: e } = await supabase.from('crm_config').update(c).eq('id', 1).select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_leida_en,carpeta_resultado').single();
     setBusy(false);
     if (e || !data) { setError(e?.message ?? 'No se ha podido guardar.'); return; }
     setCfg(data as ConfigCRM); setAviso(ok);
@@ -42,29 +41,23 @@ export function CrmAjustes() {
   const enviarPrueba = async () => {
     setBusy(true); setError(''); setPrueba(null);
     try {
-      const r = await llamarCRM<Record<string, any>>('probar_correo', {});
-      if (r.modo === 'real') {
-        // Ha salido de verdad: se espera a que vuelva por el servicio de entrada.
-        setPrueba({ ...r, motivo: 'Enviado. Esperando a que llegue…' });
-        for (let i = 0; i < 20; i++) {
-          await new Promise((ok) => setTimeout(ok, 3000));
-          const { data } = await supabase.from('crm_correos').select('resultado,motivo,canal').eq('message_id', r.message_id).maybeSingle();
-          if (data && data.resultado !== 'pendiente') { setPrueba({ ...r, ...data }); return; }
-        }
-        setPrueba({ ...r, resultado: 'error', motivo: 'Ha salido, pero en 1 minuto no ha llegado a la app. Revisa el reenvío y el servicio de entrada.' });
-      } else setPrueba(r);
+      setPrueba(await llamarCRM<Record<string, any>>('probar_correo', {}));
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const leerCarpeta = async (encendido = cfg?.automatico) => {
+    setBusy(true); setError('');
+    try {
+      const x = await llamarCRM<{ modo: string; total?: number; primera?: boolean; terminado?: boolean; nuevos?: number; leads?: number; anadidos?: number; errores?: number }>('leer_carpeta', {});
+      setAviso(x.modo === 'comprobar' ? `Conexión correcta: la carpeta «Ventas» tiene ${x.total} correos. No se ha leído ninguno.`
+        : x.primera ? 'Listo: a partir de ahora entra en el CRM lo que muevas a «Ventas». Lo que ya había no se importa.'
+          : `${x.nuevos ? `${x.nuevos} correos nuevos: ${x.leads} leads creados, ${x.anadidos} añadidos a leads que ya existían${x.errores ? `, ${x.errores} con error` : ''}.` : 'No hay correos nuevos en «Ventas».'}${x.terminado ? '' : ' Quedan más: vuelve a pulsar.'}`);
+      if (encendido) { const { data } = await supabase.from('crm_config').select('carpeta_leida_en,carpeta_resultado').eq('id', 1).single(); if (data) setCfg((c) => c && { ...c, ...data }); }
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
   if (!cfg) return <div><PageHeader title="Ajustes del CRM" /><p role="status" className="text-ink-3">{error || 'Cargando…'}</p></div>;
   const finRevision = cfg.revision_desde ? sumarDias(cfg.revision_desde, 7) : null;
-  const pasos: string[] = [
-    'Crea una cuenta gratuita en CloudMailin (cloudmailin.com) con el correo de La Montada. Te da una dirección del tipo algo@cloudmailin.net: no hace falta tocar el dominio.',
-    'En CloudMailin → Edit Target: pega la URL de abajo y elige el formato «JSON - Normalized». Luego, en «Authorization Settings», pon el usuario y la contraseña de abajo. Guarda.',
-    'Copia aquí la dirección que te da CloudMailin y pulsa «Guardar dirección».',
-    'En Hostinger: hPanel → Correos → lamontada.es → Reenvíos (Forwarders) → Crear reenvío. De: el buzón donde llegan los clientes (p. ej. info@lamontada.es). A: la dirección de CloudMailin. Guarda. No hace falta la contraseña del correo.',
-    'Comprueba que los correos siguen llegando también a vuestro buzón (el reenvío deja una copia) y pulsa «Enviar correo de prueba».',
-  ];
   return <div>
     <PageHeader title="Ajustes del CRM"><Link to={RUTA} className="btn btn-ghost"><ArrowLeft size={16} />Volver al CRM</Link></PageHeader>
     {error && <div role="alert" className="banner banner-danger mb-4">{error}</div>}
@@ -74,46 +67,31 @@ export function CrmAjustes() {
       <div className="field field-wide">
         <ToggleCard label={cfg.automatico ? `Encendido desde el ${corta(cfg.automatico_desde ?? hoy)}` : 'Apagado'} checked={cfg.automatico} onChange={(v) => {
           if (!edit || busy) return;
-          if (v && !window.confirm('¿Encender el CRM automático? Los correos que lleguen crearán leads y empezarán los avisos (en modo revisión no avisa hasta aprobar cada lead).')) return;
-          void guardar(v ? { automatico: true, automatico_desde: hoy, ...(cfg.modo_revision && !cfg.revision_desde && { revision_desde: hoy }) } : { automatico: false }, v ? 'CRM automático encendido.' : 'CRM automático apagado: los correos se guardan sin procesar.');
+          if (v && !window.confirm('¿Encender el CRM automático? Cada noche a las 22:00 los correos nuevos de «Ventas» crearán leads y empezarán los avisos (en modo revisión no avisa hasta aprobar cada lead).')) return;
+          void guardar(v ? { automatico: true, automatico_desde: hoy, ...(cfg.modo_revision && !cfg.revision_desde && { revision_desde: hoy }) } : { automatico: false }, v ? 'CRM automático encendido.' : 'CRM automático apagado.').then(() => { if (v && srv?.buzon) void leerCarpeta(true); });
         }}>
-          <p className="text-[13.5px] text-ink-2">Los correos que lleguen a la dirección de entrada crean o actualizan leads, y salen los avisos: el mismo día (19:00), al día siguiente (10:00), a los 7 días y el resumen de las 9:00.</p>
+          <p className="text-[13.5px] text-ink-2">Cada noche a las 22:00 se lee la carpeta «Ventas» de info@lamontada.es y se crean o actualizan los leads. Los avisos salen de día: a las 10:00 si nadie ha contactado, a los 7 días y el resumen de las 9:00.</p>
         </ToggleCard>
-        {!cfg.automatico && <p className="text-[13px] text-ink-3 mt-2">Apagado: los correos que lleguen se guardan en «Correos recibidos» sin procesar y no avisa a nadie.</p>}
+        {!cfg.automatico && <p className="text-[13px] text-ink-3 mt-2">Apagado: no se lee el correo y no avisa a nadie.</p>}
       </div>
     </FormGroup>
 
-    <FormGroup title="Correo de entrada">
-      <Field label="Dirección de entrada" wide hint="La que da el servicio de entrada. Hostinger reenvía aquí los correos de los clientes.">
-        <input className="input-form" type="email" placeholder="algo@cloudmailin.net" value={direccion} disabled={!edit} onChange={(e) => setDireccion(e.target.value)} />
-      </Field>
-      {edit && <div className="field field-wide"><Btn disabled={busy || direccion.trim() === cfg.direccion_entrada} onClick={() => void guardar({ direccion_entrada: direccion.trim() }, 'Dirección de entrada guardada.')}>Guardar dirección</Btn></div>}
-      {srv?.admin && srv.webhook && <div className="field field-wide">
-        <span className="field-label">Datos para CloudMailin (la contraseña no se comparte)</span>
-        <dl className="space-y-1.5 text-[13px]">{([['URL', srv.webhook.url], ['Usuario', srv.webhook.usuario], ['Contraseña', srv.webhook.clave]] as const).map(([k, v]) => <div key={k} className="flex flex-wrap items-center gap-2">
-          <dt className="w-20 text-ink-3">{k}</dt>
-          <dd className="break-all">{k === 'Contraseña' && !verUrl ? '••••••••••••' : v}</dd>
-          {k === 'Contraseña' && <Btn variant="ghost" onClick={() => setVerUrl((x) => !x)}>{verUrl ? 'Ocultar' : 'Mostrar'}</Btn>}
-          <Btn variant="ghost" aria-label={`Copiar ${k}`} onClick={() => void navigator.clipboard.writeText(v).then(() => setAviso(`${k}: copiado.`), () => setError('No se ha podido copiar.'))}><Copy size={15} />Copiar</Btn>
-        </div>)}</dl>
-      </div>}
-      {srv && !srv.admin && <p className="field field-wide text-[13px] text-ink-3">Los datos de conexión solo los ve quien administra la app.</p>}
-      <div className="field field-wide">
-        <span className="field-label">Pasos</span>
-        <ol className="list-decimal pl-5 text-[13.5px] text-ink-2 space-y-1.5">{pasos.map((p) => <li key={p}>{p}</li>)}</ol>
-        <p className="text-[12.5px] text-ink-3 mt-2">Solo llegan los correos que entran: vuestras respuestas no pasan por aquí. Por eso cada lead tiene «Contactado hoy» y «Escrito hoy».</p>
+    <FormGroup title="Carpeta «Ventas» del correo">
+      <div className="field field-wide text-[13.5px] text-ink-2 space-y-1.5">
+        <p>Mueve a «Ventas» los correos de clientes, como siempre. El CRM solo lee esa carpeta: no borra, no mueve y no marca nada como leído.</p>
+        <p>Cada lead lleva apuntado por dónde entró: Bodas.net, web, Instagram, anuncios o correo.</p>
+        <p className="text-ink-3">{cfg.carpeta_resultado?.fallo ? `La última lectura falló: ${cfg.carpeta_resultado.fallo}` : cfg.carpeta_leida_en ? `Última lectura: ${new Date(cfg.carpeta_leida_en).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' })} · ${cfg.carpeta_resultado?.nuevos ?? 0} correos nuevos, ${cfg.carpeta_resultado?.leads ?? 0} leads creados.` : 'Aún no se ha leído ninguna vez.'}</p>
       </div>
       {srv && <div className="field field-wide flex flex-wrap gap-2">
-        <Pill tone={srv.ia ? 'positive' : 'warning'}>{srv.ia ? 'IA lista' : 'Falta la clave de la IA (ANTHROPIC_API_KEY)'}</Pill>
-        <Pill tone={srv.correo ? 'positive' : 'warning'}>{srv.correo ? 'Correo de avisos listo' : 'Avisos por correo sin configurar (CORREO_USUARIO / CORREO_CLAVE)'}</Pill>
-        <Pill tone={cfg.direccion_entrada ? 'positive' : 'warning'}>{cfg.direccion_entrada ? 'Dirección guardada' : 'Falta la dirección de entrada'}</Pill>
+        <Pill tone={srv.buzon ? 'positive' : 'warning'}>{srv.buzon ? 'Buzón configurado' : 'Falta la contraseña del buzón en Vercel (CORREO_CLAVE)'}</Pill>
+        <Pill tone={srv.ia ? 'positive' : 'neutral'}>{srv.ia ? 'IA lista' : 'Sin IA: los correos normales entran con más campos en «Revisar»'}</Pill>
       </div>}
+      {edit && srv?.buzon && <div className="field field-wide"><Btn variant="primary" disabled={busy} onClick={() => void leerCarpeta()}><FolderSync size={15} />{cfg.automatico ? 'Leer «Ventas» ahora' : 'Comprobar la conexión'}</Btn></div>}
       {edit && <div className="field field-wide">
-        <Btn variant="primary" disabled={busy} onClick={() => void enviarPrueba()}><Send size={15} />Enviar correo de prueba</Btn>
+        <Btn disabled={busy} onClick={() => void enviarPrueba()}><Send size={15} />Probar con un ejemplo inventado</Btn>
         {prueba && <div className="mt-3 rounded-xl bg-black/[.03] p-3 text-[13.5px]">
-          <div className="flex flex-wrap items-center gap-2 mb-1">{prueba.resultado && RESULTADOS[prueba.resultado as keyof typeof RESULTADOS] && <Pill tone={RESULTADOS[prueba.resultado as keyof typeof RESULTADOS][1]}>{RESULTADOS[prueba.resultado as keyof typeof RESULTADOS][0]}</Pill>}{prueba.canal && <span className="text-ink-3">Canal: {prueba.canal}</span>}{prueba.modo === 'simulado' && <Pill tone="info">Simulado · no se ha guardado</Pill>}</div>
+          <div className="flex flex-wrap items-center gap-2 mb-1">{prueba.resultado && RESULTADOS[prueba.resultado as keyof typeof RESULTADOS] && <Pill tone={RESULTADOS[prueba.resultado as keyof typeof RESULTADOS][1]}>{RESULTADOS[prueba.resultado as keyof typeof RESULTADOS][0]}</Pill>}{prueba.canal && <span className="text-ink-3">Canal: {prueba.canal}</span>}<Pill tone="info">Ejemplo · no se ha guardado</Pill></div>
           <p>{prueba.motivo}</p>
-          {prueba.modo === 'simulado' && <p className="text-ink-3 mt-1">No ha salido un correo de verdad: {prueba.motivo_simulado}. Se ha pasado el ejemplo por el mismo proceso.</p>}
           {prueba.datos && <p className="text-ink-3 mt-1">Datos leídos: {[prueba.datos.nombre, prueba.datos.telefono, prueba.datos.email, prueba.datos.fechaEvento && corta(prueba.datos.fechaEvento), prueba.datos.zona, prueba.datos.invitados && `${prueba.datos.invitados} invitados`, (prueba.datos.servicios ?? []).join(', ')].filter(Boolean).join(' · ')}{prueba.revisar?.length ? ` · Revisar: ${prueba.revisar.map((k: string) => ETIQUETA_REVISAR[k] ?? k).join(', ')}` : ''}</p>}
         </div>}
       </div>}
@@ -141,12 +119,6 @@ export function CrmAjustes() {
       </div>
     </FormGroup>
 
-    <FormGroup title="Correos que se ignoran">
-      <Field label="Remitentes y asuntos (uno por línea)" wide hint="Un trozo del remitente (dominio o dirección), o «asunto:» y un texto del asunto. Además se ignoran solos el spam, las newsletters, los avisos automáticos y nuestros propios correos.">
-        <textarea className="input-form" rows={8} value={ignorar} disabled={!edit} onChange={(e) => setIgnorar(e.target.value)} />
-      </Field>
-      {edit && <div className="field field-wide"><Btn disabled={busy} onClick={() => void guardar({ ignorar: [...new Set(ignorar.split('\n').map((x) => x.trim()).filter(Boolean))] }, 'Lista de ignorados guardada.')}>Guardar lista</Btn></div>}
-    </FormGroup>
     <p className="text-[13px] text-ink-3 mt-4"><Link to={`${RUTA}/correos`} className="underline">Ver los correos recibidos</Link></p>
   </div>;
 }
