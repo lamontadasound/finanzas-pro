@@ -187,6 +187,13 @@ export function motivoIgnorar(c: CorreoEntrante, canal: CanalEntrada, lista: str
   return null;
 }
 
+/** Sin IA: ¿este correo normal parece de alguien que pide algo? Lo que se cuele lo para quien da el OK. */
+export function pareceCliente(asunto: string, texto: string): boolean {
+  const t = sinAcentos(`${asunto}\n${texto}`);
+  if (/factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|os ofrecemos|te ofrecemos|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de/.test(t)) return false;
+  return !!extraerTipo(t) || extraerServicios(t).length > 0 || /presupuesto|precio|disponib|tarifa|contratar|cotizacion|\bevento\b/.test(t);
+}
+
 /** Lo sacado sin IA: Bodas.net y la web tienen formato fijo; en el resto sirve de pista. */
 export function datosSinIA(c: CorreoEntrante, canal: CanalEntrada, hoy: string): DatosLead {
   const texto = textoDe(c), d = datosDeEtiquetas(texto, hoy);

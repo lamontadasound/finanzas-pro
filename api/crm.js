@@ -91382,6 +91382,12 @@ function motivoIgnorar(c, canal, lista) {
   if (cabecera(c, "Auto-Submitted") && !/^no$/i.test(cabecera(c, "Auto-Submitted")) || canal === "Otro" || /^(respuesta automatica|automatic reply|auto(matic)?[- ]?reply|out of office|fuera de la oficina|delivery status|undeliverable|no se ha podido entregar)/.test(asunto)) return { motivo: "Notificaci\xF3n autom\xE1tica" };
   return null;
 }
+function pareceCliente(asunto, texto) {
+  const t = sinAcentos(`${asunto}
+${texto}`);
+  if (/factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|os ofrecemos|te ofrecemos|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de/.test(t)) return false;
+  return !!extraerTipo(t) || extraerServicios(t).length > 0 || /presupuesto|precio|disponib|tarifa|contratar|cotizacion|\bevento\b/.test(t);
+}
 function datosSinIA(c, canal, hoy) {
   const texto = textoDe(c), d = datosDeEtiquetas(texto, hoy);
   if (!d.email && canal !== "Bodas.net" && canal !== "Web" && !/(instagram|facebook|meta)/.test(dominio(c.de))) d.email = normalizarEmail(c.de);
@@ -91495,7 +91501,7 @@ var UTILES = ["list-unsubscribe", "list-id", "precedence", "auto-submitted", "x-
 var cabecerasUtiles = (c) => Object.fromEntries(UTILES.map((k) => [k, cabecera(c, k)]).filter(([, v]) => v).map(([k, v]) => [k, v.slice(0, 300)]));
 var deFila = (f) => ({ messageId: f.message_id, de: f.de, deNombre: f.de_nombre, para: "", asunto: f.asunto, texto: f.texto, html: "", cabeceras: f.cabeceras ?? {}, adjuntos: f.adjuntos ?? [], recibido: f.recibido_en });
 var FORMATO_FIJO = ["Bodas.net", "Web"];
-var SIN_IA = "Sin IA no se sabe si es un cliente. Si lo es, mu\xE9velo a \xABVentas\xBB o pulsa \xABReprocesar\xBB.";
+var SIN_IA = "No parece un cliente. Si lo es, mu\xE9velo a \xABLeads\xBB o pulsa \xABReprocesar\xBB.";
 var RUTA_CRM = "/lineas/montada-sound/crm";
 var nombreDe = (l) => l.anonimizado_en || !l.nombre ? `Lead #${l.numero ?? ""}` : l.nombre;
 async function procesar(repo, correo2, ia, opciones = {}) {
@@ -91527,13 +91533,14 @@ async function procesar(repo, correo2, ia, opciones = {}) {
     if (!FORMATO_FIJO.includes(canal)) {
       const conocido = !!opciones.entrada && (canal === "Meta (anuncios)" || (await repo.leadsDelContacto(normalizarEmail(reglas.email), "")).some((l) => !l.anonimizado_en));
       const sinDuda = opciones.carpeta || conocido;
-      if (!ia && opciones.entrada && !conocido) return await terminar({ resultado: "ignorado", motivo: SIN_IA, canal, datos: reglas });
-      if (!ia && !sinDuda) return await terminar({ resultado: "error", motivo: "Error \u2013 reprocesar: la IA no est\xE1 configurada (falta ANTHROPIC_API_KEY).", canal, datos: reglas });
+      const parece = !!opciones.entrada && pareceCliente(correo2.asunto, soloDelCliente(textoDe(correo2), correo2.asunto));
+      if (!ia && opciones.entrada && !conocido && !parece) return await terminar({ resultado: "ignorado", motivo: SIN_IA, canal, datos: reglas });
+      if (!ia && !sinDuda && !parece) return await terminar({ resultado: "error", motivo: "Error \u2013 reprocesar: la IA no est\xE1 configurada (falta ANTHROPIC_API_KEY).", canal, datos: reglas });
       let lectura = null;
       try {
         lectura = ia && await ia({ de: correo2.de, asunto: correo2.asunto, texto }, hoy);
       } catch (e) {
-        if (!sinDuda) return await terminar({ resultado: "error", motivo: `Error \u2013 reprocesar: ${errorIA(e)}`, canal, datos: reglas });
+        if (!sinDuda && !parece) return await terminar({ resultado: "error", motivo: `Error \u2013 reprocesar: ${errorIA(e)}`, canal, datos: reglas });
       }
       if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: "ignorado", motivo: `No es un cliente: ${lectura.motivoNoCliente || "sin motivo"}`, canal });
       if (lectura) {
@@ -130246,7 +130253,7 @@ async function enviarCorreo(para, m) {
   if (!hayCorreo() || !para) return false;
   try {
     const t = nodemailer_default.createTransport({ host: CORREO.servidor, port: 465, secure: true, auth: { user: CORREO.usuario, pass: CORREO.clave }, connectionTimeout: 8e3 });
-    await t.sendMail({ from: `La Montada \xB7 CRM <${CORREO.usuario}>`, to: para, subject: m.asunto, html: m.html, ...m.texto && { text: m.texto }, ...m.messageId && { messageId: m.messageId } });
+    await t.sendMail({ from: `${m.de ?? "La Montada \xB7 CRM"} <${CORREO.usuario}>`, to: para, subject: m.asunto, html: m.html, ...m.texto && { text: m.texto }, ...m.messageId && { messageId: m.messageId } });
     return true;
   } catch (e) {
     console.error("correo", e.message);
@@ -130261,6 +130268,46 @@ async function destinatarios(db) {
     return { nombre: p.nombre, usuario: u?.id ?? null, email: p.email || u?.email || "" };
   });
 }
+
+// src/lib/crmRespuestas.ts
+function casoDe(l) {
+  const s = l.servicios_ofrecidos ?? [];
+  if (s.includes("Instalaci\xF3n")) return "instalacion";
+  if (l.servicio === "boda") return "boda";
+  if (s.includes("Casino")) return "casino";
+  if (l.servicio === "alquiler" || s.length === 1 && s[0] === "Alquiler") return "alquiler";
+  return "evento";
+}
+var fechaLarga = (f) => {
+  const [y, m, d] = f.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
+};
+function respuestaPreparada(l, caso = casoDe(l)) {
+  const nombre = /^sin nombre/i.test(l.nombre.trim()) ? "" : l.nombre.trim().split(/\s+/)[0], quien = l.contacto?.trim();
+  const saludo = `Hola${nombre ? `, ${nombre}` : ""}. Soy ${quien ? `${quien}, de` : "del equipo de"} La Montada.`;
+  const donde = l.zona?.trim() ? ` en ${l.zona.trim()}` : "", cuando = l.fecha_evento ? ` para el ${fechaLarga(l.fecha_evento)}` : "";
+  const intro = {
+    boda: `\xA1Enhorabuena por la boda! Gracias por pensar en nosotros${cuando}${donde}.`,
+    casino: `Gracias por escribirnos por el casino${cuando}${donde}.`,
+    instalacion: `Gracias por escribirnos por la instalaci\xF3n${donde}.`,
+    alquiler: `Gracias por escribirnos por el alquiler${cuando}${donde}.`,
+    evento: `Gracias por escribirnos por tu evento${cuando}${donde}.`
+  };
+  const falta = caso === "instalacion" ? "Para orientarte bien, \xBFnos cuentas c\xF3mo es el espacio y qu\xE9 necesitas?" : l.fecha_evento ? "Estamos mirando la disponibilidad de ese d\xEDa." : "\xBFQu\xE9 fecha ten\xE9is pensada? As\xED miramos la disponibilidad.";
+  return `${saludo}
+
+${intro[caso]} ${falta}
+
+\xBFTe viene bien una llamada corta para contarnos lo que buscas y prepararte una propuesta? Dinos qu\xE9 d\xEDa y a qu\xE9 hora te va mejor.
+
+Un saludo,
+${quien ? `${quien} \xB7 ` : ""}La Montada`;
+}
+var telWhatsApp = (t) => {
+  const n = t.replace(/\D/g, "").replace(/^00/, "");
+  return /^[6-9]\d{8}$/.test(n) ? `34${n}` : n.length >= 10 ? n : "";
+};
+var enlaceWhatsApp = (t, texto) => `https://wa.me/${telWhatsApp(t)}?text=${encodeURIComponent(texto)}`;
 
 // server/crm/automatico.ts
 var RUTA_CRM2 = "/lineas/montada-sound/crm";
@@ -130364,7 +130411,63 @@ async function tick(db, ahora = /* @__PURE__ */ new Date()) {
   }
   const resumen = hora >= "09:00" ? await resumenDiario(db, cfg, hoy, momento2) : null;
   const carpeta = await buzonEnCadaPasada(db, cfg, hora);
-  return { activo: true, momento: momento2, avisos: enviados, resumen, carpeta };
+  const primeros = await pedirPrimerMensaje(db, cfg, hoy, hora, tick_secreto, ms);
+  return { activo: true, momento: momento2, avisos: enviados, resumen, carpeta, primeros };
+}
+function enHorario(fecha, hora) {
+  const domingo = (/* @__PURE__ */ new Date(`${fecha}T12:00:00Z`)).getUTCDay() === 0;
+  return domingo ? hora >= "10:00" && hora < "17:00" : hora >= "08:00" && hora < "21:00";
+}
+function mensajeOK(l, secreto, ahoraMs) {
+  const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok2 = boton(secreto, l, "enviar", ahoraMs);
+  const como = l.email ? `Si das el OK, se env\xEDa desde info@ a ${esc(l.email)}.` : wa ? "No ha dejado correo: se env\xEDa por WhatsApp con un toque." : "No ha dejado correo ni tel\xE9fono: cont\xE9stale por donde escribi\xF3.";
+  const botones = [...l.email ? [{ titulo: "OK, revisar y enviar", url: ok2 }] : [], ...wa ? [{ titulo: "Enviar por WhatsApp", url: enlaceWhatsApp(l.telefono, texto) }] : [], ...!l.email ? [{ titulo: "Ya se lo he enviado", url: boton(secreto, l, "contactado", ahoraMs) }] : [], { titulo: "Abrir el lead", url: `${URL_APP}${abrirLead(l)}` }];
+  return {
+    titulo: `Nuevo lead: ${n}`,
+    cuerpo: "Tienes el primer mensaje escrito. Dale a OK para enviarlo.",
+    url: abrirLead(l),
+    ...l.email && { acciones: [{ accion: "abrir", titulo: "Ver el mensaje", url: ok2 }] },
+    correo: { asunto: `Nuevo lead #${l.numero ?? ""} (${l.canal || "correo"}) \xB7 \xBFEnv\xEDo este mensaje?`, html: correoHtml("Hola, Julia:", [`Ha entrado <b>${esc(n)}</b> por ${esc(l.canal || "correo")}${l.notas ? `: \xAB${esc(l.notas.slice(0, 400))}\xBB` : "."}`, `Le escribir\xEDa esto:`, `<span style="display:block;background:#f5f2ef;border-radius:12px;padding:14px">${esc(texto).replace(/\n/g, "<br>")}</span>`, como], botones) }
+  };
+}
+async function pedirPrimerMensaje(db, cfg, hoy, hora, secreto, ms) {
+  if (!cfg.automatico_desde || !enHorario(hoy, hora)) return 0;
+  const ls = ok(await db.from("sound_leads").select("*").eq("eliminado", false).eq("estado", "pendiente").eq("origen", "correo").is("primer_contacto", null).is("anonimizado_en", null).gte("fecha", cfg.automatico_desde).limit(200));
+  let n = 0;
+  for (const l of ls) {
+    const clave = `pregunta:${l.id}`, r = await db.from("crm_envios").insert({ clave });
+    if (r.error) {
+      if (r.error.code === "23505") continue;
+      throw new Error(r.error.message);
+    }
+    const a = await mandar(db, ["Julia"], mensajeOK(l, secreto, ms));
+    if (!a.some((x) => x.correo || x.push)) {
+      await db.from("crm_envios").delete().eq("clave", clave);
+      continue;
+    }
+    n++;
+  }
+  return n;
+}
+async function enviarPrimera(db, leadId, texto, quien = null, ahora = /* @__PURE__ */ new Date(), enviar = enviarCorreo) {
+  const l = ok(await db.from("sound_leads").select("*").eq("id", leadId).maybeSingle()), t = texto.trim();
+  if (!l || l.anonimizado_en) return { ok: false, texto: "Este lead ya no existe." };
+  if (l.estado !== "pendiente") return { ok: false, texto: `${nombreLead(l)} ya no est\xE1 pendiente: no se ha enviado nada.` };
+  if (l.primer_contacto) return { ok: false, texto: `A ${nombreLead(l)} ya se le hab\xEDa contactado: no se ha enviado nada.` };
+  if (!l.email) return { ok: false, texto: "Este lead no tiene correo." };
+  if (!t || t.length > 5e3) return { ok: false, texto: "El mensaje est\xE1 vac\xEDo o es demasiado largo." };
+  const clave = `primera:${l.id}`, r = await db.from("crm_envios").insert({ clave });
+  if (r.error) return { ok: false, texto: r.error.code === "23505" ? "Este mensaje ya se hab\xEDa enviado." : "No se ha podido enviar. Vuelve a intentarlo." };
+  if (!await enviar(l.email, { asunto: "Tu solicitud a La Montada", html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, "<br>")}</div>`, texto: t, de: "La Montada" })) {
+    await db.from("crm_envios").delete().eq("clave", clave);
+    return { ok: false, texto: "El correo no ha salido. Vuelve a intentarlo." };
+  }
+  const { fecha: hoy, hora } = enMadrid(ahora);
+  const cambio = { primer_contacto: hoy, hora_primer_contacto: hora, ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null, en_revision: false };
+  ok(await db.from("sound_leads").update(cambio).eq("id", l.id));
+  await db.from("crm_actividades").insert({ lead_id: l.id, tipo: "contactado", canal: "email", texto: `Primer mensaje enviado por correo: ${t}`.slice(0, 2e3), usuario_id: quien });
+  await auditar(db, "crm_primer_mensaje", l, null, { enviado: "Primer mensaje por correo", ...cambio });
+  return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
 }
 async function leerCarpeta(db, cfg) {
   const limite = Date.now() + 28e3, repo = repoSupabase(db, cfg), ia = lector();
@@ -130669,6 +130772,15 @@ async function handler(req, res) {
     if (ruta === "accion") {
       const { tick_secreto } = await secretos(db), t = q.get("t") ?? "";
       const a = leerAccion(tick_secreto, t, Date.now());
+      if (a?.a === "enviar") {
+        if (req.method === "POST") {
+          const b = await cuerpo(req), r2 = await enviarPrimera(db, a.l, String(b.texto ?? ""));
+          return pagina(res, 200, r2.ok ? "Enviado" : "No enviado", `<p>${esc3(r2.texto)}</p>`);
+        }
+        const l = ok(await db.from("sound_leads").select("*").eq("id", a.l).maybeSingle());
+        if (!l || l.anonimizado_en || l.estado !== "pendiente" || l.primer_contacto || !l.email) return pagina(res, 200, "Nada que enviar", "<p>A este lead ya se le ha contactado o ya no est\xE1 pendiente.</p>");
+        return pagina(res, 200, "Primer mensaje", `<p>Para ${esc3(l.email)}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc3(respuestaPreparada(l))}</textarea><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px;margin-top:14px">OK, enviar</button></form>`);
+      }
       if (!a || !ACCIONES[a.a]) return req.method === "POST" ? json(res, 400, { ok: false, texto: "El enlace ha caducado." }) : pagina(res, 400, "Enlace caducado", "<p>\xC1brelo desde el CRM.</p>");
       if (req.method === "POST") {
         const r2 = await aplicarAccion(db, a.l, a.a);
@@ -130676,7 +130788,7 @@ async function handler(req, res) {
       }
       return pagina(res, 200, esc3(ACCIONES[a.a]), `<form method="post"><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px">Confirmar \xAB${esc3(ACCIONES[a.a])}\xBB</button></form>`);
     }
-    if (ruta === "reprocesar" || ruta === "probar_correo" || ruta === "ajustes_entrada" || ruta === "leer_carpeta") {
+    if (ruta === "reprocesar" || ruta === "probar_correo" || ruta === "ajustes_entrada" || ruta === "leer_carpeta" || ruta === "enviar_primera") {
       if (req.method !== "POST" && ruta !== "ajustes_entrada") return json(res, 405, { error: "Usa POST." });
       const u = await usuario2(auth);
       if (!u) return json(res, 401, { error: "Inicia sesi\xF3n." });
@@ -130684,6 +130796,10 @@ async function handler(req, res) {
       if (!puede) return json(res, 403, { error: "No tienes permiso para editar el CRM." });
       const cfg = await leerConfig(db);
       if (ruta === "ajustes_entrada") return json(res, 200, { ia: hayIA(), buzon: hayBuzon(), revision: await cifrasRevision(db, enMadrid(/* @__PURE__ */ new Date()).fecha) });
+      if (ruta === "enviar_primera") {
+        const b = await cuerpo(req);
+        return json(res, 200, await enviarPrimera(db, String(b.lead ?? ""), String(b.texto ?? ""), u.user.id));
+      }
       if (ruta === "leer_carpeta") {
         if (!hayBuzon()) return json(res, 400, { error: "Falta la contrase\xF1a del buz\xF3n en Vercel (CORREO_USUARIO / CORREO_CLAVE)." });
         try {

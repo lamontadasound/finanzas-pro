@@ -4,7 +4,7 @@ import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaC
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
-import { mensajeSieteDias, tocaLeer } from './automatico';
+import { enHorario, enviarPrimera, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -299,10 +299,41 @@ describe('Carpeta «Ventas»', () => {
     expect((await procesar(m.repo, correo({ de: 'solicitudes@bodas.net', asunto: 'Nueva solicitud', texto: BODASNET }), null, e)).resultado).toBe('lead_creado');
     expect((await procesar(m.repo, correo({ de: 'notification@facebookmail.com', asunto: 'Tienes un nuevo cliente potencial', texto: 'Nombre completo: Jorge Prieto\nCorreo electrónico: jorge.prueba@example.com' }), null, e)).resultado).toBe('lead_creado');
     expect((await procesar(m.repo, correo({ de: 'lucia.prueba@example.com', asunto: 'Re: hola', texto: 'Perfecto' }), null, e)).resultado).toBe('actividad');
-    const duda = correo({ de: 'alguien@example.com', asunto: 'Consulta', texto: 'Quiero un DJ' });
-    expect(await procesar(m.repo, duda, null, e)).toMatchObject({ resultado: 'ignorado', motivo: expect.stringContaining('Ventas') });
+    const duda = correo({ de: 'alguien@example.com', asunto: 'Consulta', texto: 'Os escribo por lo que hablamos ayer' });
+    expect(await procesar(m.repo, duda, null, e)).toMatchObject({ resultado: 'ignorado', motivo: expect.stringContaining('Leads') });
     expect((await procesar(m.repo, duda, null, { ...c, reprocesar: true })).resultado).toBe('lead_creado');
     expect(m.leads).toHaveLength(3);
+  });
+  it('Bandeja de entrada sin IA: un correo normal que pide algo entra; proveedores y facturas no', async () => {
+    const m = memoria(), e = { entrada: true };
+    const r = async (asunto: string, texto: string, de: string) => (await procesar(m.repo, correo({ de, asunto, texto }), null, e)).resultado;
+    expect(await r('Información', 'Hola, ¿tenéis disponibilidad el 5 de junio? Nos casamos en Toledo', 'virginia@example.com')).toBe('lead_creado');
+    expect(await r('Factura diciembre', 'Te adjunto la factura del evento', 'prov@example.com')).toBe('ignorado');
+    expect(await r('Colaboración', 'Os ofrecemos nuestros servicios de sonido', 'prov2@example.com')).toBe('ignorado');
+    expect(m.leads).toHaveLength(1);
+  });
+  it('Horario para preguntar: lunes a sábado 8–21, domingo 10–17', () => {
+    expect([enHorario('2026-12-28', '08:00'), enHorario('2026-12-28', '21:00'), enHorario('2027-01-02', '20:59'), enHorario('2026-12-27', '09:00'), enHorario('2026-12-27', '16:59')]).toEqual([true, false, true, false, true]);
+  });
+  it('Primer mensaje: sale una sola vez, lo apunta, y si falla el correo se puede repetir', async () => {
+    const lead = { id: 'l1', numero: 5, nombre: 'Virginia Prueba', email: 'v@example.com', telefono: '', estado: 'pendiente', canal: 'Meta (anuncios)', servicio: 'boda', en_revision: true } as Lead;
+    const claves = new Set<string>(), act: any[] = [];
+    const db = { from: (t: string) => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { ...lead }, error: null }) }) }),
+      insert: (x: any) => { if (t === 'crm_envios') { if (claves.has(x.clave)) return Promise.resolve({ error: { code: '23505' } }); claves.add(x.clave); } else if (t === 'crm_actividades') act.push(x); return Promise.resolve({ data: null, error: null }); },
+      delete: () => ({ eq: async (_: string, k: string) => { claves.delete(k); } }),
+      update: (c: any) => ({ eq: async () => { Object.assign(lead, c); return { data: null, error: null }; } }),
+    }) } as any;
+    const salidas: string[] = [];
+    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date(), async () => false)).ok).toBe(false);
+    const va = async (p: string) => { salidas.push(p); return true; };
+    // Dos OK a la vez: solo sale uno.
+    const dos = await Promise.all([enviarPrimera(db, 'l1', 'Hola', null, new Date(), va), enviarPrimera(db, 'l1', 'Hola', null, new Date(), va)]);
+    expect(dos.filter((x) => x.ok)).toHaveLength(1);
+    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date(), va)).ok).toBe(false);
+    expect(salidas).toEqual(['v@example.com']);
+    expect(lead).toMatchObject({ en_revision: false, seguimientos: 1 }); expect(lead.primer_contacto).toBeTruthy(); expect(act).toHaveLength(1);
+    expect(mensajeOK({ ...lead, primer_contacto: null }, 's', 0).correo?.html).toContain('Enhorabuena');
   });
   it('Bandeja de entrada con IA: crea al cliente y descarta al proveedor', async () => {
     const m = memoria(), e = { entrada: true };

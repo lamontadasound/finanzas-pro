@@ -28,11 +28,11 @@ export async function enviarPush(db: SupabaseClient, usuario: string, cuerpo: ob
   }
   return n;
 }
-export async function enviarCorreo(para: string, m: { asunto: string; html: string; texto?: string; messageId?: string }): Promise<boolean> {
+export async function enviarCorreo(para: string, m: { asunto: string; html: string; texto?: string; messageId?: string; de?: string }): Promise<boolean> {
   if (!hayCorreo() || !para) return false;
   try {
     const t = nodemailer.createTransport({ host: CORREO.servidor, port: 465, secure: true, auth: { user: CORREO.usuario, pass: CORREO.clave }, connectionTimeout: 8000 });
-    await t.sendMail({ from: `La Montada · CRM <${CORREO.usuario}>`, to: para, subject: m.asunto, html: m.html, ...(m.texto && { text: m.texto }), ...(m.messageId && { messageId: m.messageId }) }); return true;
+    await t.sendMail({ from: `${m.de ?? 'La Montada · CRM'} <${CORREO.usuario}>`, to: para, subject: m.asunto, html: m.html, ...(m.texto && { text: m.texto }), ...(m.messageId && { messageId: m.messageId }) }); return true;
   } catch (e) { console.error('correo', (e as Error).message); return false; }
 }
 

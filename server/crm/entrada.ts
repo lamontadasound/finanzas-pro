@@ -3,7 +3,7 @@
 // La base de datos va detrás de `Repo` para poder probarlo todo con datos inventados.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
-  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, esNuestro, motivoIgnorar, normalizarEmail, soloDelCliente, textoDe, unirDatos,
+  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, esNuestro, motivoIgnorar, normalizarEmail, pareceCliente, soloDelCliente, textoDe, unirDatos,
   type Adjunto, type CanalEntrada, type CorreoEntrante, type DatosLead,
 } from '../../src/lib/crmEntrada';
 import { reabrir } from '../../src/lib/crm';
@@ -38,7 +38,7 @@ export const cabecerasUtiles = (c: Pick<CorreoEntrante, 'cabeceras'>) => Object.
 /** Correo guardado → correo para volver a procesarlo («Reprocesar»). */
 export const deFila = (f: FilaCorreo): CorreoEntrante => ({ messageId: f.message_id, de: f.de, deNombre: f.de_nombre, para: '', asunto: f.asunto, texto: f.texto, html: '', cabeceras: f.cabeceras ?? {}, adjuntos: f.adjuntos ?? [], recibido: f.recibido_en });
 const FORMATO_FIJO: CanalEntrada[] = ['Bodas.net', 'Web'];
-const SIN_IA = 'Sin IA no se sabe si es un cliente. Si lo es, muévelo a «Ventas» o pulsa «Reprocesar».';
+const SIN_IA = 'No parece un cliente. Si lo es, muévelo a «Leads» o pulsa «Reprocesar».';
 const RUTA_CRM = '/lineas/montada-sound/crm';
 const nombreDe = (l: Pick<Lead, 'nombre' | 'numero' | 'anonimizado_en'>) => (l.anonimizado_en || !l.nombre ? `Lead #${l.numero ?? ''}` : l.nombre);
 
@@ -74,11 +74,12 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
     if (!FORMATO_FIJO.includes(canal)) {
       const conocido = !!opciones.entrada && (canal === 'Meta (anuncios)' || (await repo.leadsDelContacto(normalizarEmail(reglas.email), '')).some((l) => !l.anonimizado_en));
       const sinDuda = opciones.carpeta || conocido;
-      if (!ia && opciones.entrada && !conocido) return await terminar({ resultado: 'ignorado', motivo: SIN_IA, canal, datos: reglas });
-      if (!ia && !sinDuda) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
+      const parece = !!opciones.entrada && pareceCliente(correo.asunto, soloDelCliente(textoDe(correo), correo.asunto));
+      if (!ia && opciones.entrada && !conocido && !parece) return await terminar({ resultado: 'ignorado', motivo: SIN_IA, canal, datos: reglas });
+      if (!ia && !sinDuda && !parece) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
       let lectura: LecturaIA | null = null;
       try { lectura = ia && await ia({ de: correo.de, asunto: correo.asunto, texto }, hoy); }
-      catch (e) { if (!sinDuda) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
+      catch (e) { if (!sinDuda && !parece) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
       if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
       if (lectura) { datos = unirDatos(reglas, lectura.datos); dudosos = lectura.dudosos; }
       // Sin IA: lo sacado por reglas de un correo libre hay que mirarlo.

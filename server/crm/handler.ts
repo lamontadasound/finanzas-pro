@@ -7,8 +7,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { anonimo, cuerpo, faltan, json, servicio, type Peticion } from '../mcp/entorno';
 import { deFila, leerAccion, procesar, type FilaCorreo } from './entrada';
 import { ENTRADA, carpetaClientes, conBuzon, hayBuzon } from './carpeta';
-import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, leerCarpeta, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
+import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, enviarPrimera, leerCarpeta, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
 import { hayIA } from './ia';
+import { respuestaPreparada } from '../../src/lib/crmRespuestas';
 import { enMadrid } from '../../src/lib/crmEntrada';
 import { hoyISO } from '../mcp/datos';
 import { diasSinEscribir, planDiario, tocaEscribir } from '../../src/lib/crm';
@@ -112,6 +113,12 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       // Botones de los avisos (push y correo). GET enseña el botón (los antivirus del correo abren los enlaces); POST lo aplica.
       const { tick_secreto } = await secretos(db), t = q.get('t') ?? '';
       const a = leerAccion(tick_secreto, t, Date.now());
+      if (a?.a === 'enviar') {
+        if (req.method === 'POST') { const b = await cuerpo(req) as { texto?: string }, r = await enviarPrimera(db, a.l, String(b.texto ?? '')); return pagina(res, 200, r.ok ? 'Enviado' : 'No enviado', `<p>${esc(r.texto)}</p>`); }
+        const l = ok(await db.from('sound_leads').select('*').eq('id', a.l).maybeSingle()) as Lead | null;
+        if (!l || l.anonimizado_en || l.estado !== 'pendiente' || l.primer_contacto || !l.email) return pagina(res, 200, 'Nada que enviar', '<p>A este lead ya se le ha contactado o ya no está pendiente.</p>');
+        return pagina(res, 200, 'Primer mensaje', `<p>Para ${esc(l.email)}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l))}</textarea><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px;margin-top:14px">OK, enviar</button></form>`);
+      }
       if (!a || !ACCIONES[a.a]) return req.method === 'POST' ? json(res, 400, { ok: false, texto: 'El enlace ha caducado.' }) : pagina(res, 400, 'Enlace caducado', '<p>Ábrelo desde el CRM.</p>');
       if (req.method === 'POST') {
         const r = await aplicarAccion(db, a.l, a.a);
@@ -119,7 +126,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       }
       return pagina(res, 200, esc(ACCIONES[a.a]), `<form method="post"><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px">Confirmar «${esc(ACCIONES[a.a])}»</button></form>`);
     }
-    if (ruta === 'reprocesar' || ruta === 'probar_correo' || ruta === 'ajustes_entrada' || ruta === 'leer_carpeta') {
+    if (ruta === 'reprocesar' || ruta === 'probar_correo' || ruta === 'ajustes_entrada' || ruta === 'leer_carpeta' || ruta === 'enviar_primera') {
       if (req.method !== 'POST' && ruta !== 'ajustes_entrada') return json(res, 405, { error: 'Usa POST.' });
       const u = await usuario(auth);
       if (!u) return json(res, 401, { error: 'Inicia sesión.' });
@@ -128,6 +135,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       if (!puede) return json(res, 403, { error: 'No tienes permiso para editar el CRM.' });
       const cfg = await leerConfig(db);
       if (ruta === 'ajustes_entrada') return json(res, 200, { ia: hayIA(), buzon: hayBuzon(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
+      if (ruta === 'enviar_primera') { const b = await cuerpo(req) as { lead?: string; texto?: string }; return json(res, 200, await enviarPrimera(db, String(b.lead ?? ''), String(b.texto ?? ''), u.user.id)); }
       if (ruta === 'leer_carpeta') {
         if (!hayBuzon()) return json(res, 400, { error: 'Falta la contraseña del buzón en Vercel (CORREO_USUARIO / CORREO_CLAVE).' });
         try {

@@ -8,6 +8,7 @@ import { cerrar, diasSinEscribir, nombreLead, sumarDias } from '../../src/lib/cr
 import type { Lead } from '../../src/lib/soundLeads';
 import { claves, destinatarios, enviarCorreo, enviarPush, ok, URL_APP } from './envios';
 import { firmarAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
+import { enlaceWhatsApp, respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
 import { conBuzon, hayBuzon, leerNuevos, carpetaClientes, ENTRADA, FALLO_CLAVE, type Marca } from './carpeta';
 import { hayIA, lectorClaude, type LeerConIA } from './ia';
 
@@ -117,7 +118,57 @@ export async function tick(db: SupabaseClient, ahora = new Date()) {
   }
   const resumen = hora >= '09:00' ? await resumenDiario(db, cfg, hoy, momento) : null;
   const carpeta = await buzonEnCadaPasada(db, cfg, hora);
-  return { activo: true, momento, avisos: enviados, resumen, carpeta };
+  const primeros = await pedirPrimerMensaje(db, cfg, hoy, hora, tick_secreto, ms);
+  return { activo: true, momento, avisos: enviados, resumen, carpeta, primeros };
+}
+
+// ── Primer mensaje al lead: se prepara, Julia da el OK y se envía una sola vez ──
+/** Lunes a sábado de 8 a 21 y domingo de 10 a 17. Lo que entra fuera se pregunta al abrir. */
+export function enHorario(fecha: string, hora: string): boolean {
+  const domingo = new Date(`${fecha}T12:00:00Z`).getUTCDay() === 0;
+  return domingo ? hora >= '10:00' && hora < '17:00' : hora >= '08:00' && hora < '21:00';
+}
+export function mensajeOK(l: Lead, secreto: string, ahoraMs: number): Mensaje {
+  const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);
+  const como = l.email ? `Si das el OK, se envía desde info@ a ${esc(l.email)}.` : wa ? 'No ha dejado correo: se envía por WhatsApp con un toque.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
+  const botones = [...(l.email ? [{ titulo: 'OK, revisar y enviar', url: ok }] : []), ...(wa ? [{ titulo: 'Enviar por WhatsApp', url: enlaceWhatsApp(l.telefono, texto) }] : []), ...(!l.email ? [{ titulo: 'Ya se lo he enviado', url: boton(secreto, l, 'contactado', ahoraMs) }] : []), { titulo: 'Abrir el lead', url: `${URL_APP}${abrirLead(l)}` }];
+  return { titulo: `Nuevo lead: ${n}`, cuerpo: 'Tienes el primer mensaje escrito. Dale a OK para enviarlo.', url: abrirLead(l), ...(l.email && { acciones: [{ accion: 'abrir', titulo: 'Ver el mensaje', url: ok }] }),
+    correo: { asunto: `Nuevo lead #${l.numero ?? ''} (${l.canal || 'correo'}) · ¿Envío este mensaje?`, html: correoHtml('Hola, Julia:', [`Ha entrado <b>${esc(n)}</b> por ${esc(l.canal || 'correo')}${l.notas ? `: «${esc(l.notas.slice(0, 400))}»` : '.'}`, `Le escribiría esto:`, `<span style="display:block;background:#f5f2ef;border-radius:12px;padding:14px">${esc(texto).replace(/\n/g, '<br>')}</span>`, como], botones) } };
+}
+async function pedirPrimerMensaje(db: SupabaseClient, cfg: ConfigCompleta, hoy: string, hora: string, secreto: string, ms: number): Promise<number> {
+  if (!cfg.automatico_desde || !enHorario(hoy, hora)) return 0;
+  const ls = ok(await db.from('sound_leads').select('*').eq('eliminado', false).eq('estado', 'pendiente').eq('origen', 'correo').is('primer_contacto', null).is('anonimizado_en', null).gte('fecha', cfg.automatico_desde).limit(200)) as Lead[];
+  let n = 0;
+  for (const l of ls) {
+    const clave = `pregunta:${l.id}`, r = await db.from('crm_envios').insert({ clave });
+    if (r.error) { if (r.error.code === '23505') continue; throw new Error(r.error.message); }
+    const a = await mandar(db, ['Julia'], mensajeOK(l, secreto, ms));
+    // Si no ha salido por ningún lado, se intenta en la siguiente pasada.
+    if (!a.some((x) => x.correo || x.push)) { await db.from('crm_envios').delete().eq('clave', clave); continue; }
+    n++;
+  }
+  return n;
+}
+/** Envía el primer mensaje al cliente y lo apunta en el CRM. Una sola vez por lead. */
+export async function enviarPrimera(db: SupabaseClient, leadId: string, texto: string, quien: string | null = null, ahora = new Date(), enviar = enviarCorreo): Promise<{ ok: boolean; texto: string }> {
+  const l = ok(await db.from('sound_leads').select('*').eq('id', leadId).maybeSingle()) as Lead | null, t = texto.trim();
+  if (!l || l.anonimizado_en) return { ok: false, texto: 'Este lead ya no existe.' };
+  if (l.estado !== 'pendiente') return { ok: false, texto: `${nombreLead(l)} ya no está pendiente: no se ha enviado nada.` };
+  if (l.primer_contacto) return { ok: false, texto: `A ${nombreLead(l)} ya se le había contactado: no se ha enviado nada.` };
+  if (!l.email) return { ok: false, texto: 'Este lead no tiene correo.' };
+  if (!t || t.length > 5000) return { ok: false, texto: 'El mensaje está vacío o es demasiado largo.' };
+  const clave = `primera:${l.id}`, r = await db.from('crm_envios').insert({ clave });
+  if (r.error) return { ok: false, texto: r.error.code === '23505' ? 'Este mensaje ya se había enviado.' : 'No se ha podido enviar. Vuelve a intentarlo.' };
+  if (!await enviar(l.email, { asunto: 'Tu solicitud a La Montada', html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, '<br>')}</div>`, texto: t, de: 'La Montada' })) {
+    await db.from('crm_envios').delete().eq('clave', clave);
+    return { ok: false, texto: 'El correo no ha salido. Vuelve a intentarlo.' };
+  }
+  const { fecha: hoy, hora } = enMadrid(ahora);
+  const cambio: Partial<Lead> = { primer_contacto: hoy, hora_primer_contacto: hora, ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null, en_revision: false };
+  ok(await db.from('sound_leads').update(cambio).eq('id', l.id));
+  await db.from('crm_actividades').insert({ lead_id: l.id, tipo: 'contactado', canal: 'email', texto: `Primer mensaje enviado por correo: ${t}`.slice(0, 2000), usuario_id: quien });
+  await auditar(db, 'crm_primer_mensaje', l, null, { enviado: 'Primer mensaje por correo', ...cambio });
+  return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
 }
 
 // ── Buzón: bandeja de entrada y carpeta «Ventas» ─────────────────────────────

@@ -84,7 +84,7 @@ export function CrmAjustes() {
       </div>
       {srv && <div className="field field-wide flex flex-wrap gap-2">
         <Pill tone={srv.buzon ? 'positive' : 'warning'}>{srv.buzon ? 'Buzón configurado' : 'Falta la contraseña del buzón en Vercel (CORREO_CLAVE)'}</Pill>
-        <Pill tone={srv.ia ? 'positive' : 'neutral'}>{srv.ia ? 'IA lista' : 'Sin IA: solo entran solos Bodas.net, la web, los anuncios de Meta y quien ya es un lead'}</Pill>
+        <Pill tone={srv.ia ? 'positive' : 'neutral'}>{srv.ia ? 'IA lista' : 'Sin IA: los correos normales se reconocen por lo que piden'}</Pill>
       </div>}
       {edit && srv?.buzon && <div className="field field-wide"><Btn variant="primary" disabled={busy} onClick={() => void leerCarpeta()}><FolderSync size={15} />{cfg.automatico ? 'Leer el correo ahora' : 'Comprobar la conexión'}</Btn></div>}
       {edit && <div className="field field-wide">
