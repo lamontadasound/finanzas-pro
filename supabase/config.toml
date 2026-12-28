@@ -10,6 +10,5 @@ verify_jwt = true
 [functions.drive-sync]
 verify_jwt = true
 
-# Google vuelve aquí sin sesión: la función comprueba administrador y un código de un solo uso.
 [functions.drive-connect]
-verify_jwt = false
+verify_jwt = true
