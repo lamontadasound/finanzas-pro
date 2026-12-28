@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { timingSafeEqual } from 'node:crypto';
 import { anonimo, cuerpo, faltan, json, servicio, type Peticion } from '../mcp/entorno';
 import { deFila, leerAccion, procesar, type FilaCorreo } from './entrada';
-import { conBuzon, hayBuzon } from './carpeta';
+import { CARPETA, conBuzon, hayBuzon } from './carpeta';
 import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, leerCarpeta, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
 import { hayIA } from './ia';
 import { enMadrid } from '../../src/lib/crmEntrada';
@@ -132,7 +132,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
         if (!hayBuzon()) return json(res, 400, { error: 'Falta la contraseña del buzón en Vercel (CORREO_USUARIO / CORREO_CLAVE).' });
         try {
           // Apagado: solo comprueba que se puede abrir la carpeta.
-          if (!cfg.automatico) return json(res, 200, { modo: 'comprobar', total: await conBuzon(async (b) => b.total) });
+          if (!cfg.automatico) return json(res, 200, { modo: 'comprobar', total: await conBuzon((abrir) => abrir(CARPETA, async (b) => b.total)) });
           return json(res, 200, { modo: 'leer', ...(await leerCarpeta(db, cfg)) });
         } catch (e) { console.error('carpeta', (e as Error).message); return json(res, 502, { error: (e as Error).message }); }
       }

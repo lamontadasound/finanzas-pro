@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
-import { leerBruto, leerNuevos, type Buzon, type Marca } from './carpeta';
+import { leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
+import { tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -292,6 +293,24 @@ describe('Carpeta «Ventas»', () => {
     expect(m.leads[1].fecha_evento).toBe('2027-05-05');
     expect(soloDelCliente('Hola, soy Ana, 612 345 678. Vi vuestro +34 692 311 097', 'Info')).toBe('Hola, soy Ana, 612 345 678. Vi vuestro');
     expect(soloDelCliente('Mira esto\nDe: Ana <ana@example.com>\nEnviado: lunes\nQuiero DJ', 'RV: consulta')).toContain('Quiero DJ');
+  });
+  it('Bandeja de entrada sin IA: entran los formularios, Meta y quien ya es un lead; lo demás espera a «Ventas»', async () => {
+    const m = memoria(), e = { entrada: true };
+    expect((await procesar(m.repo, correo({ de: 'solicitudes@bodas.net', asunto: 'Nueva solicitud', texto: BODASNET }), null, e)).resultado).toBe('lead_creado');
+    expect((await procesar(m.repo, correo({ de: 'notification@facebookmail.com', asunto: 'Tienes un nuevo cliente potencial', texto: 'Nombre completo: Jorge Prieto\nCorreo electrónico: jorge.prueba@example.com' }), null, e)).resultado).toBe('lead_creado');
+    expect((await procesar(m.repo, correo({ de: 'lucia.prueba@example.com', asunto: 'Re: hola', texto: 'Perfecto' }), null, e)).resultado).toBe('actividad');
+    const duda = correo({ de: 'alguien@example.com', asunto: 'Consulta', texto: 'Quiero un DJ' });
+    expect(await procesar(m.repo, duda, null, e)).toMatchObject({ resultado: 'ignorado', motivo: expect.stringContaining('Ventas') });
+    expect((await procesar(m.repo, duda, null, { ...c, reprocesar: true })).resultado).toBe('lead_creado');
+    expect(m.leads).toHaveLength(3);
+  });
+  it('Bandeja de entrada con IA: crea al cliente y descarta al proveedor', async () => {
+    const m = memoria(), e = { entrada: true };
+    expect((await procesar(m.repo, correo({ de: 'a@example.com', texto: 'Quiero un DJ' }), iaFija({}), e)).resultado).toBe('lead_creado');
+    expect((await procesar(m.repo, correo({ de: 'b@example.com', texto: 'Factura' }), iaFija({ esCliente: false }), e)).resultado).toBe('ignorado');
+  });
+  it('Con la contraseña rechazada no insiste cada 5 minutos', () => {
+    expect([tocaLeer(undefined, '10:20'), tocaLeer(FALLO_CLAVE, '10:20'), tocaLeer(FALLO_CLAVE, '12:00'), tocaLeer(FALLO_CLAVE, '12:05')]).toEqual([true, false, true, false]);
   });
   it('Lee un correo en bruto: remitente con acentos, texto, adjuntos e identificador', async () => {
     const b = Buffer.from(['From: =?utf-8?B?THVjw61h?= <Lucia.Prueba@example.com>', 'To: info@lamontada.es', 'Subject: =?utf-8?Q?Informaci=C3=B3n?=', 'Message-ID: <abc@example.com>', 'Reply-To: lucia2@example.com', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=X', '', '--X', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', 'Quer=C3=ADa un DJ', '--X', 'Content-Type: application/pdf; name=plano.pdf', 'Content-Disposition: attachment; filename=plano.pdf', 'Content-Transfer-Encoding: base64', '', 'QUJD', '--X--', ''].join('\r\n'));

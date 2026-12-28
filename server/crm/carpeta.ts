@@ -1,4 +1,4 @@
-// Lee la carpeta «Ventas» del buzón info@ (Hostinger, IMAP) y pasa los correos nuevos al CRM.
+// Lee la bandeja de entrada y la carpeta «Ventas» de info@ (Hostinger, IMAP) y pasa los correos nuevos al CRM.
 // Solo lectura: no borra, no mueve y no marca nada como leído. Al mover un correo a la carpeta,
 // el servidor le da un número (UID) mayor que los anteriores: con el último número leído se sabe
 // qué es nuevo, aunque el correo se recibiera días antes.
@@ -7,7 +7,8 @@ import { simpleParser } from 'mailparser';
 import { createHash } from 'node:crypto';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 
-export const CARPETA = 'Ventas';
+export const CARPETA = 'Ventas', ENTRADA = 'INBOX';
+export const FALLO_CLAVE = 'El buzón no acepta el usuario o la contraseña.';
 const BUZON = { usuario: (process.env.CORREO_USUARIO ?? '').trim(), clave: (process.env.CORREO_CLAVE ?? '').trim(), servidor: process.env.CORREO_IMAP || 'imap.hostinger.com' };
 export const hayBuzon = () => !!BUZON.usuario && !!BUZON.clave;
 /** Bastan para el texto del correo; los adjuntos grandes se cortan. */
@@ -35,18 +36,20 @@ export async function leerBruto(bruto: Buffer, llegada: Date): Promise<CorreoEnt
   };
 }
 
-/** Abre la carpeta en modo solo lectura y la cierra al terminar. */
-export async function conBuzon<T>(f: (b: Buzon) => Promise<T>): Promise<T> {
+/** Entra en el buzón y deja abrir carpetas (siempre en solo lectura). Cierra al terminar. */
+export async function conBuzon<T>(f: (abrir: <R>(carpeta: string, g: (b: Buzon) => Promise<R>) => Promise<R>) => Promise<T>): Promise<T> {
   const c = new ImapFlow({ host: BUZON.servidor, port: 993, secure: true, auth: { user: BUZON.usuario, pass: BUZON.clave }, logger: false, connectionTimeout: 10_000, greetingTimeout: 8_000, socketTimeout: 25_000 });
   c.on('error', () => { /* el fallo llega por la promesa de la orden en curso */ });
-  try { await c.connect(); } catch (e) { throw new Error((e as { authenticationFailed?: boolean }).authenticationFailed ? 'El buzón no acepta el usuario o la contraseña.' : 'No se ha podido conectar con el buzón.', { cause: e }); }
+  try { await c.connect(); } catch (e) { throw new Error((e as { authenticationFailed?: boolean }).authenticationFailed ? FALLO_CLAVE : 'No se ha podido conectar con el buzón.', { cause: e }); }
   try {
-    const caja = (await c.list()).find((x) => x.name.trim().toLowerCase() === CARPETA.toLowerCase());
-    if (!caja) throw new Error(`No hay ninguna carpeta «${CARPETA}» en el buzón.`);
+    const cajas = await c.list();
+    return await f(async (carpeta, g) => {
+    const caja = cajas.find((x) => [x.path, x.name].some((n) => n.trim().toLowerCase() === carpeta.toLowerCase()));
+    if (!caja) throw new Error(`No hay ninguna carpeta «${carpeta}» en el buzón.`);
     const cerrojo = await c.getMailboxLock(caja.path, { readOnly: true });
     try {
       const m = c.mailbox; if (!m) throw new Error('No se ha podido abrir la carpeta.');
-      return await f({
+      return await g({
         validez: String(m.uidValidity), siguiente: m.uidNext, total: m.exists,
         desdeUid: async (uid) => (await c.search({ uid: `${uid}:*` }, { uid: true })) || [],
         desdeFecha: async (d) => (await c.search({ since: d }, { uid: true })) || [],
@@ -56,6 +59,7 @@ export async function conBuzon<T>(f: (b: Buzon) => Promise<T>): Promise<T> {
         },
       });
     } finally { cerrojo.release(); }
+    });
   } finally { await c.logout().catch(() => c.close()); }
 }
 

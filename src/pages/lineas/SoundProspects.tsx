@@ -1,3 +1,4 @@
+import {RespuestaPreparada} from '../../components/crm/RespuestaPreparada';
 import {useEffect,useState} from 'react';
 import {Link,useNavigate,useSearchParams} from 'react-router-dom';
 import {motion} from 'framer-motion';
@@ -221,6 +222,7 @@ export function SoundProspects(){
   {!anonimo&&<Field label="Comentarios" wide><textarea className="input-form" rows={3} value={form.notas} onChange={e=>set({notas:e.target.value})}/></Field>}
  </FormGroup>
  </fieldset>
+ {!newRow&&edit&&!anonimo&&form.estado==='pendiente'&&<RespuestaPreparada key={form.id} lead={form}/>}
  {!newRow&&actividad.length>0&&<FormGroup title="Actividad"><ul className="field field-wide text-[13px] text-ink-2 space-y-1">{actividad.map(a=><li key={a.id}><span className="text-ink-3 num">{new Date(a.creado_en).toLocaleString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span> · {a.texto}</li>)}</ul></FormGroup>}
  {alerta}
  <div className="sheet-actions">{original&&remove&&<Btn type="button" variant="danger" size="lg" disabled={busy} onClick={()=>{const r=original;setForm(null);setDeleting(r);}}>Borrar</Btn>}{!anonimo&&(newRow?create:edit)&&<Btn type="submit" variant="primary" size="lg" disabled={busy}>Guardar contacto</Btn>}</div>

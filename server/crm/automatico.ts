@@ -8,7 +8,7 @@ import { cerrar, diasSinEscribir, nombreLead, sumarDias } from '../../src/lib/cr
 import type { Lead } from '../../src/lib/soundLeads';
 import { claves, destinatarios, enviarCorreo, enviarPush, ok, URL_APP } from './envios';
 import { firmarAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
-import { conBuzon, hayBuzon, leerNuevos, CARPETA, type Marca } from './carpeta';
+import { conBuzon, hayBuzon, leerNuevos, CARPETA, ENTRADA, FALLO_CLAVE, type Marca } from './carpeta';
 import { hayIA, lectorClaude, type LeerConIA } from './ia';
 
 export const RUTA_CRM = '/lineas/montada-sound/crm';
@@ -17,11 +17,11 @@ export const TIPO_AVISO: Record<AvisoDebido['tipo'], string> = { mismo_dia: '¿H
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const dia = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
 
-export interface ConfigCompleta extends Config { automatico_desde: string | null; revision_desde: string | null; carpeta_uid: number | null; carpeta_validez: string | null; carpeta_leida_en: string | null; carpeta_resultado: ResultadoCarpeta | null }
+export interface ConfigCompleta extends Config { automatico_desde: string | null; revision_desde: string | null; carpeta_uid: number | null; carpeta_validez: string | null; entrada_uid: number | null; entrada_validez: string | null; carpeta_leida_en: string | null; carpeta_resultado: ResultadoCarpeta | null }
 export interface ResultadoCarpeta { nuevos: number; leads: number; anadidos: number; errores: number; fallo?: string }
 export async function leerConfig(db: SupabaseClient): Promise<ConfigCompleta> {
-  const c = ok(await db.from('crm_config').select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_uid,carpeta_validez,carpeta_leida_en,carpeta_resultado').eq('id', 1).maybeSingle()) as ConfigCompleta | null;
-  return c ?? { automatico: false, automatico_desde: null, modo_revision: true, revision_desde: null, responsables: [], ignorar: [], carpeta_uid: null, carpeta_validez: null, carpeta_leida_en: null, carpeta_resultado: null };
+  const c = ok(await db.from('crm_config').select('automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_uid,carpeta_validez,entrada_uid,entrada_validez,carpeta_leida_en,carpeta_resultado').eq('id', 1).maybeSingle()) as ConfigCompleta | null;
+  return c ?? { automatico: false, automatico_desde: null, modo_revision: true, revision_desde: null, responsables: [], ignorar: [], carpeta_uid: null, carpeta_validez: null, entrada_uid: null, entrada_validez: null, carpeta_leida_en: null, carpeta_resultado: null };
 }
 /** Contraseña del temporizador (la crea la base de datos con la fila de claves). */
 export async function secretos(db: SupabaseClient): Promise<{ tick_secreto: string }> {
@@ -99,44 +99,41 @@ export async function tick(db: SupabaseClient, ahora = new Date()) {
     enviados.push({ lead: a.lead.numero, tipo: a.tipo, a: r });
   }
   const resumen = hora >= '09:00' ? await resumenDiario(db, cfg, hoy, momento) : null;
-  const carpeta = await carpetaDeNoche(db, cfg, hoy, hora);
+  const carpeta = await buzonEnCadaPasada(db, cfg, hora);
   return { activo: true, momento, avisos: enviados, resumen, carpeta };
 }
 
-// ── Carpeta «Ventas» ─────────────────────────────────────────────────────────
-export const HORA_CARPETA = '22:00';
-/** Lee lo nuevo de la carpeta y crea o actualiza leads. Guarda hasta dónde ha llegado y el resultado. */
+// ── Buzón: bandeja de entrada y carpeta «Ventas» ─────────────────────────────
+/** Lee lo nuevo de las dos carpetas y crea o actualiza leads. Guarda hasta dónde ha llegado y el resultado. */
 export async function leerCarpeta(db: SupabaseClient, cfg: ConfigCompleta): Promise<ResultadoCarpeta & { primera: boolean; terminado: boolean }> {
   const limite = Date.now() + 28_000, repo = repoSupabase(db, cfg), ia = lector();
-  // La función tiene 60 segundos: si la IA tarda, ese lead entra con lo leído por reglas.
+  // La función tiene 60 segundos: si la IA tarda, ese correo se trata sin ella.
   const conLimite: LeerConIA | null = ia && ((c, hoy) => Promise.race([ia(c, hoy), new Promise<never>((_, mal) => { setTimeout(() => mal(new Error('La IA ha tardado demasiado.')), 20_000); })]));
   const anotar = async (x: object) => { ok(await db.from('crm_config').update(x).eq('id', 1)); };
-  const marca: Marca | null = cfg.carpeta_uid != null && cfg.carpeta_validez ? { uid: cfg.carpeta_uid, validez: cfg.carpeta_validez } : null;
-  const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? new Date().toISOString()) - 3 * 86_400_000);
+  const marca = (uid: number | null, validez: string | null): Marca | null => (uid != null && validez ? { uid, validez } : null);
+  const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? new Date().toISOString()) - 3 * 86_400_000), queda = () => Date.now() < limite;
   try {
-    const p = await conBuzon((b) => leerNuevos(b, marca, desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), () => Date.now() < limite));
-    const n = (r: string) => p.resultados.filter((x) => x === r).length;
-    const r: ResultadoCarpeta = { nuevos: p.resultados.length, leads: n('lead_creado'), anadidos: n('actividad'), errores: n('error') };
-    await anotar({ carpeta_leida_en: new Date().toISOString(), carpeta_resultado: r });
-    return { ...r, primera: p.primera, terminado: p.terminado };
+    const ps = await conBuzon(async (abrir) => [
+      // Primero «Ventas»: lo que alguien ha puesto ahí es seguro un cliente.
+      await abrir(CARPETA, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda)),
+      await abrir(ENTRADA, (b) => leerNuevos(b, marca(cfg.entrada_uid, cfg.entrada_validez), desde, async (c) => (await procesar(repo, c, conLimite, { entrada: true })).resultado, (m) => anotar({ entrada_uid: m.uid, entrada_validez: m.validez }), queda)),
+    ]);
+    const todos = ps.flatMap((p) => p.resultados), n = (x: string) => todos.filter((y) => y === x).length;
+    const r: ResultadoCarpeta = { nuevos: todos.length, leads: n('lead_creado'), anadidos: n('actividad'), errores: n('error') };
+    // Las pasadas sin correo nuevo no borran el resultado de la última que sí tuvo.
+    await anotar({ carpeta_leida_en: new Date().toISOString(), ...((r.nuevos || !cfg.carpeta_resultado || cfg.carpeta_resultado.fallo) && { carpeta_resultado: r }) });
+    return { ...r, primera: ps.some((p) => p.primera), terminado: ps.every((p) => p.terminado) };
   } catch (e) {
     await anotar({ carpeta_resultado: { nuevos: 0, leads: 0, anadidos: 0, errores: 0, fallo: (e as Error).message.slice(0, 200) } });
     throw e;
   }
 }
-/** Cada noche desde las 22:00, una vez. Si falla o no da tiempo, lo repite en la siguiente pasada (15 minutos). */
-async function carpetaDeNoche(db: SupabaseClient, cfg: ConfigCompleta, hoy: string, hora: string) {
+/** Con la contraseña rechazada solo se reintenta cada 6 horas: insistir bloquearía el buzón. */
+export const tocaLeer = (fallo: string | undefined, hora: string) => fallo !== FALLO_CLAVE || (Number(hora.slice(0, 2)) % 6 === 0 && Number(hora.slice(3, 5)) < 5);
+async function buzonEnCadaPasada(db: SupabaseClient, cfg: ConfigCompleta, hora: string) {
   if (!hayBuzon()) return 'sin configurar';
-  // Recién encendido: se apunta enseguida desde dónde empezar.
-  if (cfg.carpeta_uid != null && hora < HORA_CARPETA) return null;
-  const clave = `carpeta:${hoy}`, noche = hora >= HORA_CARPETA;
-  if (noche) { const r = await db.from('crm_envios').insert({ clave }); if (r.error) { if (r.error.code === '23505') return 'ya leída'; throw new Error(r.error.message); } }
-  const repetir = async () => { if (noche) await db.from('crm_envios').delete().eq('clave', clave); };
-  try {
-    const r = await leerCarpeta(db, cfg);
-    if (!r.terminado) await repetir(); else if (noche) await db.from('crm_envios').update({ resultado: r }).eq('clave', clave);
-    return r;
-  } catch (e) { console.error('carpeta', (e as Error).message); await repetir(); return 'error'; }
+  if (!tocaLeer(cfg.carpeta_resultado?.fallo, hora)) return 'esperando la contraseña';
+  try { return await leerCarpeta(db, cfg); } catch (e) { console.error('buzón', (e as Error).message); return 'error'; }
 }
 
 /** Resumen de las 9:00 por persona y, en modo revisión, el informe del día anterior. Una vez al día. */
@@ -156,8 +153,8 @@ async function resumenDiario(db: SupabaseClient, cfg: ConfigCompleta, hoy: strin
     });
   }
   if (cfg.carpeta_resultado?.fallo) salida.carpeta = await mandar(db, ['Julia'], {
-    titulo: `El CRM no pudo leer la carpeta ${CARPETA}`, cuerpo: cfg.carpeta_resultado.fallo, url: `${RUTA_CRM}/ajustes`,
-    correo: { asunto: `CRM La Montada · No se pudo leer la carpeta ${CARPETA}`, html: correoHtml('Hola, Julia:', [esc(cfg.carpeta_resultado.fallo)], [{ titulo: 'Abrir los ajustes', url: `${URL_APP}${RUTA_CRM}/ajustes` }]) },
+    titulo: `El CRM no pudo leer el correo info@`, cuerpo: cfg.carpeta_resultado.fallo, url: `${RUTA_CRM}/ajustes`,
+    correo: { asunto: `CRM La Montada · No se pudo leer el correo info@`, html: correoHtml('Hola, Julia:', [esc(cfg.carpeta_resultado.fallo)], [{ titulo: 'Abrir los ajustes', url: `${URL_APP}${RUTA_CRM}/ajustes` }]) },
   });
   if (cfg.modo_revision) salida.informe = await informeRevision(db, sumarDias(hoy, -1));
   await db.from('crm_envios').update({ resultado: salida }).eq('clave', `resumen:${hoy}`);

@@ -49,9 +49,9 @@ export function CrmAjustes() {
     setBusy(true); setError('');
     try {
       const x = await llamarCRM<{ modo: string; total?: number; primera?: boolean; terminado?: boolean; nuevos?: number; leads?: number; anadidos?: number; errores?: number }>('leer_carpeta', {});
-      setAviso(x.modo === 'comprobar' ? `Conexión correcta: la carpeta «Ventas» tiene ${x.total} correos. No se ha leído ninguno.`
-        : x.primera ? 'Listo: a partir de ahora entra en el CRM lo que muevas a «Ventas». Lo que ya había no se importa.'
-          : `${x.nuevos ? `${x.nuevos} correos nuevos: ${x.leads} leads creados, ${x.anadidos} añadidos a leads que ya existían${x.errores ? `, ${x.errores} con error` : ''}.` : 'No hay correos nuevos en «Ventas».'}${x.terminado ? '' : ' Quedan más: vuelve a pulsar.'}`);
+      setAviso(x.modo === 'comprobar' ? `Conexión correcta con info@: «Ventas» tiene ${x.total} correos. No se ha leído ninguno.`
+        : x.primera ? 'Listo: a partir de ahora los clientes que escriban a info@ entran solos en el CRM. Lo que ya había no se importa.'
+          : `${x.nuevos ? `${x.nuevos} correos nuevos: ${x.leads} leads creados, ${x.anadidos} añadidos a leads que ya existían${x.errores ? `, ${x.errores} con error` : ''}.` : 'No hay correos nuevos.'}${x.terminado ? '' : ' Quedan más: vuelve a pulsar.'}`);
       if (encendido) { const { data } = await supabase.from('crm_config').select('carpeta_leida_en,carpeta_resultado').eq('id', 1).single(); if (data) setCfg((c) => c && { ...c, ...data }); }
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
@@ -67,26 +67,26 @@ export function CrmAjustes() {
       <div className="field field-wide">
         <ToggleCard label={cfg.automatico ? `Encendido desde el ${corta(cfg.automatico_desde ?? hoy)}` : 'Apagado'} checked={cfg.automatico} onChange={(v) => {
           if (!edit || busy) return;
-          if (v && !window.confirm('¿Encender el CRM automático? Cada noche a las 22:00 los correos nuevos de «Ventas» crearán leads y empezarán los avisos (en modo revisión no avisa hasta aprobar cada lead).')) return;
+          if (v && !window.confirm('¿Encender el CRM automático? Los clientes que escriban a info@ entrarán solos como leads y empezarán los avisos (en modo revisión no avisa hasta aprobar cada lead).')) return;
           void guardar(v ? { automatico: true, automatico_desde: hoy, ...(cfg.modo_revision && !cfg.revision_desde && { revision_desde: hoy }) } : { automatico: false }, v ? 'CRM automático encendido.' : 'CRM automático apagado.').then(() => { if (v && srv?.buzon) void leerCarpeta(true); });
         }}>
-          <p className="text-[13.5px] text-ink-2">Cada noche a las 22:00 se lee la carpeta «Ventas» de info@lamontada.es y se crean o actualizan los leads. Los avisos salen de día: a las 10:00 si nadie ha contactado, a los 7 días y el resumen de las 9:00.</p>
+          <p className="text-[13.5px] text-ink-2">Cada 5 minutos se mira info@lamontada.es, sin ningún ordenador encendido, y los clientes nuevos entran como leads. Los avisos salen a las 19:00 si nadie ha contactado, a las 10:00 del día siguiente, a los 7 días y en el resumen de las 9:00.</p>
         </ToggleCard>
         {!cfg.automatico && <p className="text-[13px] text-ink-3 mt-2">Apagado: no se lee el correo y no avisa a nadie.</p>}
       </div>
     </FormGroup>
 
-    <FormGroup title="Carpeta «Ventas» del correo">
+    <FormGroup title="Correo info@">
       <div className="field field-wide text-[13.5px] text-ink-2 space-y-1.5">
-        <p>Mueve a «Ventas» los correos de clientes, como siempre. El CRM solo lee esa carpeta: no borra, no mueve y no marca nada como leído.</p>
+        <p>Se leen la bandeja de entrada y la carpeta «Ventas». Si un cliente no entra solo, muévelo a «Ventas» y entrará. El correo se queda como está: no borra, no mueve y no marca nada como leído.</p>
         <p>Cada lead lleva apuntado por dónde entró: Bodas.net, web, Instagram, anuncios o correo.</p>
         <p className="text-ink-3">{cfg.carpeta_resultado?.fallo ? `La última lectura falló: ${cfg.carpeta_resultado.fallo}` : cfg.carpeta_leida_en ? `Última lectura: ${new Date(cfg.carpeta_leida_en).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' })} · ${cfg.carpeta_resultado?.nuevos ?? 0} correos nuevos, ${cfg.carpeta_resultado?.leads ?? 0} leads creados.` : 'Aún no se ha leído ninguna vez.'}</p>
       </div>
       {srv && <div className="field field-wide flex flex-wrap gap-2">
         <Pill tone={srv.buzon ? 'positive' : 'warning'}>{srv.buzon ? 'Buzón configurado' : 'Falta la contraseña del buzón en Vercel (CORREO_CLAVE)'}</Pill>
-        <Pill tone={srv.ia ? 'positive' : 'neutral'}>{srv.ia ? 'IA lista' : 'Sin IA: los correos normales entran con más campos en «Revisar»'}</Pill>
+        <Pill tone={srv.ia ? 'positive' : 'neutral'}>{srv.ia ? 'IA lista' : 'Sin IA: solo entran solos Bodas.net, la web, los anuncios de Meta y quien ya es un lead'}</Pill>
       </div>}
-      {edit && srv?.buzon && <div className="field field-wide"><Btn variant="primary" disabled={busy} onClick={() => void leerCarpeta()}><FolderSync size={15} />{cfg.automatico ? 'Leer «Ventas» ahora' : 'Comprobar la conexión'}</Btn></div>}
+      {edit && srv?.buzon && <div className="field field-wide"><Btn variant="primary" disabled={busy} onClick={() => void leerCarpeta()}><FolderSync size={15} />{cfg.automatico ? 'Leer el correo ahora' : 'Comprobar la conexión'}</Btn></div>}
       {edit && <div className="field field-wide">
         <Btn disabled={busy} onClick={() => void enviarPrueba()}><Send size={15} />Probar con un ejemplo inventado</Btn>
         {prueba && <div className="mt-3 rounded-xl bg-black/[.03] p-3 text-[13.5px]">

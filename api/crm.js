@@ -91495,6 +91495,7 @@ var UTILES = ["list-unsubscribe", "list-id", "precedence", "auto-submitted", "x-
 var cabecerasUtiles = (c) => Object.fromEntries(UTILES.map((k) => [k, cabecera(c, k)]).filter(([, v]) => v).map(([k, v]) => [k, v.slice(0, 300)]));
 var deFila = (f) => ({ messageId: f.message_id, de: f.de, deNombre: f.de_nombre, para: "", asunto: f.asunto, texto: f.texto, html: "", cabeceras: f.cabeceras ?? {}, adjuntos: f.adjuntos ?? [], recibido: f.recibido_en });
 var FORMATO_FIJO = ["Bodas.net", "Web"];
+var SIN_IA = "Sin IA no se sabe si es un cliente. Si lo es, mu\xE9velo a \xABVentas\xBB o pulsa \xABReprocesar\xBB.";
 var RUTA_CRM = "/lineas/montada-sound/crm";
 var nombreDe = (l) => l.anonimizado_en || !l.nombre ? `Lead #${l.numero ?? ""}` : l.nombre;
 async function procesar(repo, correo2, ia, opciones = {}) {
@@ -91524,14 +91525,17 @@ async function procesar(repo, correo2, ia, opciones = {}) {
     const reglas = datosSinIA({ ...correo2, texto, html: "" }, canal, hoy);
     let datos = reglas, dudosos = [];
     if (!FORMATO_FIJO.includes(canal)) {
-      if (!ia && !opciones.carpeta) return await terminar({ resultado: "error", motivo: "Error \u2013 reprocesar: la IA no est\xE1 configurada (falta ANTHROPIC_API_KEY).", canal, datos: reglas });
+      const conocido = !!opciones.entrada && (canal === "Meta (anuncios)" || (await repo.leadsDelContacto(normalizarEmail(reglas.email), "")).some((l) => !l.anonimizado_en));
+      const sinDuda = opciones.carpeta || conocido;
+      if (!ia && opciones.entrada && !conocido) return await terminar({ resultado: "ignorado", motivo: SIN_IA, canal, datos: reglas });
+      if (!ia && !sinDuda) return await terminar({ resultado: "error", motivo: "Error \u2013 reprocesar: la IA no est\xE1 configurada (falta ANTHROPIC_API_KEY).", canal, datos: reglas });
       let lectura = null;
       try {
         lectura = ia && await ia({ de: correo2.de, asunto: correo2.asunto, texto }, hoy);
       } catch (e) {
-        if (!opciones.carpeta) return await terminar({ resultado: "error", motivo: `Error \u2013 reprocesar: ${errorIA(e)}`, canal, datos: reglas });
+        if (!sinDuda) return await terminar({ resultado: "error", motivo: `Error \u2013 reprocesar: ${errorIA(e)}`, canal, datos: reglas });
       }
-      if (lectura && !lectura.esCliente && !opciones.carpeta) return await terminar({ resultado: "ignorado", motivo: `No es un cliente: ${lectura.motivoNoCliente || "sin motivo"}`, canal });
+      if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: "ignorado", motivo: `No es un cliente: ${lectura.motivoNoCliente || "sin motivo"}`, canal });
       if (lectura) {
         datos = unirDatos(reglas, lectura.datos);
         dudosos = lectura.dudosos;
@@ -91575,8 +91579,8 @@ async function procesar(repo, correo2, ia, opciones = {}) {
       correo_id: fila.id,
       revisar,
       en_revision: cfg.modo_revision,
-      // Se lee por la noche: el primer aviso es a las 10:00 del día siguiente, no a las 22:00.
-      aviso_contacto: opciones.carpeta ? 1 : 0,
+      // Si el correo ya tiene horas (se movió tarde a «Ventas»), el primer aviso es a las 10:00 del día siguiente.
+      aviso_contacto: Date.now() - Date.parse(correo2.recibido) > 2 * 36e5 ? 1 : 0,
       cliente_escribio_en: correo2.recibido
     });
     await repo.actividad({ lead_id: nuevoLead.id, tipo: "correo_entrante", texto: `Lead creado desde un correo (${canal}): ${correo2.asunto}`.slice(0, 500), correo_id: fila.id });
@@ -115526,6 +115530,8 @@ var simple_parser_default = simpleParser;
 // server/crm/carpeta.ts
 import { createHash as createHash2 } from "node:crypto";
 var CARPETA = "Ventas";
+var ENTRADA = "INBOX";
+var FALLO_CLAVE = "El buz\xF3n no acepta el usuario o la contrase\xF1a.";
 var BUZON = { usuario: (process.env.CORREO_USUARIO ?? "").trim(), clave: (process.env.CORREO_CLAVE ?? "").trim(), servidor: process.env.CORREO_IMAP || "imap.hostinger.com" };
 var hayBuzon = () => !!BUZON.usuario && !!BUZON.clave;
 var MAX_BYTES = 3e6;
@@ -115557,29 +115563,32 @@ async function conBuzon(f) {
   try {
     await c.connect();
   } catch (e) {
-    throw new Error(e.authenticationFailed ? "El buz\xF3n no acepta el usuario o la contrase\xF1a." : "No se ha podido conectar con el buz\xF3n.", { cause: e });
+    throw new Error(e.authenticationFailed ? FALLO_CLAVE : "No se ha podido conectar con el buz\xF3n.", { cause: e });
   }
   try {
-    const caja = (await c.list()).find((x) => x.name.trim().toLowerCase() === CARPETA.toLowerCase());
-    if (!caja) throw new Error(`No hay ninguna carpeta \xAB${CARPETA}\xBB en el buz\xF3n.`);
-    const cerrojo = await c.getMailboxLock(caja.path, { readOnly: true });
-    try {
-      const m = c.mailbox;
-      if (!m) throw new Error("No se ha podido abrir la carpeta.");
-      return await f({
-        validez: String(m.uidValidity),
-        siguiente: m.uidNext,
-        total: m.exists,
-        desdeUid: async (uid) => await c.search({ uid: `${uid}:*` }, { uid: true }) || [],
-        desdeFecha: async (d) => await c.search({ since: d }, { uid: true }) || [],
-        leer: async (uid) => {
-          const x = await c.fetchOne(String(uid), { source: { maxLength: MAX_BYTES }, internalDate: true }, { uid: true });
-          return x && x.source ? leerBruto(x.source, new Date(x.internalDate ?? Date.now())) : null;
-        }
-      });
-    } finally {
-      cerrojo.release();
-    }
+    const cajas = await c.list();
+    return await f(async (carpeta, g) => {
+      const caja = cajas.find((x) => [x.path, x.name].some((n) => n.trim().toLowerCase() === carpeta.toLowerCase()));
+      if (!caja) throw new Error(`No hay ninguna carpeta \xAB${carpeta}\xBB en el buz\xF3n.`);
+      const cerrojo = await c.getMailboxLock(caja.path, { readOnly: true });
+      try {
+        const m = c.mailbox;
+        if (!m) throw new Error("No se ha podido abrir la carpeta.");
+        return await g({
+          validez: String(m.uidValidity),
+          siguiente: m.uidNext,
+          total: m.exists,
+          desdeUid: async (uid) => await c.search({ uid: `${uid}:*` }, { uid: true }) || [],
+          desdeFecha: async (d) => await c.search({ since: d }, { uid: true }) || [],
+          leer: async (uid) => {
+            const x = await c.fetchOne(String(uid), { source: { maxLength: MAX_BYTES }, internalDate: true }, { uid: true });
+            return x && x.source ? leerBruto(x.source, new Date(x.internalDate ?? Date.now())) : null;
+          }
+        });
+      } finally {
+        cerrojo.release();
+      }
+    });
   } finally {
     await c.logout().catch(() => c.close());
   }
@@ -130259,8 +130268,8 @@ var TIPO_AVISO = { mismo_dia: "\xBFHas contactado hoy?", dia_siguiente: "Sigue s
 var esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 var dia = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
 async function leerConfig(db) {
-  const c = ok(await db.from("crm_config").select("automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_uid,carpeta_validez,carpeta_leida_en,carpeta_resultado").eq("id", 1).maybeSingle());
-  return c ?? { automatico: false, automatico_desde: null, modo_revision: true, revision_desde: null, responsables: [], ignorar: [], carpeta_uid: null, carpeta_validez: null, carpeta_leida_en: null, carpeta_resultado: null };
+  const c = ok(await db.from("crm_config").select("automatico,automatico_desde,modo_revision,revision_desde,responsables,ignorar,carpeta_uid,carpeta_validez,entrada_uid,entrada_validez,carpeta_leida_en,carpeta_resultado").eq("id", 1).maybeSingle());
+  return c ?? { automatico: false, automatico_desde: null, modo_revision: true, revision_desde: null, responsables: [], ignorar: [], carpeta_uid: null, carpeta_validez: null, entrada_uid: null, entrada_validez: null, carpeta_leida_en: null, carpeta_resultado: null };
 }
 async function secretos(db) {
   const leer = async () => ok(await db.from("crm_claves").select("tick_secreto").eq("id", 1).maybeSingle());
@@ -130333,10 +130342,9 @@ async function tick(db, ahora = /* @__PURE__ */ new Date()) {
     enviados.push({ lead: a.lead.numero, tipo: a.tipo, a: r });
   }
   const resumen = hora >= "09:00" ? await resumenDiario(db, cfg, hoy, momento2) : null;
-  const carpeta = await carpetaDeNoche(db, cfg, hoy, hora);
+  const carpeta = await buzonEnCadaPasada(db, cfg, hora);
   return { activo: true, momento: momento2, avisos: enviados, resumen, carpeta };
 }
-var HORA_CARPETA = "22:00";
 async function leerCarpeta(db, cfg) {
   const limite = Date.now() + 28e3, repo = repoSupabase(db, cfg), ia = lector();
   const conLimite = ia && ((c, hoy) => Promise.race([ia(c, hoy), new Promise((_, mal) => {
@@ -130345,41 +130353,31 @@ async function leerCarpeta(db, cfg) {
   const anotar = async (x) => {
     ok(await db.from("crm_config").update(x).eq("id", 1));
   };
-  const marca = cfg.carpeta_uid != null && cfg.carpeta_validez ? { uid: cfg.carpeta_uid, validez: cfg.carpeta_validez } : null;
-  const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? (/* @__PURE__ */ new Date()).toISOString()) - 3 * 864e5);
+  const marca = (uid, validez) => uid != null && validez ? { uid, validez } : null;
+  const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? (/* @__PURE__ */ new Date()).toISOString()) - 3 * 864e5), queda = () => Date.now() < limite;
   try {
-    const p = await conBuzon((b) => leerNuevos(b, marca, desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), () => Date.now() < limite));
-    const n = (r2) => p.resultados.filter((x) => x === r2).length;
-    const r = { nuevos: p.resultados.length, leads: n("lead_creado"), anadidos: n("actividad"), errores: n("error") };
-    await anotar({ carpeta_leida_en: (/* @__PURE__ */ new Date()).toISOString(), carpeta_resultado: r });
-    return { ...r, primera: p.primera, terminado: p.terminado };
+    const ps = await conBuzon(async (abrir) => [
+      // Primero «Ventas»: lo que alguien ha puesto ahí es seguro un cliente.
+      await abrir(CARPETA, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda)),
+      await abrir(ENTRADA, (b) => leerNuevos(b, marca(cfg.entrada_uid, cfg.entrada_validez), desde, async (c) => (await procesar(repo, c, conLimite, { entrada: true })).resultado, (m) => anotar({ entrada_uid: m.uid, entrada_validez: m.validez }), queda))
+    ]);
+    const todos = ps.flatMap((p) => p.resultados), n = (x) => todos.filter((y) => y === x).length;
+    const r = { nuevos: todos.length, leads: n("lead_creado"), anadidos: n("actividad"), errores: n("error") };
+    await anotar({ carpeta_leida_en: (/* @__PURE__ */ new Date()).toISOString(), ...(r.nuevos || !cfg.carpeta_resultado || cfg.carpeta_resultado.fallo) && { carpeta_resultado: r } });
+    return { ...r, primera: ps.some((p) => p.primera), terminado: ps.every((p) => p.terminado) };
   } catch (e) {
     await anotar({ carpeta_resultado: { nuevos: 0, leads: 0, anadidos: 0, errores: 0, fallo: e.message.slice(0, 200) } });
     throw e;
   }
 }
-async function carpetaDeNoche(db, cfg, hoy, hora) {
+var tocaLeer = (fallo, hora) => fallo !== FALLO_CLAVE || Number(hora.slice(0, 2)) % 6 === 0 && Number(hora.slice(3, 5)) < 5;
+async function buzonEnCadaPasada(db, cfg, hora) {
   if (!hayBuzon()) return "sin configurar";
-  if (cfg.carpeta_uid != null && hora < HORA_CARPETA) return null;
-  const clave = `carpeta:${hoy}`, noche = hora >= HORA_CARPETA;
-  if (noche) {
-    const r = await db.from("crm_envios").insert({ clave });
-    if (r.error) {
-      if (r.error.code === "23505") return "ya le\xEDda";
-      throw new Error(r.error.message);
-    }
-  }
-  const repetir = async () => {
-    if (noche) await db.from("crm_envios").delete().eq("clave", clave);
-  };
+  if (!tocaLeer(cfg.carpeta_resultado?.fallo, hora)) return "esperando la contrase\xF1a";
   try {
-    const r = await leerCarpeta(db, cfg);
-    if (!r.terminado) await repetir();
-    else if (noche) await db.from("crm_envios").update({ resultado: r }).eq("clave", clave);
-    return r;
+    return await leerCarpeta(db, cfg);
   } catch (e) {
-    console.error("carpeta", e.message);
-    await repetir();
+    console.error("buz\xF3n", e.message);
     return "error";
   }
 }
@@ -130407,10 +130405,10 @@ async function resumenDiario(db, cfg, hoy, momento2) {
     });
   }
   if (cfg.carpeta_resultado?.fallo) salida.carpeta = await mandar(db, ["Julia"], {
-    titulo: `El CRM no pudo leer la carpeta ${CARPETA}`,
+    titulo: `El CRM no pudo leer el correo info@`,
     cuerpo: cfg.carpeta_resultado.fallo,
     url: `${RUTA_CRM2}/ajustes`,
-    correo: { asunto: `CRM La Montada \xB7 No se pudo leer la carpeta ${CARPETA}`, html: correoHtml("Hola, Julia:", [esc(cfg.carpeta_resultado.fallo)], [{ titulo: "Abrir los ajustes", url: `${URL_APP}${RUTA_CRM2}/ajustes` }]) }
+    correo: { asunto: `CRM La Montada \xB7 No se pudo leer el correo info@`, html: correoHtml("Hola, Julia:", [esc(cfg.carpeta_resultado.fallo)], [{ titulo: "Abrir los ajustes", url: `${URL_APP}${RUTA_CRM2}/ajustes` }]) }
   });
   if (cfg.modo_revision) salida.informe = await informeRevision(db, sumarDias(hoy, -1));
   await db.from("crm_envios").update({ resultado: salida }).eq("clave", `resumen:${hoy}`);
@@ -130665,7 +130663,7 @@ async function handler(req, res) {
       if (ruta === "leer_carpeta") {
         if (!hayBuzon()) return json(res, 400, { error: "Falta la contrase\xF1a del buz\xF3n en Vercel (CORREO_USUARIO / CORREO_CLAVE)." });
         try {
-          if (!cfg.automatico) return json(res, 200, { modo: "comprobar", total: await conBuzon(async (b) => b.total) });
+          if (!cfg.automatico) return json(res, 200, { modo: "comprobar", total: await conBuzon((abrir) => abrir(CARPETA, async (b) => b.total)) });
           return json(res, 200, { modo: "leer", ...await leerCarpeta(db, cfg) });
         } catch (e) {
           console.error("carpeta", e.message);

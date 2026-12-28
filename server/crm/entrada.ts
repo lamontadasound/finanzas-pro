@@ -1,4 +1,4 @@
-// Entrada de leads por correo: cada noche se lee la carpeta «Ventas» del buzón (carpeta.ts).
+// Entrada de leads por correo: cada pocos minutos se leen la bandeja de entrada y «Ventas» (carpeta.ts).
 // Aquí se decide qué es cada correo y se crea o actualiza el lead.
 // La base de datos va detrás de `Repo` para poder probarlo todo con datos inventados.
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -38,6 +38,7 @@ export const cabecerasUtiles = (c: Pick<CorreoEntrante, 'cabeceras'>) => Object.
 /** Correo guardado → correo para volver a procesarlo («Reprocesar»). */
 export const deFila = (f: FilaCorreo): CorreoEntrante => ({ messageId: f.message_id, de: f.de, deNombre: f.de_nombre, para: '', asunto: f.asunto, texto: f.texto, html: '', cabeceras: f.cabeceras ?? {}, adjuntos: f.adjuntos ?? [], recibido: f.recibido_en });
 const FORMATO_FIJO: CanalEntrada[] = ['Bodas.net', 'Web'];
+const SIN_IA = 'Sin IA no se sabe si es un cliente. Si lo es, muévelo a «Ventas» o pulsa «Reprocesar».';
 const RUTA_CRM = '/lineas/montada-sound/crm';
 const nombreDe = (l: Pick<Lead, 'nombre' | 'numero' | 'anonimizado_en'>) => (l.anonimizado_en || !l.nombre ? `Lead #${l.numero ?? ''}` : l.nombre);
 
@@ -46,8 +47,10 @@ const nombreDe = (l: Pick<Lead, 'nombre' | 'numero' | 'anonimizado_en'>) => (l.a
  * para reprocesarlo. `reprocesar` vuelve a pasar un correo ya guardado (Message-ID repetido).
  * `carpeta`: lo ha puesto alguien en «Ventas», así que es un cliente. Solo se ignora lo escrito por
  * nosotros, y si la IA falta o falla se crea el lead igual, con lo leído marcado en «Revisar».
+ * `entrada`: viene de la bandeja de entrada, donde llega de todo. Sin IA solo entran los formularios
+ * conocidos (Bodas.net, web, anuncios de Meta) y quien ya es un lead; el resto espera en «Correos».
  */
-export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA | null, opciones: { reprocesar?: boolean; carpeta?: boolean } = {}): Promise<Salida> {
+export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA | null, opciones: { reprocesar?: boolean; carpeta?: boolean; entrada?: boolean } = {}): Promise<Salida> {
   const { fila, nuevo } = await repo.guardarCorreo({
     message_id: correo.messageId, recibido_en: correo.recibido, de: correo.de.toLowerCase(), de_nombre: correo.deNombre, asunto: correo.asunto.slice(0, 500),
     texto: textoDe(correo).slice(0, 20_000), adjuntos: correo.adjuntos, cabeceras: cabecerasUtiles(correo),
@@ -69,11 +72,14 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
     const reglas = datosSinIA({ ...correo, texto, html: '' }, canal, hoy);
     let datos = reglas, dudosos: string[] = [];
     if (!FORMATO_FIJO.includes(canal)) {
-      if (!ia && !opciones.carpeta) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
+      const conocido = !!opciones.entrada && (canal === 'Meta (anuncios)' || (await repo.leadsDelContacto(normalizarEmail(reglas.email), '')).some((l) => !l.anonimizado_en));
+      const sinDuda = opciones.carpeta || conocido;
+      if (!ia && opciones.entrada && !conocido) return await terminar({ resultado: 'ignorado', motivo: SIN_IA, canal, datos: reglas });
+      if (!ia && !sinDuda) return await terminar({ resultado: 'error', motivo: 'Error – reprocesar: la IA no está configurada (falta ANTHROPIC_API_KEY).', canal, datos: reglas });
       let lectura: LecturaIA | null = null;
       try { lectura = ia && await ia({ de: correo.de, asunto: correo.asunto, texto }, hoy); }
-      catch (e) { if (!opciones.carpeta) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
-      if (lectura && !lectura.esCliente && !opciones.carpeta) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
+      catch (e) { if (!sinDuda) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
+      if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
       if (lectura) { datos = unirDatos(reglas, lectura.datos); dudosos = lectura.dudosos; }
       // Sin IA: lo sacado por reglas de un correo libre hay que mirarlo.
       else dudosos = [reglas.nombre && 'nombre', reglas.telefono && 'telefono', reglas.fechaEvento && 'fecha_evento', reglas.servicios.length && 'servicios', 'zona'].filter((x): x is string => !!x);
@@ -101,8 +107,8 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
       canal, servicio: datos.tipoEvento || 'sin_clasificar', servicios_ofrecidos: datos.servicios, estado: 'pendiente', motivo: '', notas: datos.mensaje.slice(0, 2000),
       fecha: hoy, hora_entrada: hora, cierre: null, fecha_evento: datos.fechaEvento || null, zona: datos.zona, invitados: datos.invitados,
       origen: 'correo', correo_id: fila.id, revisar, en_revision: cfg.modo_revision,
-      // Se lee por la noche: el primer aviso es a las 10:00 del día siguiente, no a las 22:00.
-      aviso_contacto: opciones.carpeta ? 1 : 0, cliente_escribio_en: correo.recibido,
+      // Si el correo ya tiene horas (se movió tarde a «Ventas»), el primer aviso es a las 10:00 del día siguiente.
+      aviso_contacto: Date.now() - Date.parse(correo.recibido) > 2 * 3_600_000 ? 1 : 0, cliente_escribio_en: correo.recibido,
     });
     await repo.actividad({ lead_id: nuevoLead.id, tipo: 'correo_entrante', texto: `Lead creado desde un correo (${canal}): ${correo.asunto}`.slice(0, 500), correo_id: fila.id });
     if (responsable) await repo.actividad({ lead_id: nuevoLead.id, tipo: 'asignado', texto: `Asignado por turno a ${responsable}`, correo_id: null });
