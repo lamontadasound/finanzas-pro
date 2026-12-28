@@ -58,7 +58,8 @@ export const Dock = ({ spaces, activeId }: { spaces: Space[]; activeId: string }
   const mouseX = useMotionValue(Number.POSITIVE_INFINITY);
   const lineas = spaces.filter((s) => s.linea);
   const home = spaces.find((s) => s.id === 'home');
-  const tools = spaces.filter((s) => !s.linea && s.id !== 'home');
+  const tools = spaces.filter((s) => !s.linea && s.id !== 'home' && s.id !== 'personal');
+  const personal = spaces.find((s) => s.id === 'personal');
 
   const render = (s: Space) => <DockIcon key={s.id} space={s} active={s.id === activeId} mouseX={mouseX} />;
 
@@ -70,6 +71,7 @@ export const Dock = ({ spaces, activeId }: { spaces: Space[]; activeId: string }
         onMouseLeave={() => mouseX.set(Number.POSITIVE_INFINITY)}
       >
         {home && render(home)}
+        {personal && render(personal)}
         {lineas.length > 0 && <span className="dock-sep" aria-hidden />}
         {lineas.map(render)}
         {tools.length > 0 && <span className="dock-sep" aria-hidden />}

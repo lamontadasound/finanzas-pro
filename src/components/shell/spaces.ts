@@ -2,7 +2,7 @@ import {
   TrendingUp, CalendarDays,
   AudioLines, Disc3, Crown, House, Calculator, Settings2,
   LayoutGrid, ArrowDownLeft, Receipt, Contact, FileText, Signature,
-  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, Gauge,
+  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, Gauge, PiggyBank,
 } from 'lucide-react';
 import type { LineaId } from '../../config/businessLines';
 import type { ModuloId } from '../../types';
@@ -46,6 +46,12 @@ export const SPACES: Space[] = [
       { to: '/contabilidad/informes', label: 'Informes', icon: ChartNoAxesColumn },
       { to: '/contabilidad/pagos', label: 'Pagos', icon: CreditCard, alsoActive: ['/contabilidad/pagos-pendientes'] },
     ],
+  },
+  {
+    id: 'personal', label: 'Mis finanzas', icon: PiggyBank,
+    tint: { from: '#5b2fb0', to: '#9a6bf0', glow: '#c4a8ff' },
+    home: '/personal', prefixes: ['/personal'],
+    items: [{ to: '/personal', label: 'Mis finanzas', icon: PiggyBank }],
   },
   {
     id: 'montada', label: 'La Montada', icon: AudioLines, linea: 'montada_sound',

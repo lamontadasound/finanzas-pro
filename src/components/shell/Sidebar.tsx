@@ -30,7 +30,8 @@ export const Sidebar = ({ spaces, activeId }: { spaces: Space[]; activeId: strin
     .reduce((a, i) => a + pendienteDe(i), 0);
   const home = spaces.find((s) => s.id === 'home');
   const negocio = spaces.filter((s) => s.linea);
-  const gestion = spaces.filter((s) => !s.linea && s.id !== 'home');
+  const gestion = spaces.filter((s) => !s.linea && s.id !== 'home' && s.id !== 'personal');
+  const personal = spaces.find((s) => s.id === 'personal');
   const primerNombre = nombre.split(' ')[0];
 
   return (
@@ -40,6 +41,7 @@ export const Sidebar = ({ spaces, activeId }: { spaces: Space[]; activeId: strin
 
       <nav className="side-nav" aria-label="Espacios">
         {home && <Item space={home} active={activeId === home.id} />}
+        {personal && <><p className="side-group">Personal</p><Item space={personal} active={activeId === personal.id} /></>}
         {negocio.length > 0 && <p className="side-group">Negocio</p>}
         {negocio.map((s) => <Item key={s.id} space={s} active={activeId === s.id} />)}
         {gestion.length > 0 && <p className="side-group">Gestión</p>}

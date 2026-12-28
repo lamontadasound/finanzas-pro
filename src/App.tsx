@@ -41,6 +41,7 @@ const CrmCorreos=lazy(()=>import('./pages/lineas/CrmCorreos').then(m=>({default:
 const SoundContracts=lazy(()=>import('./pages/lineas/SoundContracts').then(m=>({default:m.SoundContracts})));
 const MontadaCaja=lazy(()=>import('./pages/lineas/MontadaCaja').then(m=>({default:m.MontadaCaja})));
 const VincularFacturas=lazy(()=>import('./pages/lineas/VincularFacturas').then(m=>({default:m.VincularFacturas})));
+const PersonalPage=lazy(()=>import('./pages/personal/PersonalPage').then(m=>({default:m.PersonalPage})));
 const MontadaPanel=lazy(()=>import('./pages/lineas/MontadaPanel').then(m=>({default:m.MontadaPanel})));
 const ConectarClaude=lazy(()=>import('./pages/lineas/ConectarClaude').then(m=>({default:m.ConectarClaude})));
 const AutorizarClaude=lazy(()=>import('./pages/lineas/ConectarClaude').then(m=>({default:m.AutorizarClaude})));
@@ -165,6 +166,7 @@ export default function App() {
                   <Suspense fallback={<PageLoader />}>
                     <Routes>
                       <Route index element={<Dashboard />} />
+                      <Route path="personal" element={<PersonalPage />} />
                       <Route path="lineas/montada-sound/empresas" element={<RequireLinea linea="montada_sound"><EmpresasPage linea="montada_sound"/></RequireLinea>}/>
                       <Route path="lineas/dj/empresas" element={<RequireLinea linea="dj"><EmpresasPage linea="dj"/></RequireLinea>}/>
                       <Route path="lineas/real-madrid/empresas" element={<RequireLinea linea="real_madrid"><EmpresasPage linea="real_madrid"/></RequireLinea>}/>
