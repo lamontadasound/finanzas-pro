@@ -10,7 +10,7 @@ import { useAuthStore } from './store/useAuthStore';
 import { useStore } from './store/useStore';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { RequireLinea, RequireModulo } from './components/guards/RouteGuards';
+import { RequireLinea, RequireModulo, RequireAdminStrict } from './components/guards/RouteGuards';
 
 const MontadaIngresos = lazy(() => import('./pages/lineas/MontadaIngresos').then(m => ({default:m.MontadaIngresos})));
 const SoundCalendar = lazy(() => import('./pages/lineas/SoundCalendar').then(m => ({default:m.SoundCalendar})));
@@ -39,6 +39,8 @@ const SoundProspects=lazy(()=>import('./pages/lineas/SoundProspects').then(m=>({
 const CrmAjustes=lazy(()=>import('./pages/lineas/CrmAjustes').then(m=>({default:m.CrmAjustes})));
 const CrmCorreos=lazy(()=>import('./pages/lineas/CrmCorreos').then(m=>({default:m.CrmCorreos})));
 const SoundContracts=lazy(()=>import('./pages/lineas/SoundContracts').then(m=>({default:m.SoundContracts})));
+const MontadaTrabajadores=lazy(()=>import('./pages/lineas/MontadaTrabajadores').then(m=>({default:m.MontadaTrabajadores})));
+const MontadaDocumentos=lazy(()=>import('./pages/lineas/MontadaDocumentos').then(m=>({default:m.MontadaDocumentos})));
 const MontadaCaja=lazy(()=>import('./pages/lineas/MontadaCaja').then(m=>({default:m.MontadaCaja})));
 const VincularFacturas=lazy(()=>import('./pages/lineas/VincularFacturas').then(m=>({default:m.VincularFacturas})));
 const PersonalPage=lazy(()=>import('./pages/personal/PersonalPage').then(m=>({default:m.PersonalPage})));
@@ -173,6 +175,8 @@ export default function App() {
                       <Route path="lineas/installations/empresas" element={<RequireLinea linea="montada_installations"><EmpresasPage linea="montada_installations"/></RequireLinea>}/>
 
                       <Route path="lineas/montada-sound/contratos" element={<RequireLinea linea="montada_sound"><SoundContracts/></RequireLinea>}/>
+                      <Route path="lineas/montada-sound/trabajadores" element={<RequireAdminStrict><MontadaTrabajadores/></RequireAdminStrict>}/>
+                      <Route path="lineas/montada-sound/documentos" element={<RequireLinea linea="montada_sound"><MontadaDocumentos/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/caja" element={<RequireLinea linea="montada_sound"><MontadaCaja/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/vincular-facturas" element={<RequireLinea linea="montada_sound"><VincularFacturas/></RequireLinea>}/>
                       <Route path="lineas/montada-sound/panel" element={<RequireLinea linea="montada_sound"><MontadaPanel/></RequireLinea>}/>

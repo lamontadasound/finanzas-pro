@@ -21,7 +21,7 @@ export const Layout = ({ children }: { children: ReactNode }) => {
     if (s.id === 'admin') return canViewModulo('administracion') || isAdmin();
     if (s.modulo) return canViewModulo(s.modulo);
     return true;
-  }).map((s) => (s.id === 'admin' && !isAdmin() ? { ...s, items: s.items.filter((i) => i.to !== '/admin/ajustes') } : s))
+  }).map((s) => (isAdmin() ? s : { ...s, items: s.items.filter((i) => !i.soloAdmin) })).map((s) => (s.id === 'admin' && !isAdmin() ? { ...s, items: s.items.filter((i) => i.to !== '/admin/ajustes') } : s))
     .map((s) => (s.id === 'home' ? {
       ...s,
       items: s.items.filter((i) =>

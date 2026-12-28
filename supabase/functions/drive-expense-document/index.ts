@@ -1,6 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.107.0';
 import {serve,json} from '../_shared/http.ts';
-import {obtenerAccessToken,obtenerTokenOAuth} from '../drive-sync/googleDrive.ts';
+import {tokenDrive} from '../_shared/driveToken.ts';
 serve(async req=>{
  const url=Deno.env.get('SUPABASE_URL')!;
  const caller=createClient(url,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:req.headers.get('Authorization')??''}}});
@@ -14,9 +14,8 @@ serve(async req=>{
  const {data:file}=await caller.from('drive_invoice_files').select('id,mime_type,actualizado_en').eq('id',fileId).in('tipo',['recibida','emitida']).maybeSingle();
  if(!file)return json({error:'El documento no pertenece al archivo de facturas.'},404);
  if(!['application/pdf','image/png','image/jpeg','image/webp'].includes(file.mime_type))return json({error:'Formato no compatible con la lectura automática.'},422);
- const refresh=Deno.env.get('GOOGLE_REFRESH_TOKEN'),sa=Deno.env.get('GOOGLE_SERVICE_ACCOUNT_JSON');
- if(!refresh&&!sa)return json({error:'Falta conectar Google Drive al servidor.'},503);
- const token=refresh?await obtenerTokenOAuth(Deno.env.get('GOOGLE_CLIENT_ID')!,Deno.env.get('GOOGLE_CLIENT_SECRET')!,refresh):await obtenerAccessToken(JSON.parse(sa!),'https://www.googleapis.com/auth/drive.readonly');
+ const token=await tokenDrive(createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!),'https://www.googleapis.com/auth/drive.readonly');
+ if(!token)return json({error:'Falta conectar Google Drive al servidor.'},503);
  const headers={Authorization:`Bearer ${token}`};
  const meta=await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=modifiedTime,size&supportsAllDrives=true`,{headers});
  if(!meta.ok)return json({error:'No se pudo consultar el documento de Drive.'},502);

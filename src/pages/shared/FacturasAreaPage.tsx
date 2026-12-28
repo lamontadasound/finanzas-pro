@@ -23,6 +23,7 @@ import { db } from '../../lib/db';
 import { obtenerOCrearEmisionPendiente, limpiarEmisionPendiente } from '../../lib/emisionPendiente';
 import { supabase } from '../../lib/supabase';
 import { AdjuntoLocalViewer } from '../../components/facturacion/AdjuntoLocalViewer';
+import { ConectarDrive } from '../../components/facturacion/ConectarDrive';
 import { SincronizarDriveButton } from '../../components/facturacion/SincronizarDriveButton';
 import { VerPdfFacturaButton } from '../../components/facturacion/VerPdfFacturaButton';
 import type { Area, Factura } from '../../types';
@@ -176,6 +177,7 @@ export const FacturasAreaPage = ({ area, linea }: Props) => {
       </div>
 
       </>}
+      {area==='todos'&&<ConectarDrive pendientes={facturas.filter(f=>f.tipo==='emitida'&&!!f.numeroSecuencial&&!f.driveFileId&&f.estado!=='anulada'&&!f.ocultaEn)}/>}
       {tab==='emitida'&&origen==='app'&&<div className="rounded-2xl bg-blue-50 p-4 flex flex-wrap justify-between gap-3"><strong>Creadas en la app</strong><span>{delTab.filter(f=>f.numeroSecuencial&&!f.driveFileId&&f.estado!=='anulada').length} pendientes de subir a Drive</span><button className="text-blue-700 font-medium" onClick={()=>{setAppMonth(null);setFilterSync('pendientes');setNav({year:null,trimestre:null,month:null});}}>Ver pendientes</button></div>}
       {/* Tabs Ingresos/Gastos */}
       <Segmented

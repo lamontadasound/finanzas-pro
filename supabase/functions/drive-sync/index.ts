@@ -1,6 +1,8 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.107.0';
 import {serve,json} from '../_shared/http.ts';
-import {obtenerAccessToken,obtenerTokenOAuth,generarFileId,archivoPorId,subirArchivo} from './googleDrive.ts';
+import {generarFileId,archivoPorId,subirArchivo} from './googleDrive.ts';
+import {RAIZ,tokenDrive} from '../_shared/driveToken.ts';
+import {carpetaDelMes} from './carpetas.ts';
 serve(async req=>{
  const url=Deno.env.get('SUPABASE_URL')!;
  const caller=createClient(url,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:req.headers.get('Authorization')??''}}});
@@ -10,7 +12,7 @@ serve(async req=>{
  if(!body||typeof body.facturaId!=='string'||body.facturaId.length>150)return json({error:'Factura inválida.'},400);
  const {data:allowed,error:permissionError}=await caller.rpc('puede_sincronizar_factura',{p_factura_id:body.facturaId});
  if(permissionError||allowed!==true)return json({error:'No tienes permiso para sincronizar esta factura.'},403);
- const {data:invoice,error:invoiceError}=await caller.from('facturas').select('id,numero,tipo,fecha,numero_secuencial,drive_file_id,drive_folder_id,drive_link').eq('id',body.facturaId).single();
+ const {data:invoice,error:invoiceError}=await caller.from('facturas').select('id,numero,tipo,fecha,numero_secuencial,emisor_id,serie,drive_file_id,drive_folder_id,drive_link').eq('id',body.facturaId).single();
  if(invoiceError||!invoice)return json({error:'Factura no disponible.'},404);
  if(invoice.tipo!=='emitida')return json({error:'Las facturas de gastos se consultan únicamente desde Drive.'},403);
  if(invoice.drive_file_id)return json({fileId:invoice.drive_file_id,folderId:invoice.drive_folder_id,link:invoice.drive_link});
@@ -23,12 +25,37 @@ serve(async req=>{
  if(hash!==body.contenidoHash||bytes.length===0)return json({error:'El contenido del archivo no coincide.'},400);
  const service=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
  const [year,month]=String(invoice.fecha).split('-').map(Number);
- const {data:monthly,error:folderError}=await service.from('drive_invoice_folders').select('id').eq('anio',year).eq('mes',month).eq('tipo',invoice.tipo).single();
- if(folderError||!monthly)return json({error:'No se encuentra la carpeta mensual de Drive. Actualiza el archivo de facturas antes de sincronizar.'},409);
+ const token=await tokenDrive(service);
+ if(!token)return json({error:'Conecta Google Drive para sincronizar tus facturas.'},503);
+ let {data:monthly,error:folderError}=await service.from('drive_invoice_folders').select('id').eq('anio',year).eq('mes',month).eq('tipo',invoice.tipo).limit(1).maybeSingle();
+ if(folderError)return json({error:'No se pudo consultar la carpeta mensual.'},500);
+ if(!monthly){
+  // Mes nuevo: se crean sus carpetas (Año / Trimestre / Mes / Gastos) y se apuntan en el archivo.
+  const c=await carpetaDelMes(token,RAIZ(),year,month);
+  await service.from('drive_invoice_folders').upsert([{id:c.mes.id,anio:year,mes:month,tipo:'emitida',nombre:c.mes.nombre},{id:c.gastos.id,anio:year,mes:month,tipo:'recibida',nombre:c.gastos.nombre}]);
+  monthly={id:c.mes.id};
+ }
  const folder=monthly.id;
- const refresh=Deno.env.get('GOOGLE_REFRESH_TOKEN');const sa=Deno.env.get('GOOGLE_SERVICE_ACCOUNT_JSON');
- if(!refresh&&!sa)return json({error:'Conecta Google Drive para sincronizar tus facturas.'},503);
- const token=refresh?await obtenerTokenOAuth(Deno.env.get('GOOGLE_CLIENT_ID')!,Deno.env.get('GOOGLE_CLIENT_SECRET')!,refresh):await obtenerAccessToken(JSON.parse(sa!));
+ // «enlazar»: si ya la subió alguien a mano (mismo número y año), se enlaza esa y no se sube otra.
+ if(body.enlazar===true&&invoice.emisor_id==='default'&&!invoice.serie){
+  const {data:iguales,error:e}=await service.from('drive_invoice_files').select('id,carpeta_id,nombre').eq('tipo','emitida').eq('numero',invoice.numero_secuencial).eq('anio',year);
+  if(e)return json({error:'No se pudo comprobar si ya estaba en Drive.'},500);
+  if((iguales??[]).length>1)return json({error:`En Drive hay ${iguales!.length} archivos con el número ${invoice.numero_secuencial}. Deja solo el bueno y reintenta.`},409);
+  const ya=iguales?.[0];
+  if(ya){
+   const remoto=await archivoPorId(token,ya.id);
+   // Los que subió la app no se enlazan: si vuelve a estar pendiente es que se corrigió y toca subir el PDF nuevo.
+   if(remoto&&!remoto.appProperties?.facturaId){
+    const {data:res,error:e1}=await service.rpc('reserve_drive_upload',{p_factura_id:invoice.id,p_actor:user.id,p_file_id:ya.id,p_folder:ya.carpeta_id,p_hash:hash,p_nombre:ya.nombre});
+    if(!e1&&res?.[0]?.file_id===ya.id){
+     const {error:e2}=await service.rpc('complete_drive_upload',{p_factura_id:invoice.id,p_actor:user.id,p_file_id:ya.id});
+     if(e2)return json({error:'No se pudo enlazar con el archivo de Drive. Reintenta.'},503);
+     return json({fileId:ya.id,folderId:ya.carpeta_id,link:`https://drive.google.com/file/d/${ya.id}/view`,enlazada:true});
+    }
+    return json({error:'Esta factura ya está en Drive, pero tenía otra subida a medias. Revísala.'},409);
+   }
+  }
+ }
 
  const {data:pending,error:pendingError}=await service.from('drive_uploads').select('*').eq('factura_id',invoice.id).maybeSingle();
  if(pendingError)return json({error:'No se pudo comprobar la subida pendiente.'},500);

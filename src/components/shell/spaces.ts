@@ -2,7 +2,7 @@ import {
   TrendingUp, CalendarDays,
   AudioLines, Disc3, Crown, House, Calculator, Settings2,
   LayoutGrid, ArrowDownLeft, Receipt, Contact, FileText, Signature,
-  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, Gauge, PiggyBank,
+  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, Gauge, PiggyBank, FolderOpen, IdCard,
 } from 'lucide-react';
 import type { LineaId } from '../../config/businessLines';
 import type { ModuloId } from '../../types';
@@ -16,6 +16,8 @@ export interface SpaceItem {
   /** Rutas adicionales que también marcan este apartado como activo. */
   alsoActive?: string[];
   end?: boolean;
+  /** Solo lo ve la administración. */
+  soloAdmin?: boolean;
 }
 
 export interface Space {
@@ -72,6 +74,8 @@ export const SPACES: Space[] = [
       { to: `${montada}/pagos`, label: 'Pagos', icon: CreditCard },
       { to: `${montada}/caja`, label: 'Caja', icon: Wallet, alsoActive: [`${montada}/movimientos`] },
       { to: `${montada}/resultados`, label: 'Resultados', icon: ChartNoAxesColumn, alsoActive: [`${montada}/informes`] },
+      { to: `${montada}/trabajadores`, label: 'Trabajadores', icon: IdCard, soloAdmin: true },
+      { to: `${montada}/documentos`, label: 'Documentos', icon: FolderOpen },
     ],
   },
   {
