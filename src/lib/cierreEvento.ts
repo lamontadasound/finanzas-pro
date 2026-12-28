@@ -1,4 +1,5 @@
-// Cierre de eventos: un evento solo se puede cerrar cuando no le falta nada.
+// Cierre de eventos: un evento se puede cerrar cuando el cliente lo ha pagado todo.
+// Lo demás que falte (factura, método de un cobro, gastos a medias) se avisa, pero no lo impide.
 import type { GastoEvento, Ingreso } from '../types';
 import { cobradoDe } from './contabilidad';
 import { cobrosDeIngreso } from './cobros';
@@ -12,15 +13,22 @@ export interface Falta { texto: string; campo: CampoCierre; gastoId?: string }
 /** Un gasto de evento está completo con fecha, importe, estado de pago e IVA indicado («Sin IVA» vale). */
 export const gastoCompleto = (g: GastoEvento) => !!g.fecha && (g.importe > 0 || (g.totalConIva ?? 0) > 0) && !!g.estadoPago && (g.porcentajeIVA != null || !!g.sinIva);
 
-/**
- * Lo que le falta a un evento para poder cerrarse, con el campo donde se arregla.
- * `facturas` = número de facturas emitidas (no borradores ni anuladas) ligadas al evento.
- */
-export function faltasDetalladas(i: Ingreso, gastosEvento: GastoEvento[], facturas: number): Falta[] {
+/** Lo que impide cerrar un evento: que no tenga importe o que quede dinero por cobrar. */
+export function faltasDetalladas(i: Ingreso): Falta[] {
   const faltas: Falta[] = [];
   if (!(i.total > 0)) faltas.push({ texto: 'Importe a 0', campo: 'importe' });
   const pendiente = Math.round((i.total - cobradoDe(i)) * 100) / 100;
   if (pendiente > 0.01) faltas.push({ texto: `Faltan ${eur(pendiente)} por cobrar`, campo: 'cobros' });
+  return faltas;
+}
+export const faltasParaCerrar = (i: Ingreso): string[] => faltasDetalladas(i).map((f) => f.texto);
+
+/**
+ * Datos sin completar de un evento. No impiden cerrarlo.
+ * `facturas` = número de facturas emitidas (no borradores ni anuladas) ligadas al evento.
+ */
+export function pendientesDeCompletar(i: Ingreso, gastosEvento: GastoEvento[], facturas: number): Falta[] {
+  const faltas: Falta[] = [];
   const cobros = cobrosDeIngreso(i);
   const sinFecha = cobros.filter((c) => c.sinFecha).length, sinMetodo = cobros.filter((c) => !c.metodo).length;
   if (sinFecha) faltas.push({ texto: sinFecha === 1 ? 'Un cobro sin fecha' : `${sinFecha} cobros sin fecha`, campo: 'cobros' });
@@ -30,7 +38,6 @@ export function faltasDetalladas(i: Ingreso, gastosEvento: GastoEvento[], factur
   if (facturas === 0 && !(i.sinFactura && i.motivoSinFactura?.trim())) faltas.push({ texto: i.sinFactura ? 'Falta el motivo de «No factura»' : 'Falta la factura (o marcar «No factura» con motivo)', campo: 'factura' });
   return faltas;
 }
-export const faltasParaCerrar = (i: Ingreso, gastosEvento: GastoEvento[], facturas: number): string[] => faltasDetalladas(i, gastosEvento, facturas).map((f) => f.texto);
 
 export const estaCerrado = (i: Pick<Ingreso, 'estadoCierre'>) => i.estadoCierre === 'cerrado';
 
@@ -42,7 +49,7 @@ export interface Recordatorio { ingreso: Ingreso; dias: number; numero: number; 
  * lleva (y se repite cada 3 días: `numero` = recordatorio nº). A los 15 días
  * también a Julia. Los eventos sin responsable le llegan a Julia desde el día 3.
  */
-export function recordatoriosCierre(o: { ingresos: Ingreso[]; gastosEvento: GastoEvento[]; facturasDe: (id: string) => number; hoy: string; socioUsuario?: string; esJulia: boolean; dias: (a: string, b: string) => number }): Recordatorio[] {
+export function recordatoriosCierre(o: { ingresos: Ingreso[]; hoy: string; socioUsuario?: string; esJulia: boolean; dias: (a: string, b: string) => number }): Recordatorio[] {
   const out: Recordatorio[] = [];
   for (const i of o.ingresos) {
     if (estaCerrado(i) || !i.fechaEvento || i.estadoPago === 'cancelado' || i.estadoPago === 'presupuesto') continue;
@@ -51,17 +58,17 @@ export function recordatoriosCierre(o: { ingresos: Ingreso[]; gastosEvento: Gast
     const mio = !!o.socioUsuario && i.responsableSocioId === o.socioUsuario;
     const motivo = mio ? 'responsable' : o.esJulia && !i.responsableSocioId ? 'sin_responsable' : o.esJulia && dias >= DIAS_AVISO_JULIA ? 'julia' : null;
     if (!motivo) continue;
-    out.push({ ingreso: i, dias, numero: Math.floor((dias - DIAS_RECORDATORIO) / 3) + 1, faltas: faltasParaCerrar(i, o.gastosEvento, o.facturasDe(i.id)), motivo });
+    out.push({ ingreso: i, dias, numero: Math.floor((dias - DIAS_RECORDATORIO) / 3) + 1, faltas: faltasParaCerrar(i), motivo });
   }
   return out.sort((a, b) => b.dias - a.dias);
 }
 
 /** Cierre en bloque: separa los eventos que ya se pueden cerrar de los que no, con lo que les falta. */
-export function clasificarCierre(ingresos: Ingreso[], gastosEvento: GastoEvento[], facturasDe: (id: string) => number) {
+export function clasificarCierre(ingresos: Ingreso[]) {
   const listos: Ingreso[] = [], noListos: { ingreso: Ingreso; faltas: string[] }[] = [];
   for (const i of ingresos) {
     if (estaCerrado(i)) continue;
-    const faltas = faltasParaCerrar(i, gastosEvento, facturasDe(i.id));
+    const faltas = faltasParaCerrar(i);
     if (faltas.length) noListos.push({ ingreso: i, faltas }); else listos.push(i);
   }
   return { listos, noListos };

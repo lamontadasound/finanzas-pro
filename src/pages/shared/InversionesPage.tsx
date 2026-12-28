@@ -368,7 +368,7 @@ export const InversionesPage = ({ area }: Props) => {
               <label className="label-form">Método de pago</label>
               <select value={form.formaPago} onChange={(e) => setField('formaPago', e.target.value)} className="input-form">
                 <option value="">—</option>
-                {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
+                {METODOS.map((m) => <option key={m} value={m}>{m === 'efectivo' ? 'papel' : m}</option>)}
               </select>
             </div>
             {(form.area ?? 'montada') === 'montada' && <div><CuentaSelect value={form.cuentaId} onChange={(v) => setField('cuentaId', v)} label="Cuenta (Caja)" /><p className="text-xs text-gray-500 mt-1">{editing && !editing.enCaja ? 'Compra anterior a la caja calculada: no sale de Caja.' : 'Sale de Caja y Movimientos; si no eliges cuenta, va a la del método de pago.'}</p></div>}

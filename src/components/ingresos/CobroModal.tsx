@@ -9,7 +9,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
 const NOMBRE: Record<PagoNuevo, string> = { reserva: 'Reserva', reserva2: 'Segunda reserva', resto: 'Resto del pago' };
-const METODOS: [PaymentMethod, string][] = [['transferencia', 'Transferencia'], ['tarjeta', 'Tarjeta'], ['efectivo', 'Efectivo'], ['bizum', 'Bizum']];
+const METODOS: [PaymentMethod, string][] = [['transferencia', 'Transferencia'], ['tarjeta', 'Tarjeta'], ['efectivo', 'Papel'], ['bizum', 'Bizum']];
 const hoy = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 

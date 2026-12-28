@@ -62714,11 +62714,15 @@ async function escribir(ctx, herramienta, o, plan, aplicar) {
 // src/lib/cierreEvento.ts
 var eur = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "EUR", useGrouping: "always" });
 var gastoCompleto = (g) => !!g.fecha && (g.importe > 0 || (g.totalConIva ?? 0) > 0) && !!g.estadoPago && (g.porcentajeIVA != null || !!g.sinIva);
-function faltasDetalladas(i, gastosEvento, facturas) {
+function faltasDetalladas(i) {
   const faltas = [];
   if (!(i.total > 0)) faltas.push({ texto: "Importe a 0", campo: "importe" });
   const pendiente = Math.round((i.total - cobradoDe(i)) * 100) / 100;
   if (pendiente > 0.01) faltas.push({ texto: `Faltan ${eur(pendiente)} por cobrar`, campo: "cobros" });
+  return faltas;
+}
+function pendientesDeCompletar(i, gastosEvento, facturas) {
+  const faltas = [];
   const cobros = cobrosDeIngreso(i);
   const sinFecha = cobros.filter((c) => c.sinFecha).length, sinMetodo = cobros.filter((c) => !c.metodo).length;
   if (sinFecha) faltas.push({ texto: sinFecha === 1 ? "Un cobro sin fecha" : `${sinFecha} cobros sin fecha`, campo: "cobros" });
@@ -63225,7 +63229,8 @@ function registrarLectura(server, ctx) {
         diferencia_facturado_menos_evento: r26(facturado - i.baseImponible),
         contratos: contratos.filter((k) => String(k.contenido?.cliente ?? "").toLowerCase().trim() === cli && cli).map((k) => ({ id: k.id, titulo: k.titulo, tipo: k.tipo })),
         presupuestos: presupuestos.filter((p) => String(p.contenido?.cliente ?? "").toLowerCase().trim() === cli && cli).map((p) => ({ id: p.id, numero: p.numero })),
-        falta_para_cerrar: faltasDetalladas(i, gEv, fiscales.length).map((f) => f.texto)
+        falta_para_cerrar: faltasDetalladas(i).map((f) => f.texto),
+        sin_completar: pendientesDeCompletar(i, gEv, fiscales.length).map((f) => f.texto)
       });
     }
   );
@@ -63630,15 +63635,16 @@ function registrarEscritura(server, ctx) {
       }
     );
   });
-  reg("close_event", "Cierra un evento si no le falta nada (importe, cobros, gastos con IVA indicado y factura o \xABsin factura\xBB). Si falta algo, devuelve la lista.", { id: external_exports.string() }, async (a, c, d) => {
+  reg("close_event", "Cierra un evento cuando el cliente lo ha pagado todo. Si queda dinero por cobrar no lo cierra. Lo dem\xE1s sin completar (factura, m\xE9todo de un cobro, gastos a medias) se devuelve en sin_completar y no lo impide.", { id: external_exports.string() }, async (a, c, d) => {
     const i = await evento(d, a.id);
     if (i.estadoCierre === "cerrado") return ok({ ya_cerrado: true });
-    const faltas = faltasDetalladas(i, await d.gastosEvento(), (await d.facturasDe(i.id)).length);
+    const faltas = faltasDetalladas(i);
     if (faltas.length) return ok({ cerrado: false, falta: faltas.map((f) => f.texto) });
+    const sin_completar = pendientesDeCompletar(i, await d.gastosEvento(), (await d.facturasDe(i.id)).length).map((f) => f.texto);
     const n = { ...i, estadoCierre: "cerrado", cerradoEn: (/* @__PURE__ */ new Date()).toISOString() };
     return escribir(c, "close_event", a, { entidad: "evento", entidadId: i.id, antes: { estado_cierre: "abierto" }, despues: { estado_cierre: "cerrado" } }, async () => {
       await guardar("ingresos", toDbIngreso(n), i.id);
-      return { cerrado: true };
+      return { cerrado: true, sin_completar };
     });
   });
   reg("create_expense", "Apunta un gasto. Con evento_id es un gasto de ese evento; sin \xE9l, un gasto general. Importe SIN IVA y porcentaje de IVA, o sin_iva=true si se pag\xF3 sin factura (t\xE9cnico, montador\u2026). Si es un pago a un socio por trabajar, indica el socio.", {

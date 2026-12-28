@@ -7,7 +7,7 @@ import { fmt } from '../../utils/helpers';
 import { useConfirmStore } from '../../store/useConfirmStore';
 
 const METHODS: PaymentMethod[] = ['transferencia', 'tarjeta', 'efectivo', 'bizum'];
-const LABELS = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Efectivo', bizum: 'Bizum' };
+const LABELS = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Papel', bizum: 'Bizum' };
 const EMPTY_SECOND: Partial<Ingreso> = { reserva2: 0, fechaCobroReserva2: undefined, metodoPagoReserva2: undefined, reserva2IncluyeIva: undefined };
 
 /** Una línea por reserva; sus campos solo se despliegan al editarla. */

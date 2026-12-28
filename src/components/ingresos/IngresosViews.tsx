@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { ChevronRight, Plus } from 'lucide-react';
+import { Check, ChevronRight, Plus } from 'lucide-react';
 import type { GastoEvento, Ingreso } from '../../types';
 import { ingresoRentabilidad } from '../../lib/ingresoRentabilidad';
 import { fmt, fmtShort } from '../../utils/helpers';
@@ -114,7 +114,7 @@ export const DateGlyph = ({ date }: { date: string }) => {
 const pct = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-ES', { maximumFractionDigits: 1 })} %`);
 
 export const IngresoRows = ({
-  items, gastosEvento, onOpen, onAddGasto, onCobro, actionsFor, cierreFor,
+  items, gastosEvento, onOpen, onAddGasto, onCobro, onCerrar, actionsFor, cierreFor,
 }: {
   /** Estado de cierre de cada evento (solo La Montada). */
   cierreFor?: (i: Ingreso) => { cerrado: boolean; faltas: string[] };
@@ -124,6 +124,8 @@ export const IngresoRows = ({
   onAddGasto?: (i: Ingreso) => void;
   /** Cobros del evento: apuntar reserva o resto, o ir a editarlos. */
   onCobro?: (i: Ingreso) => void;
+  /** Cerrar el evento: el botón sale cuando está todo cobrado. */
+  onCerrar?: (i: Ingreso) => void;
   actionsFor: (i: Ingreso) => RowMenuAction[];
 }) => (
   <div className={`widget overflow-hidden ${onCobro ? 'ing-con-cobro' : ''}`} style={{ padding: 0 }}>
@@ -170,6 +172,9 @@ export const IngresoRows = ({
             )}
             {onCobro && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto' && (
               <button className="chip-btn" onClick={() => onCobro(i)}><Plus size={13} strokeWidth={2.4} />Cobro</button>
+            )}
+            {onCerrar && cierreFor && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto' && (() => { const c = cierreFor(i); return !c.cerrado && !c.faltas.length; })() && (
+              <button className="chip-btn" onClick={() => onCerrar(i)}><Check size={13} strokeWidth={2.4} />Cerrar</button>
             )}
             </span>
             <RowMenu2 actions={actionsFor(i)} />

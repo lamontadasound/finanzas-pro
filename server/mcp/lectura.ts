@@ -9,7 +9,7 @@ import { sublineaDeIngreso, labelSublinea, resultadosPorSublinea, SUBLINEAS, typ
 import { diasEntre } from '../../src/lib/caja';
 import { calcularReparto, trimestre, trimestreDe, porcentajesVigentes } from '../../src/lib/repartoTrimestre';
 import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos, totalesMov } from '../../src/lib/movimientos';
-import { faltasDetalladas, estaCerrado } from '../../src/lib/cierreEvento';
+import { faltasDetalladas, pendientesDeCompletar, estaCerrado } from '../../src/lib/cierreEvento';
 import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, diasSinEscribir, metricasCRM, respuesta, tocaEscribir, type GrupoCRM } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
 import { enRojo, momento, primerAviso, sinContactar } from '../../src/lib/crmAvisos';
@@ -152,7 +152,7 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
         facturado_sin_iva: facturado, diferencia_facturado_menos_evento: r2(facturado - i.baseImponible),
         contratos: contratos.filter((k) => String((k.contenido as { cliente?: string })?.cliente ?? '').toLowerCase().trim() === cli && cli).map((k) => ({ id: k.id, titulo: k.titulo, tipo: k.tipo })),
         presupuestos: presupuestos.filter((p) => String((p.contenido as { cliente?: string })?.cliente ?? '').toLowerCase().trim() === cli && cli).map((p) => ({ id: p.id, numero: p.numero })),
-        falta_para_cerrar: faltasDetalladas(i, gEv, fiscales.length).map((f) => f.texto),
+        falta_para_cerrar: faltasDetalladas(i).map((f) => f.texto), sin_completar: pendientesDeCompletar(i, gEv, fiscales.length).map((f) => f.texto),
       });
     });
 

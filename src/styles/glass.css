@@ -435,6 +435,8 @@ select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
   .ing-con-cobro .ing-grid { grid-template-columns: 44px minmax(150px, 1.5fr) repeat(6, minmax(76px, 1fr)) 92px 84px 184px; }
 }
 
+.ing-con-cobro .ing-chips { flex-wrap: wrap; justify-content: flex-end; }
+
 /* ── Formularios agrupados ───────────────────────────────────────────────── */
 .fgroup + .fgroup { margin-top: 22px; }
 .fgroup-title { font-size: 13px; font-weight: 600; color: var(--ink-3); margin: 0 4px 8px; letter-spacing: 0; }
@@ -630,6 +632,11 @@ html, body { background: #fff; }
   .dash > .d-8 { grid-column: span 8; } .dash > .d-9 { grid-column: span 9; }
   .dash > .d-half { grid-column: span 3; }
 }
+/* Tarjetas de color del Panel: una por fila en el móvil, dos en tableta y cuatro en pantalla ancha */
+.dash > .d-color { background: color-mix(in srgb, var(--c) 15%, #fff) !important; }
+@container dash (min-width: 480px) { .dash > .d-color { grid-column: span 1; } }
+@container dash (min-width: 760px) { .dash > .d-color { grid-column: span 6; } }
+@container dash (min-width: 1080px) { .dash > .d-color { grid-column: span 3; } }
 .widget { transition: box-shadow .2s ease; }
 
 .glow-card {

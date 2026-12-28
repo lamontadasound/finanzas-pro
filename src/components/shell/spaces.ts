@@ -2,7 +2,7 @@ import {
   TrendingUp, CalendarDays,
   AudioLines, Disc3, Crown, House, Calculator, Settings2,
   LayoutGrid, ArrowDownLeft, Receipt, Contact, FileText, Signature,
-  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, ArrowLeftRight, Gauge, Bot,
+  ReceiptText, Boxes, Split, CreditCard, ChartNoAxesColumn, Landmark, Users, Wallet, Gauge,
 } from 'lucide-react';
 import type { LineaId } from '../../config/businessLines';
 import type { ModuloId } from '../../types';
@@ -53,7 +53,6 @@ export const SPACES: Space[] = [
     home: `${montada}/panel`, prefixes: [montada, '/montada/'],
     items: [
       { to: `${montada}/panel`, label: 'Panel', icon: Gauge },
-      { to: `${montada}/resumen`, label: 'Resumen', icon: LayoutGrid },
       { to: `${montada}/eventos`, label: 'Eventos', icon: CalendarDays, alsoActive: [`${montada}/calendario`] },
       { to: `${montada}/ingresos`, label: 'Ingresos', icon: ArrowDownLeft },
       { to: `${montada}/gastos-eventos`, label: 'Gastos', icon: Receipt, alsoActive: [`${montada}/gastos`] },
@@ -65,10 +64,8 @@ export const SPACES: Space[] = [
       { to: `${montada}/inversiones`, label: 'Inversiones', icon: Boxes },
       { to: `${montada}/reparto-socios`, label: 'Reparto', icon: Split },
       { to: `${montada}/pagos`, label: 'Pagos', icon: CreditCard },
-      { to: `${montada}/caja`, label: 'Caja', icon: Wallet },
-      { to: `${montada}/movimientos`, label: 'Movimientos', icon: ArrowLeftRight },
+      { to: `${montada}/caja`, label: 'Caja', icon: Wallet, alsoActive: [`${montada}/movimientos`] },
       { to: `${montada}/resultados`, label: 'Resultados', icon: ChartNoAxesColumn, alsoActive: [`${montada}/informes`] },
-      { to: `${montada}/conectar-claude`, label: 'Conectar con Claude', icon: Bot },
     ],
   },
   {

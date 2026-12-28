@@ -1,6 +1,7 @@
 vi.mock('@number-flow/react', () => ({ default: ({ value, locales, format }: { value: number; locales?: string; format?: Intl.NumberFormatOptions }) => <span>{new Intl.NumberFormat(locales, format).format(value)}</span> }));
 import { afterEach, describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { MontadaCaja } from './MontadaCaja';
 
 const mocks = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ const texto = () => document.body.textContent!.replace(/[\s  ]+/g, ' ');
 
 describe('Caja en la base de datos', () => {
   it('muestra el último saldo de cada cuenta, el total y avisa de las que llevan más de 7 días', async () => {
-    render(<MontadaCaja />);
+    render(<MemoryRouter><MontadaCaja /></MemoryRouter>);
     await screen.findAllByText('Revolut');
     expect(texto()).toMatch(/Total en caja ?4\.500,50 €/);
     expect(texto()).toContain('último apunte el 7 dic 2026');
@@ -41,7 +42,7 @@ describe('Caja en la base de datos', () => {
     expect(texto()).toContain('apuntado por Julia');
   });
   it('apunta un saldo en la cuenta elegida', async () => {
-    render(<MontadaCaja />);
+    render(<MemoryRouter><MontadaCaja /></MemoryRouter>);
     await screen.findAllByText('Revolut');
     fireEvent.click(screen.getByRole('button', { name: 'Apuntar saldo' }));
     const campo = (t: RegExp) => screen.getByText(t).closest('label')!.querySelector('input, select') as HTMLInputElement;
@@ -53,7 +54,7 @@ describe('Caja en la base de datos', () => {
     expect(texto()).toContain('sin apuntar el saldo real: BBVA.');
   });
   it('no guarda sin importe', async () => {
-    render(<MontadaCaja />);
+    render(<MemoryRouter><MontadaCaja /></MemoryRouter>);
     await screen.findAllByText('Revolut');
     fireEvent.click(screen.getByRole('button', { name: 'Apuntar saldo' }));
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
@@ -67,7 +68,7 @@ describe('Caja en la base de datos', () => {
       { id: 'g1', concepto: 'Cables', fecha: '2026-12-08', fechaPago: '2026-12-08', estadoPago: 'pagado', metodoPago: 'transferencia', total: 100.5, baseImponible: 83.06, importeIVA: 17.44, lineaNegocio: 'montada_sound' },
       { id: 'g2', concepto: 'Cinta', fecha: '2026-12-08', fechaPago: '2026-12-08', estadoPago: 'pagado', metodoPago: 'cheque', total: 10, baseImponible: 10, importeIVA: 0, lineaNegocio: 'montada_sound' },
     ];
-    render(<MontadaCaja />);
+    render(<MemoryRouter><MontadaCaja /></MemoryRouter>);
     await screen.findAllByText('Revolut');
     expect(texto()).toMatch(/Total en caja \(calculado\) ?1\.400,00 €/);
     expect(texto()).toContain('Sin cuenta · 1');

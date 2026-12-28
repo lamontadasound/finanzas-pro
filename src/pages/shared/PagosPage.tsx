@@ -18,7 +18,7 @@ import type { Area, Ingreso, PaymentMethod } from '../../types';
 
 const fmt = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
 const METODOS: PaymentMethod[] = ['efectivo', 'transferencia', 'tarjeta', 'cheque', 'bizum', 'otro'];
-const METODO_LABEL: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Efectivo', bizum: 'Bizum', cheque: 'Cheque', otro: 'Otro' };
+const METODO_LABEL: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Papel', bizum: 'Bizum', cheque: 'Cheque', otro: 'Otro' };
 
 interface Props {
   area: Area | 'todos';

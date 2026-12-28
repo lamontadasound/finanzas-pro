@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { PageHeader, Segmented, Btn } from '../../components/kit';
+import { CajaSwitch } from '../../components/kit/CajaSwitch';
 import { useStore } from '../../store/useStore';
 import { supabase } from '../../lib/supabase';
 import { resolveLinea } from '../../config/resolveLinea';
@@ -15,7 +16,7 @@ import { ingresosDeCapital } from '../../lib/aportaciones';
 const m = '/lineas/montada-sound';
 const eur = (v: number) => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
 const hoy = () => new Date().toISOString().slice(0, 10);
-const METODOS: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Efectivo', bizum: 'Bizum', cheque: 'Cheque', otro: 'Otro' };
+const METODOS: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Papel', bizum: 'Bizum', cheque: 'Cheque', otro: 'Otro' };
 
 const rutaDe = (x: Movimiento) =>
   x.origen === 'cobro' ? `${m}/eventos?abrir=${encodeURIComponent(x.origenId)}`
@@ -128,7 +129,7 @@ export function MontadaMovimientos() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Movimientos">
+      <PageHeader title="Caja"><CajaSwitch />
         <Btn type="button" onClick={exportarXlsx} disabled={!filtrados.length}>Exportar a Excel</Btn>
         <Btn type="button" onClick={exportarCsv} disabled={!filtrados.length}>Exportar CSV</Btn>
       </PageHeader>

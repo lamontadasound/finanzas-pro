@@ -9,7 +9,7 @@ import { Datos, escribir, ok, fallo, noDisponible, r2, importe, type Contexto, t
 import { toDbIngreso, toDbGasto, toDbGastoEvento, toDbMovimientoSocio, toDbEquipo, toDbFactura } from '../../src/lib/dbMap';
 import { cobradoDe, desgloseCobro, estadoPagoDesdeCobrado, ivaPorCobros, pendienteDe, totalesEvento } from '../../src/lib/contabilidad';
 import { aplicarCobro } from '../../src/lib/cobros';
-import { faltasDetalladas } from '../../src/lib/cierreEvento';
+import { faltasDetalladas, pendientesDeCompletar } from '../../src/lib/cierreEvento';
 import { validarSaldo, toDbSaldo } from '../../src/lib/caja';
 import { nuevoPresupuesto, validarPresupuesto, totalesPresupuesto } from '../../src/lib/presupuestos';
 import { CANALES, DIAS_CIERRE, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, cerradoDelContacto, cerrar, diasSinEscribir, errorDeLead, errorDePerdida, escritoHoy, paraCerrar, reabrir, type MotivoPerdida } from '../../src/lib/crm';
@@ -81,13 +81,14 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
       async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { cobro_apuntado: true, evento: eventoResumen(n) }; });
   });
 
-  reg('close_event', 'Cierra un evento si no le falta nada (importe, cobros, gastos con IVA indicado y factura o «sin factura»). Si falta algo, devuelve la lista.', { id: z.string() }, async (a, c, d) => {
+  reg('close_event', 'Cierra un evento cuando el cliente lo ha pagado todo. Si queda dinero por cobrar no lo cierra. Lo demás sin completar (factura, método de un cobro, gastos a medias) se devuelve en sin_completar y no lo impide.', { id: z.string() }, async (a, c, d) => {
     const i = await evento(d, a.id);
     if (i.estadoCierre === 'cerrado') return ok({ ya_cerrado: true });
-    const faltas = faltasDetalladas(i, await d.gastosEvento(), (await d.facturasDe(i.id)).length);
+    const faltas = faltasDetalladas(i);
     if (faltas.length) return ok({ cerrado: false, falta: faltas.map((f) => f.texto) });
+    const sin_completar = pendientesDeCompletar(i, await d.gastosEvento(), (await d.facturasDe(i.id)).length).map((f) => f.texto);
     const n: Ingreso = { ...i, estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() };
-    return escribir(c, 'close_event', a, { entidad: 'evento', entidadId: i.id, antes: { estado_cierre: 'abierto' }, despues: { estado_cierre: 'cerrado' } }, async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { cerrado: true }; });
+    return escribir(c, 'close_event', a, { entidad: 'evento', entidadId: i.id, antes: { estado_cierre: 'abierto' }, despues: { estado_cierre: 'cerrado' } }, async () => { await guardar('ingresos', toDbIngreso(n), i.id); return { cerrado: true, sin_completar }; });
   });
 
   // ── Gastos ─────────────────────────────────────────────────────────────────

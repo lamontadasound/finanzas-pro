@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, HardDriveDownload, LogOut } from 'lucide-react';
+import { Bell, HardDriveDownload, LogOut, Bot } from 'lucide-react';
 import { diasPendienteDe, lineaDeIngreso } from '../../lib/contabilidad';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useStore } from '../../store/useStore';
@@ -29,7 +29,7 @@ const downloadBackup = () => {
 };
 
 const ProfileMenu = () => {
-  const { user, logout, isAdmin } = useAuthStore();
+  const { user, logout, isAdmin, canViewLinea } = useAuthStore();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -73,6 +73,11 @@ const ProfileMenu = () => {
             {isAdmin() && (
               <button role="menuitem" className="popover-item" onClick={() => { downloadBackup(); setOpen(false); }}>
                 <HardDriveDownload size={16} /> Copia de seguridad
+              </button>
+            )}
+            {canViewLinea('montada_sound') && (
+              <button role="menuitem" className="popover-item" onClick={() => { navigate('/lineas/montada-sound/conectar-claude'); setOpen(false); }}>
+                <Bot size={16} /> Conectar con Claude
               </button>
             )}
             <button role="menuitem" className="popover-item text-[#d70015]" onClick={async () => { await logout(); navigate('/login'); }}>

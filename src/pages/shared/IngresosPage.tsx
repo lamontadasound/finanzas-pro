@@ -2,7 +2,7 @@ import {BUSINESS_LINES} from '../../config/businessLines';
 import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
-import { faltasParaCerrar, faltasDetalladas, estaCerrado, clasificarCierre, type Falta } from '../../lib/cierreEvento';
+import { faltasParaCerrar, faltasDetalladas, pendientesDeCompletar, estaCerrado, clasificarCierre, type Falta } from '../../lib/cierreEvento';
 import { sociosMontada } from '../../lib/sociosTrabajo';
 import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
 import { sinCapital } from '../../lib/aportaciones';
@@ -46,7 +46,7 @@ const TIPOS_EVENTO_FORM = ['Boda', 'Fiesta', 'Alquiler', 'Evento corporativo', '
 const LINEAS_NEGOCIO = ['La Montada Sound', 'DJs', 'Real Madrid'] as const;
 const ESTADOS_FORM: PaymentStatus[] = ['pendiente', 'parcial', 'pagado'];
 const METODOS_FORM: PaymentMethod[] = ['transferencia', 'tarjeta', 'efectivo'];
-const METODO_LABEL: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Efectivo', bizum: 'Bizum' };
+const METODO_LABEL: Record<string, string> = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: 'Papel', bizum: 'Bizum' };
 const LINEA_LABEL: Record<string, string> = { montada_sound: 'La Montada Sound', dj: 'DJ', real_madrid: 'Real Madrid', montada_installations: 'Instalaciones' };
 const PAGADORES: PagadoPor[] = ['La Montada', 'Julia', 'Rodrigo', 'Julia y Rodrigo', 'Marco'];
 
@@ -421,13 +421,14 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   };
   const abrirBloque = () => {
     const limite = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
-    setBloque(clasificarCierre(ingresosLinea.filter((i) => i.fechaEvento && i.fechaEvento.slice(0, 10) < limite && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto'), allGastosEvento, nFacturas));
+    setBloque(clasificarCierre(ingresosLinea.filter((i) => i.fechaEvento && i.fechaEvento.slice(0, 10) < limite && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto')));
   };
-  const cierreFor = conSublineas ? (i: Ingreso) => ({ cerrado: estaCerrado(i), faltas: faltasParaCerrar(i, allGastosEvento, facturasEvento.emitidas(i.id).length) }) : undefined;
+  const cierreFor = conSublineas ? (i: Ingreso) => ({ cerrado: estaCerrado(i), faltas: faltasParaCerrar(i) }) : undefined;
   const cerrarEvento = (i: Ingreso) => {
-    const faltas = faltasDetalladas(i, allGastosEvento, facturasEvento.emitidas(i.id).length);
+    const faltas = faltasDetalladas(i);
     if (faltas.length) { setCierreBloqueado({ i, faltas }); return; }
-    showConfirm(`¿Cerrar «${i.concepto}»? Quedará marcado como cerrado; podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); });
+    const sinCompletar = pendientesDeCompletar(i, allGastosEvento, nFacturas(i.id)).map((f) => f.texto);
+    showConfirm(`¿Cerrar «${i.concepto}»? Está todo cobrado.${sinCompletar.length ? ` Queda sin completar: ${sinCompletar.join(' · ')}.` : ''} Podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); });
   };
   const actionsFor = (i: Ingreso) => [
     ...(cierreFor && canEdit() ? [estaCerrado(i)
@@ -504,6 +505,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                 onOpen={(i) => setDetailId(i.id)}
                 onAddGasto={canCreate() ? openGasto : undefined}
                 onCobro={conSublineas && canEdit() ? (i) => setCobroId(i.id) : undefined}
+                onCerrar={conSublineas && canEdit() ? cerrarEvento : undefined}
                 actionsFor={actionsFor}
                 cierreFor={cierreFor}
               />}
@@ -530,14 +532,14 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           {bloque.noListos.length > 0 && <div>
             <p className="font-semibold mb-1">No se pueden cerrar todavía</p>
             <ul className="max-h-80 overflow-y-auto space-y-2">{bloque.noListos.map(({ ingreso: i }) => {
-              const fs = faltasDetalladas(i, allGastosEvento, nFacturas(i.id));
+              const fs = faltasDetalladas(i);
               return <li key={i.id} className="rounded-lg bg-black/[.03] px-3 py-2"><b>{i.fechaEvento} · {i.concepto}</b>
                 <div className="flex flex-wrap gap-1.5 mt-1">{fs.map((f) => <button key={f.texto} type="button" className="text-[12.5px] rounded-full px-2.5 py-1 bg-white border border-black/10 hover:bg-black/[.04]" onClick={() => { setBloque(null); irAFalta(i, f); }}>{f.texto} →</button>)}</div></li>;
             })}</ul>
           </div>}
         </div>
       </Modal>}
-      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso,allGastosEvento,facturasEvento.emitidas(detailIngreso.id).length):undefined} onCerrar={conSublineas&&canEdit()&&!estaCerrado(detailIngreso)?()=>cerrarEvento(detailIngreso):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
+      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso):undefined} onCerrar={conSublineas&&canEdit()&&!estaCerrado(detailIngreso)?()=>cerrarEvento(detailIngreso):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
       {/* Modal edición */}
       <Modal isOpen={showModal} onClose={closeModal} title={editing ? 'Editar evento' : esEventos ? 'Nuevo evento' : 'Nuevo ingreso'} size="lg">
         <FormGroup title="Evento">

@@ -355,7 +355,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
             <div>
               <label className="label-form">Método pago</label>
               <select value={form.metodoPago} onChange={(e) => setField('metodoPago', e.target.value)} className="input-form">
-                {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
+                {METODOS.map((m) => <option key={m} value={m}>{m === 'efectivo' ? 'papel' : m}</option>)}
               </select>
             </div>
             <div>

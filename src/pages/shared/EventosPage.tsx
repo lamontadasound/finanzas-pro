@@ -337,7 +337,7 @@ export const EventosPage = ({ area }: Props) => {
               <div>
                 <label className="label-form">Método</label>
                 <select value={pagoForm.metodoPago} onChange={(e) => setPagoForm((f) => f ? { ...f, metodoPago: e.target.value as PaymentMethod } : f)} className="input-form">
-                  {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
+                  {METODOS.map((m) => <option key={m} value={m}>{m === 'efectivo' ? 'papel' : m}</option>)}
                 </select>
               </div>
               <div className="col-span-2">

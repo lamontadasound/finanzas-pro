@@ -1,29 +1,53 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { PageHeader, Widget, Money, Dot } from '../../components/kit';
-import { FiltroSublineas } from '../../components/kit/Sublineas';
+import { PageHeader, YearStepper, Widget, Metric, Money, Dot } from '../../components/kit';
+import { GlowCard, DotMatrix, StripedBars, TickGauge } from '../../components/kit/dash';
+import { dashListas } from '../../components/kit/dashData';
+import { defaultYear } from '../../components/kit/utils';
+import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
 import { DateGlyph } from '../../components/ingresos/IngresosViews';
 import { ListaAvisos } from '../../components/avisos/ListaAvisos';
 import { useAvisosMontada } from '../../hooks/useAvisosMontada';
+import { useCajaMontada } from '../../hooks/useCajaMontada';
 import { useStore } from '../../store/useStore';
 import { supabase } from '../../lib/supabase';
 import { resolveLinea } from '../../config/resolveLinea';
-import { pendienteDe } from '../../lib/contabilidad';
+import { cobradoDe, pendienteDe } from '../../lib/contabilidad';
 import { sinCapital } from '../../lib/aportaciones';
-import { resultadosPorSublinea, type FiltroSublinea } from '../../lib/sublineas';
-import { diasEntre } from '../../lib/caja';
-import { useCajaMontada } from '../../hooks/useCajaMontada';
+import { labelSublinea, resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 import { CLAVE_DEUDA, calcularReparto, leerDeuda, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
-import { gastoEventoConIVA } from '../../lib/ingresoRentabilidad';
+import { gastoEventoConIVA, gastoEventoSinIVA } from '../../lib/ingresoRentabilidad';
+import { fmtShort, getAvailableYears } from '../../utils/helpers';
 
 const m = '/lineas/montada-sound';
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' } as Intl.NumberFormatOptions);
 const hoyISO = () => new Date().toISOString().slice(0, 10);
-const masDias = (iso: string, d: number) => { const t = new Date(`${iso}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10); };
-const masMeses = (iso: string, n: number) => { const t = new Date(`${iso}T12:00:00Z`); t.setUTCMonth(t.getUTCMonth() + n); return t.toISOString().slice(0, 10); };
+const enUnAnio = (iso: string) => `${Number(iso.slice(0, 4)) + 1}${iso.slice(4)}`;
 const fechaCorta = (iso: string) => { const [y, mo, d] = iso.split('-').map(Number); return new Date(y, mo - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }); };
+const yearOf = (d?: string) => (d ? Number(d.slice(0, 4)) : NaN);
+const monthOf = (d?: string) => (d ? Number(d.slice(5, 7)) - 1 : -1);
+const suma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
 
-/** Panel de La Montada: lo primero que se ve al entrar. */
+/** Tarjeta de color del panel: título, cifra grande, detalle y enlace. */
+function Tarjeta({ color, titulo, valor, a, enlace, delay, children }: { color: string; titulo: string; valor: number; a: string; enlace: string; delay: number; children?: ReactNode }) {
+  return (
+    <Widget className="d-color flex flex-col" delay={delay} style={{ '--c': color } as CSSProperties}>
+      <p className="flex items-center gap-2 text-[14px] font-semibold" style={{ color: `color-mix(in srgb, ${color} 75%, #000)` }}><Dot color={color} />{titulo}</p>
+      <p className="num text-[32px] font-semibold tracking-[-0.03em] mt-1"><Money value={valor} /></p>
+      <div className="mt-2 text-[13.5px] space-y-1">{children}</div>
+      <Link to={a} className="mt-auto pt-3 text-[13px] text-ink-2 hover:underline">{enlace} →</Link>
+    </Widget>
+  );
+}
+const Linea = ({ k, v, rojo }: { k: ReactNode; v: ReactNode; rojo?: boolean }) => (
+  <div className={`flex justify-between gap-3 ${rojo ? 'text-[#c0392b] font-semibold' : ''}`}><span>{k}</span><span className="num">{v}</span></div>
+);
+
+/**
+ * Panel de La Montada: todo en una página. El filtro de arriba (todas, audiovisual, casino,
+ * instalaciones) cambia todas las cifras salvo la caja y el reparto, que son de la empresa entera.
+ * Beneficio = ingresos sin IVA − gastos generales − coste de eventos, como en Resultados.
+ */
 export function MontadaPanel() {
   const store = useStore();
   const avisos = useAvisosMontada();
@@ -52,119 +76,157 @@ export function MontadaPanel() {
     return () => { vivo = false; };
   }, []);
 
-  const d = useMemo(() => {
-    const activo = (i: { estadoPago: string }) => i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto';
-    const ingresos = sinCapital(store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound' && activo(i)), store.movimientosSocios);
+  // Datos de La Montada, sin las aportaciones de capital de los socios (no son ventas).
+  const datos = useMemo(() => {
+    const ingresos = sinCapital(store.ingresos.filter((i) => resolveLinea(i) === 'montada_sound' && i.estadoPago !== 'cancelado' && i.estadoPago !== 'presupuesto'), store.movimientosSocios);
     const ids = new Set(ingresos.map((i) => i.id));
-    const generales = store.gastos.filter((g) => resolveLinea(g) === 'montada_sound');
-    const gastosEvento = store.gastosEvento.filter((g) => ids.has(g.ingresoId));
-    const caja = cajaM.est;
+    return { ingresos, generales: store.gastos.filter((g) => resolveLinea(g) === 'montada_sound'), gastosEvento: store.gastosEvento.filter((g) => ids.has(g.ingresoId)) };
+  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios]);
+  const years = useMemo(() => getAvailableYears([...datos.ingresos, ...datos.generales]), [datos]);
+  const [year, setYear] = useState(() => defaultYear(years));
 
-    let vencido = 0, futuro = 0, nVencido = 0, nFuturo = 0;
-    for (const i of ingresos) { const p = pendienteDe(i); if (p <= 0.01) continue; if (i.fechaEvento.slice(0, 10) < hoy) { vencido += p; nVencido++; } else { futuro += p; nFuturo++; } }
-
-    const pendG = generales.filter((g) => g.estadoPago === 'pendiente'), pendE = gastosEvento.filter((g) => g.estadoPago === 'pendiente');
-    const porPagar = pendG.reduce((a, g) => a + g.total, 0) + pendE.reduce((a, g) => a + gastoEventoConIVA(g), 0);
-
-    const t = trimestreDe(hoy), tq = trimestre(t.year, t.q);
-    const beneficio = (desde: string, hasta: string) => {
-      const en = (x: string) => x.slice(0, 10) >= desde && x.slice(0, 10) <= hasta;
-      const ing = ingresos.filter((i) => en(i.fechaEvento)), idsP = new Set(ing.map((i) => i.id));
-      const r = resultadosPorSublinea(ing, generales.filter((g) => en(g.fecha)), gastosEvento.filter((g) => idsP.has(g.ingresoId)));
-      return sub === 'todas' ? r.reduce((a, s) => a + s.beneficio, 0) : r.find((s) => s.id === sub)!.beneficio;
-    };
-
-    const fin12 = masMeses(hoy, 12);
-    const cartera = ingresos.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= fin12);
-    const proximos = ingresos.filter((i) => i.fechaEvento.slice(0, 10) >= hoy && i.fechaEvento.slice(0, 10) <= masDias(hoy, 14)).sort((a, b) => a.fechaEvento.localeCompare(b.fechaEvento));
-
-    const reparto = calcularReparto({
-      year: t.year, q: t.q, ingresos, generales, gastosEvento: store.gastosEvento, porcentajes, colchon, deuda,
-      socios: store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'),
-      movimientos: store.movimientosSocios, saldoCaja: cajaM.saldoCaja, asignaciones,
-    });
-
+  /** Lo de hoy: no depende del año elegido. */
+  const ahora = useMemo(() => {
+    const deSub = sub === 'todas' ? datos.ingresos : datos.ingresos.filter((i) => sublineaDeIngreso(i) === sub);
+    const ids = new Set(deSub.map((i) => i.id));
+    const pend = deSub.filter((i) => pendienteDe(i) > 0.01);
+    const vencidos = pend.filter((i) => i.fechaEvento.slice(0, 10) < hoy), futuros = pend.filter((i) => i.fechaEvento.slice(0, 10) >= hoy);
+    const pagarEventos = datos.gastosEvento.filter((g) => g.estadoPago === 'pendiente' && ids.has(g.ingresoId));
+    // Los gastos generales no son de ninguna sublínea: solo salen en «Todas».
+    const pagarGenerales = sub === 'todas' ? datos.generales.filter((g) => g.estadoPago === 'pendiente') : [];
+    const cartera = deSub.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= enUnAnio(hoy));
     return {
-      caja, vencido, futuro, nVencido, nFuturo, porPagar, nPorPagar: pendG.length + pendE.length,
-      trimestre: tq.etiqueta, benT: beneficio(tq.inicio, tq.fin), benA: beneficio(`${t.year}-01-01`, `${t.year}-12-31`), anio: t.year,
-      cartera: { n: cartera.length, base: cartera.reduce((a, i) => a + i.baseImponible, 0) }, proximos, reparto,
+      vencido: suma(vencidos, pendienteDe), nVencido: vencidos.length, futuro: suma(futuros, pendienteDe), nFuturo: futuros.length,
+      pagarEventos: suma(pagarEventos, gastoEventoConIVA), nPagarEventos: pagarEventos.length, pagarGenerales: suma(pagarGenerales, (g) => g.total), nPagarGenerales: pagarGenerales.length,
+      cartera: suma(cartera, (i) => i.baseImponible), nCartera: cartera.length,
+      proximos: dashListas(deSub, [], [], []).proximos,
+      porCobrar: [...pend].sort((a, b) => a.fechaEvento.localeCompare(b.fechaEvento)).slice(0, 4),
     };
-  }, [store.ingresos, store.gastos, store.gastosEvento, store.movimientosSocios, store.socios, cajaM.est, cajaM.saldoCaja, porcentajes, asignaciones, colchon, deuda, sub, hoy]);
+  }, [datos, sub, hoy]);
 
-  const tarjeta = 'd-4 flex flex-col';
-  const ir = (to: string, texto: string) => <Link to={to} className="mt-auto pt-3 text-[13px] text-ink-3 hover:underline">{texto} →</Link>;
+  const a = useMemo(() => {
+    const ingAnio = datos.ingresos.filter((i) => yearOf(i.fechaEvento) === year);
+    const gas = datos.generales.filter((g) => yearOf(g.fecha) === year);
+    const idsAnio = new Set(ingAnio.map((i) => i.id));
+    const porSublinea = resultadosPorSublinea(ingAnio, gas, datos.gastosEvento.filter((g) => idsAnio.has(g.ingresoId)));
+    const ing = sub === 'todas' ? ingAnio : ingAnio.filter((i) => sublineaDeIngreso(i) === sub);
+    const ids = new Set(ing.map((i) => i.id));
+    const gev = datos.gastosEvento.filter((g) => ids.has(g.ingresoId));
+    const sinIva = suma(ing, (i) => i.baseImponible), conIva = suma(ing, (i) => i.total);
+    const totalGen = suma(gas, (g) => g.baseImponible);
+    // Con una sublínea elegida, solo su parte de los gastos generales.
+    const generales = sub === 'todas' ? totalGen : porSublinea.find((x) => x.id === sub)!.generales;
+    const cuotaGen = sub === 'todas' ? 1 : totalGen > 0 ? generales / totalGen : 0;
+    const costeEventos = suma(gev, gastoEventoSinIVA), beneficio = sinIva - generales - costeEventos;
+    const meses = Array.from({ length: 12 }, () => ({ cobrado: 0, pendiente: 0 }));
+    for (const i of ing) { const mo = monthOf(i.fechaEvento); if (mo < 0) continue; meses[mo].cobrado += cobradoDe(i); meses[mo].pendiente += pendienteDe(i); }
+    return {
+      porSublinea, sinIva, conIva, generales, costeEventos, beneficio, meses, eventos: ing.length,
+      categorias: dashListas([], [], gas, gev).categorias, cobrado: suma(ing, cobradoDe), pendiente: suma(ing, pendienteDe),
+      ivaRecuperado: suma(gas, (g) => g.importeIVA ?? 0) * cuotaGen + suma(gev, (g) => g.importeIVA ?? 0),
+      margen: sinIva > 0 ? Math.round((beneficio / sinIva) * 100) : 0, ticket: ing.length ? sinIva / ing.length : 0,
+    };
+  }, [datos, year, sub]);
+
+  const t = trimestreDe(hoy), tq = trimestre(t.year, t.q);
+  const benT = useMemo(() => {
+    const en = (x: string) => x.slice(0, 10) >= tq.inicio && x.slice(0, 10) <= tq.fin;
+    const ing = datos.ingresos.filter((i) => en(i.fechaEvento)), ids = new Set(ing.map((i) => i.id));
+    const r = resultadosPorSublinea(ing, datos.generales.filter((g) => en(g.fecha)), datos.gastosEvento.filter((g) => ids.has(g.ingresoId)));
+    return sub === 'todas' ? suma(r, (s) => s.beneficio) : r.find((s) => s.id === sub)!.beneficio;
+  }, [datos, sub, tq.inicio, tq.fin]);
+  const reparto = useMemo(() => calcularReparto({
+    year: t.year, q: t.q, ingresos: datos.ingresos, generales: datos.generales, gastosEvento: store.gastosEvento, porcentajes, colchon, deuda,
+    socios: store.socios.filter((s) => (s.lineaNegocio ?? 'montada_sound') === 'montada_sound'),
+    movimientos: store.movimientosSocios, saldoCaja: cajaM.saldoCaja, asignaciones,
+  }), [t.year, t.q, datos, store.gastosEvento, store.socios, store.movimientosSocios, porcentajes, colchon, deuda, cajaM.saldoCaja, asignaciones]);
+
+  const caja = cajaM.est;
+  const empresa = sub === 'todas' ? '' : ' · toda La Montada';
 
   return (
     <div>
-      <PageHeader title="Panel" />
+      <PageHeader title="Panel"><YearStepper year={year} years={years} onChange={setYear} /></PageHeader>
+      <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
+
       <div className="dash-wrap"><div className="dash">
-        <Widget className={tarjeta} title={d.caja.activa ? 'Caja (calculada)' : 'Dinero en banco'} delay={0.02}>
-          <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={d.caja.total} /></p>
-          <p className="text-[12.5px] text-ink-3">{d.caja.ultimoApunte ? `Último saldo: ${fechaCorta(d.caja.ultimoApunte)} (${diasEntre(d.caja.ultimoApunte, hoy) === 0 ? 'hoy' : `hace ${diasEntre(d.caja.ultimoApunte, hoy)} días`})` : 'Sin saldos apuntados'}</p>
-          <dl className="mt-3 space-y-1 text-[13.5px]">{d.caja.filas.map((f) => (
-            <div key={f.cuenta.id} className="flex justify-between gap-3"><dt>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días` : 'sin saldo'}</span>}</dt><dd className="num">{f.calculado !== null ? eur(f.calculado) : '—'}</dd></div>
-          ))}</dl>
-          {d.caja.descuadres.length > 0 && <p className="text-[12.5px] text-[#a15c00] mt-2">Descuadre de más de 50 € en {d.caja.descuadres.join(', ')}.</p>}
-          {d.caja.sinCuenta.length > 0 && <p className="text-[12.5px] text-[#a15c00] mt-1">{d.caja.sinCuenta.length} movimientos sin cuenta.</p>}
-          {ir(`${m}/caja`, 'Caja')}
+        <Tarjeta color="#d99a00" titulo={`Caja${empresa}`} valor={caja.total} a={`${m}/caja`} enlace="Caja y movimientos" delay={0.02}>
+          {caja.filas.map((f) => <Linea key={f.cuenta.id} k={<>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días sin comprobar` : 'sin saldo'}</span>}</>} v={f.calculado !== null ? eur(f.calculado) : '—'} />)}
+          {caja.ultimoApunte && <p className="text-[12.5px] text-ink-3">Último saldo real: {fechaCorta(caja.ultimoApunte)}</p>}
+          {caja.descuadres.length > 0 && <p className="text-[12.5px] text-[#a15c00]">Descuadre de más de 50 € en {caja.descuadres.join(', ')}.</p>}
+          {caja.sinCuenta.length > 0 && <p className="text-[12.5px] text-[#a15c00]">{caja.sinCuenta.length} movimientos sin cuenta.</p>}
+        </Tarjeta>
+        <Tarjeta color="#1f9d55" titulo="Por cobrar" valor={ahora.vencido + ahora.futuro} a={`${m}/pagos`} enlace="Cobros" delay={0.04}>
+          <Linea k={`Vencido · ${ahora.nVencido} eventos`} v={eur(ahora.vencido)} rojo={ahora.vencido > 0} />
+          <Linea k={`Futuro · ${ahora.nFuturo} eventos`} v={eur(ahora.futuro)} />
+        </Tarjeta>
+        <Tarjeta color="#e0483d" titulo="Por pagar" valor={ahora.pagarEventos + ahora.pagarGenerales} a={`${m}/movimientos`} enlace="Pendientes" delay={0.06}>
+          <Linea k={`De eventos · ${ahora.nPagarEventos}`} v={eur(ahora.pagarEventos)} />
+          {sub === 'todas' ? <Linea k={`Generales · ${ahora.nPagarGenerales}`} v={eur(ahora.pagarGenerales)} /> : <p className="text-[12.5px] text-ink-3">Los gastos generales salen en «Todas».</p>}
+        </Tarjeta>
+        <Tarjeta color="#2f6fd0" titulo="Cartera · próximos 12 meses" valor={ahora.cartera} a={`${m}/eventos`} enlace="Eventos" delay={0.08}>
+          <p>{ahora.nCartera} eventos vendidos, sin IVA</p>
+        </Tarjeta>
+
+        <GlowCard className="d-6" delay={0.1}>
+          <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}{sub !== 'todas' && ` · ${labelSublinea(sub)}`}</p>
+          <p className="hero-value mt-3"><Money value={a.sinIva} /></p>
+          <p className="mt-2 text-[14px] opacity-70"><Money value={a.conIva} /> con IVA</p>
+          <div className="mt-auto pt-6 flex flex-wrap gap-x-8 gap-y-3 text-[13px]">
+            <span><span className="opacity-60 block">Beneficio {year}</span><b className="num text-[19px]"><Money value={a.beneficio} /></b></span>
+            <span><span className="opacity-60 block">Margen</span><b className="num text-[19px]">{a.margen}%</b></span>
+            <span><span className="opacity-60 block">Beneficio {tq.etiqueta}</span><b className="num text-[19px]"><Money value={benT} /></b></span>
+          </div>
+        </GlowCard>
+        <Widget className="d-6" title={`Gastos por categoría · ${year}`} delay={0.12}>
+          <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2 mb-4"><Money value={a.generales + a.costeEventos} /></p>
+          {a.categorias.length ? <DotMatrix rows={a.categorias} /> : <p className="text-ink-3 text-[14px]">Sin gastos en {year}.</p>}
         </Widget>
 
-        <Widget className={tarjeta} title="Por cobrar" delay={0.04}>
-          <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={d.vencido + d.futuro} /></p>
-          <dl className="mt-3 space-y-1 text-[13.5px]">
-            <div className="flex justify-between"><dt className={d.vencido > 0 ? 'text-[#c0392b]' : ''}>Vencido · {d.nVencido} eventos</dt><dd className={`num ${d.vencido > 0 ? 'text-[#c0392b] font-semibold' : ''}`}>{eur(d.vencido)}</dd></div>
-            <div className="flex justify-between"><dt>Futuro · {d.nFuturo} eventos</dt><dd className="num">{eur(d.futuro)}</dd></div>
-          </dl>
-          {ir(`${m}/pagos`, 'Cobros')}
+        <Widget className="d-9" title="Ingresos por mes" delay={0.14} action={
+          <span className="flex gap-3 text-[12.5px] text-ink-2">
+            <span className="flex items-center gap-1.5"><Dot color="#16171c" />Cobrado</span>
+            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--tint-b) 55%, #fff)" />Por cobrar</span>
+          </span>
+        }><StripedBars year={year} data={a.meses} /></Widget>
+        <Widget className="d-3 flex flex-col" title={`Cobrado · ${year}`} delay={0.16}>
+          <TickGauge percent={a.conIva > 0 ? Math.round((a.cobrado / a.conIva) * 100) : 0} label="del total" />
+          <div className="mt-auto pt-4 space-y-2 text-[13.5px]"><Linea k="Cobrado" v={eur(a.cobrado)} /><Linea k="Pendiente" v={eur(a.pendiente)} /></div>
         </Widget>
 
-        <Widget className={tarjeta} title="Por pagar" delay={0.06}>
-          <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={d.porPagar} /></p>
-          <p className="text-[13.5px] text-ink-3 mt-1">{d.nPorPagar} gastos pendientes de pago (con IVA)</p>
-          {ir(`${m}/movimientos`, 'Pendientes en Movimientos')}
+        <Metric className="d-half" label="Gastos generales" value={a.generales} delay={0.18} />
+        <Metric className="d-half" label="Coste de eventos" value={a.costeEventos} delay={0.19} />
+        <Metric className="d-half" label="Eventos" value={a.eventos} kind="count" delay={0.2} foot={a.eventos ? <>Ticket medio <Money value={a.ticket} /></> : null} />
+        <Metric className="d-half" label="IVA recuperado" value={a.ivaRecuperado} delay={0.21} />
+
+        <DesgloseSublineas className="d-6" filas={a.porSublinea} marcada={sub} delay={0.22} />
+        <Widget className="d-6 flex flex-col" title={`Reparto · ${tq.etiqueta}${empresa}`} delay={0.23}>
+          {reparto.sinReparto ? <p className="text-[14px]">En {t.year} no hay reparto. El beneficio del trimestre, <b className="num">{eur(reparto.aDeuda)}</b>, va a la deuda.</p>
+            : reparto.filas.length === 0 ? <p className="text-[13.5px] text-ink-3">Sin porcentajes configurados.</p>
+              : <div className="space-y-1 text-[13.5px]">{reparto.filas.map((f) => <Linea key={f.socio.id} k={f.socio.nombre} v={eur(f.pendiente)} />)}
+                <p className="text-[12.5px] text-ink-3 pt-1">Máximo repartible con el colchón: <span className="num">{eur(reparto.maximo)}</span></p></div>}
+          <Link to={`${m}/reparto-socios`} className="mt-auto pt-3 text-[13px] text-ink-3 hover:underline">Reparto →</Link>
         </Widget>
 
-        <Widget className={tarjeta} title="Beneficio sin IVA" delay={0.08}>
-          <div className="-mt-1 mb-3 overflow-x-auto"><FiltroSublineas value={sub} onChange={setSub} /></div>
-          <dl className="space-y-2 text-[13.5px]">
-            <div className="flex justify-between items-baseline"><dt>Trimestre ({d.trimestre})</dt><dd className={`num text-[22px] font-semibold ${d.benT < 0 ? 'text-[#c0392b]' : ''}`}>{eur(d.benT)}</dd></div>
-            <div className="flex justify-between items-baseline"><dt>Año {d.anio}</dt><dd className={`num text-[17px] font-semibold ${d.benA < 0 ? 'text-[#c0392b]' : ''}`}>{eur(d.benA)}</dd></div>
-          </dl>
-          <p className="text-[11.5px] text-ink-3 mt-2">Gastos de evento en la fecha del evento, como en Resultados y Reparto.</p>
-          {ir(`${m}/resultados`, 'Resultados')}
-        </Widget>
-
-        <Widget className={tarjeta} title="Cartera · próximos 12 meses" delay={0.1}>
-          <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={d.cartera.base} /></p>
-          <p className="text-[13.5px] text-ink-3 mt-1">{d.cartera.n} eventos vendidos, sin IVA</p>
-          {ir(`${m}/eventos`, 'Eventos')}
-        </Widget>
-
-        <Widget className={tarjeta} title={`Reparto pendiente · ${d.trimestre}`} delay={0.12}>
-          {d.reparto.sinReparto ? <><p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2"><Money value={0} /></p><p className="text-[13.5px] text-ink-3 mt-1">En {d.anio} no hay reparto. El beneficio del trimestre, {eur(d.reparto.aDeuda)}, va a la deuda.</p></> : d.reparto.filas.length === 0 ? <p className="text-[13.5px] text-ink-3">Sin porcentajes configurados.</p> : (
-            <dl className="space-y-1 text-[13.5px]">{d.reparto.filas.map((f) => (
-              <div key={f.socio.id} className="flex justify-between gap-3"><dt>{f.socio.nombre}</dt><dd className="num font-semibold">{eur(f.pendiente)}</dd></div>
-            ))}</dl>
-          )}
-          {!d.reparto.sinReparto && <p className="text-[12.5px] text-ink-3 mt-2">Máximo repartible con el colchón: <span className="num">{eur(d.reparto.maximo)}</span></p>}
-          {ir(`${m}/reparto-socios`, 'Reparto')}
-        </Widget>
-
-        <Widget className="d-6" title="Próximos 14 días" delay={0.14}>
-          {d.proximos.length === 0 ? <p className="text-[14px] text-ink-3">Sin eventos en los próximos 14 días.</p> : d.proximos.map((i) => (
+        <Widget className="d-6" title="Próximos eventos" delay={0.24}>
+          {ahora.proximos.length === 0 ? <p className="text-ink-3 text-[14px]">Sin eventos próximos.</p> : ahora.proximos.map((i) => (
             <Link key={i.id} to={`${m}/eventos?abrir=${encodeURIComponent(i.id)}`} className="activity-row">
-              <DateGlyph date={i.fechaEvento} />
-              <span className="list-main"><b>{i.concepto}</b><small>{i.cliente} · {i.tipoEvento}</small></span>
-              <span className="num text-[13.5px]">{eur(i.baseImponible)}</span>
+              <DateGlyph date={i.fechaEvento} /><span className="list-main"><b>{i.concepto}</b><small>{i.cliente}</small></span>
+              <span className="num font-semibold text-[14.5px]">{fmtShort(i.baseImponible)}</span>
+            </Link>
+          ))}
+        </Widget>
+        <Widget className="d-6" title="Por cobrar, lo más antiguo" delay={0.25}>
+          {ahora.porCobrar.length === 0 ? <p className="text-ink-3 text-[14px]">Todo cobrado.</p> : ahora.porCobrar.map((i) => (
+            <Link key={i.id} to={`${m}/eventos?abrir=${encodeURIComponent(i.id)}`} className="activity-row">
+              <DateGlyph date={i.fechaEvento} /><span className="list-main"><b>{i.cliente}</b><small>{i.concepto}</small></span>
+              <span className="num font-semibold text-[14.5px] text-[#c26a00]">{fmtShort(pendienteDe(i))}</span>
             </Link>
           ))}
         </Widget>
 
-        <Widget className="d-6" title={`Avisos${avisos.length ? ` · ${avisos.length}` : ''}`} delay={0.16}>
-          <ListaAvisos avisos={avisos} max={2} />
-        </Widget>
+        {avisos.length > 0 && <Widget title={`Avisos · ${avisos.length}`} delay={0.26}><ListaAvisos avisos={avisos} max={2} /></Widget>}
       </div></div>
-      <p className="text-[12px] text-ink-3 mt-4 flex items-center gap-2"><Dot color="#d99a00" />Las aportaciones de capital de los socios no cuentan como ingresos ni como cartera.</p>
     </div>
   );
 }

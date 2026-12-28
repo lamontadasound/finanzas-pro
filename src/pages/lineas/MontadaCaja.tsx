@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader, Widget, Money, Btn, Field, FormGroup, Pill } from '../../components/kit';
+import { CajaSwitch } from '../../components/kit/CajaSwitch';
 import { Button2 } from '../../components/ui2/Button';
 import { Modal } from '../../components/ui/Modal';
 import { NumInput } from '../../components/contratos/campos';
@@ -20,14 +21,15 @@ const fechaCorta = (iso: string) => {
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
 const errorTexto = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String(e.message) : 'No se pudo completar.');
 const haceDias = (d: number | null) => (d === null ? 'sin ningún saldo' : d === 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${d} días`);
-const METODOS = [['efectivo', 'Efectivo'], ['transferencia', 'Transferencia'], ['tarjeta', 'Tarjeta'], ['bizum', 'Bizum'], ['cheque', 'Cheque'], ['otro', 'Otro']] as const;
+const METODOS = [['efectivo', 'Papel'], ['transferencia', 'Transferencia'], ['tarjeta', 'Tarjeta'], ['bizum', 'Bizum'], ['cheque', 'Cheque'], ['otro', 'Otro']] as const;
+const metodoTexto = (k: string) => (METODOS.find(([x]) => x === k)?.[1] ?? k).toLowerCase();
 const m = '/lineas/montada-sound';
 const rutaDe = (x: Movimiento) => x.origen === 'cobro' ? `${m}/eventos?abrir=${encodeURIComponent(x.origenId)}` : x.origen === 'gasto_evento' ? `${m}/gastos-eventos?abrir=${encodeURIComponent(x.origenId)}`
   : x.origen === 'gasto_general' ? `${m}/gastos?abrir=${encodeURIComponent(x.origenId)}` : x.origen === 'inversion' ? `${m}/inversiones` : `${m}/reparto-socios`;
 
 function FilaMov({ x }: { x: Movimiento }) {
   return <Link to={rutaDe(x)} className="list-row hover:bg-black/[.03]">
-    <span className="list-main"><b>{x.concepto}</b><small>{fechaCorta(x.fecha)}{x.contraparte ? ` · ${x.contraparte}` : ''}{x.metodo ? ` · ${x.metodo}` : ''}</small></span>
+    <span className="list-main"><b>{x.concepto}</b><small>{fechaCorta(x.fecha)}{x.contraparte ? ` · ${x.contraparte}` : ''}{x.metodo ? ` · ${metodoTexto(x.metodo)}` : ''}</small></span>
     <span className={`num text-[13.5px] ${x.tipo === 'Entrada' ? 'text-[#1f7a4d]' : ''}`}>{x.tipo === 'Entrada' ? '+' : '−'}{eur(x.total)}</span>
   </Link>;
 }
@@ -145,7 +147,7 @@ export function MontadaCaja() {
 
   return (
     <div>
-      <PageHeader title="Caja">{canCreate && cuentas.length > 0 && <Button2 onClick={() => abrir()}>{est.activa ? 'Apuntar saldo real' : 'Apuntar saldo'}</Button2>}</PageHeader>
+      <PageHeader title="Caja"><CajaSwitch />{canCreate && cuentas.length > 0 && <Button2 onClick={() => abrir()}>{est.activa ? 'Apuntar saldo real' : 'Apuntar saldo'}</Button2>}</PageHeader>
       {(error || errCarga) && !form && !activar && !metodos && <div role="alert" className="banner banner-danger mb-4">{error || errCarga}</div>}
 
       {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : (
@@ -158,7 +160,7 @@ export function MontadaCaja() {
           <Widget className="d-6" title={est.activa ? 'Total en caja (calculado)' : 'Total en caja'}>
             <p className="num text-[34px] font-semibold tracking-[-0.03em] -mt-2"><Money value={est.total} cents /></p>
             <p className="text-[13.5px] text-ink-3 mt-1">
-              Banco <span className="num">{eur(est.banco)}</span> · Efectivo <span className="num">{eur(est.efectivo)}</span>
+              Banco <span className="num">{eur(est.banco)}</span> · Papel <span className="num">{eur(est.efectivo)}</span>
               {est.activa ? <> · calculada desde el {fechaCorta(est.desde)}</> : est.ultimoApunte ? <> · último apunte el {fechaCorta(est.ultimoApunte)}</> : ' · todavía sin apuntes'}
             </p>
             {est.avisos.length > 0 && <div role="status" className="banner banner-warn mt-4 text-[13.5px]">Más de {DIAS_AVISO} días sin apuntar el saldo real: <b>{est.avisos.join(', ')}</b>.</div>}
@@ -172,7 +174,7 @@ export function MontadaCaja() {
                   <div className="list-row flex-wrap gap-y-1">
                     <span className="list-main"><b>{f.cuenta.nombre}</b>
                       <small>{f.ultimo ? `Saldo real ${eur(f.ultimo.importe)} el ${fechaCorta(f.ultimo.fecha)} (${haceDias(f.dias)})` : 'Sin saldo real'}{est.activa && f.ultimo ? ` · ${f.movimientos.length} movimientos después` : ''}</small>
-                      {est.activa && <small>Métodos: {f.cuenta.metodos.length ? f.cuenta.metodos.join(', ') : 'ninguno'}{canEdit && <> · <button type="button" className="underline" onClick={() => { setError(''); setMetodos({ cuentaId: f.cuenta.id, valores: [...f.cuenta.metodos] }); }}>cambiar</button></>}</small>}
+                      {est.activa && <small>Métodos: {f.cuenta.metodos.length ? f.cuenta.metodos.map(metodoTexto).join(', ') : 'ninguno'}{canEdit && <> · <button type="button" className="underline" onClick={() => { setError(''); setMetodos({ cuentaId: f.cuenta.id, valores: [...f.cuenta.metodos] }); }}>cambiar</button></>}</small>}
                     </span>
                     {f.desactualizada && <Pill tone="warning">{f.ultimo ? `${f.dias} días` : 'Falta'}</Pill>}
                     {f.descuadrada && <Pill tone="warning">descuadre {eur(f.descuadre!)}</Pill>}
@@ -190,7 +192,7 @@ export function MontadaCaja() {
             <p className="text-[13px] text-ink-3 mb-2">No dicen cuenta ni tienen un método asignado a una cuenta, así que no suman en ninguna. Elige la cuenta y se guarda en su cobro o gasto.</p>
             {est.sinCuenta.map((x) => (
               <div key={x.id} className="list-row flex-wrap gap-y-1">
-                <span className="list-main"><b>{x.concepto}</b><small>{fechaCorta(x.fecha)}{x.contraparte ? ` · ${x.contraparte}` : ''}{x.metodo ? ` · ${x.metodo}` : ' · sin método'}</small></span>
+                <span className="list-main"><b>{x.concepto}</b><small>{fechaCorta(x.fecha)}{x.contraparte ? ` · ${x.contraparte}` : ''}{x.metodo ? ` · ${metodoTexto(x.metodo)}` : ' · sin método'}</small></span>
                 <span className={`num text-[13.5px] ${x.tipo === 'Entrada' ? 'text-[#1f7a4d]' : ''}`}>{x.tipo === 'Entrada' ? '+' : '−'}{eur(x.total)}</span>
                 {canEdit && <select aria-label={`Cuenta de ${x.concepto}`} className="input-form w-auto" disabled={busy} value="" onChange={(e) => void asignar(x, e.target.value)}>
                   <option value="">Elegir cuenta…</option>{activas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}

@@ -47,7 +47,6 @@ const AutorizarClaude=lazy(()=>import('./pages/lineas/ConectarClaude').then(m=>(
 const MontadaMovimientos=lazy(()=>import('./pages/lineas/MontadaMovimientos').then(m=>({default:m.MontadaMovimientos})));
 const GenerateInvoices=lazy(()=>import('./pages/shared/GenerateInvoices').then(m=>({default:m.GenerateInvoices})));
 const SoundCRM = lazy(() => import('./pages/lineas/SoundCRM').then(m => ({default:m.SoundCRM})));
-const MontadaSoundResumen = lazy(() => import('./pages/lineas/MontadaSoundResumen').then((m) => ({ default: m.MontadaSoundResumen })));
 const DjResumen           = lazy(() => import('./pages/lineas/DjResumen').then((m) => ({ default: m.DjResumen })));
 const RealMadridResumen   = lazy(() => import('./pages/lineas/RealMadridResumen').then((m) => ({ default: m.RealMadridResumen })));
 const InstallationsResumen     = lazy(() => import('./pages/lineas/installations/InstallationsResumen').then((m) => ({ default: m.InstallationsResumen })));
@@ -200,7 +199,7 @@ export default function App() {
                       <Route path="lineas/montada-sound/crm" element={<RequireLinea linea="montada_sound"><SoundProspects /></RequireLinea>} />
                       <Route path="lineas/montada-sound/clientes" element={<RequireLinea linea="montada_sound"><SoundCRM /></RequireLinea>} />
                       <Route path="lineas/montada-sound/clientes/:clienteId" element={<RequireLinea linea="montada_sound"><SoundCRM /></RequireLinea>} />
-                      <Route path="lineas/montada-sound/resumen"        element={<RequireLinea linea="montada_sound"><MontadaSoundResumen /></RequireLinea>} />
+                      <Route path="lineas/montada-sound/resumen"        element={<Navigate to="/lineas/montada-sound/panel" replace />} />
                       <Route path="lineas/montada-sound/resultados" element={<RequireLinea linea="montada_sound"><ResultadosPage soundOnly /></RequireLinea>} />
                       <Route path="lineas/montada-sound/calendario" element={<RequireLinea linea="montada_sound"><SoundCalendar/></RequireLinea>} />
                       <Route path="lineas/montada-sound/eventos"        element={<RequireLinea linea="montada_sound"><IngresosPage area="montada" tituloOverride="Eventos" /></RequireLinea>} />

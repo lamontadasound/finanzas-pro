@@ -25,7 +25,11 @@ export const MontadaIngresos = () => {
   const [month, setMonth] = useState(nowMonth);
   const [verRevisar, setVerRevisar] = useState(false);
   const hoy = new Date().toISOString().slice(0, 10);
-  const revisar = cobros.filter((c) => c.sinFecha || c.fecha > hoy);
+  // Solo los de este mes y los atrasados; los de meses siguientes se revisan cuando lleguen.
+  const todosRevisar = cobros.filter((c) => c.sinFecha || c.fecha > hoy);
+  const revisar = todosRevisar.filter((c) => c.fecha.slice(0, 7) <= hoy.slice(0, 7)).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const delMesActual = revisar.filter((c) => c.fecha.slice(0, 7) === hoy.slice(0, 7)).length;
+  const futuros = todosRevisar.length - revisar.length;
 
   const delAnio = cobros.filter((c) => anio(c.fecha) === year);
   const meses = Array.from({ length: 12 }, (_, m) => ({ cobrado: delAnio.filter((c) => mes(c.fecha) === m).reduce((a, c) => a + c.importe, 0), pendiente: 0 }));
@@ -51,7 +55,7 @@ export const MontadaIngresos = () => {
           <button className="w-full flex items-center justify-between gap-3 text-left" onClick={() => setVerRevisar((v) => !v)} aria-expanded={verRevisar}>
             <span>
               <b className="text-[15px]">{revisar.length} cobros por revisar</b>
-              <span className="block text-[13px] text-ink-3">Sin fecha de cobro o con una fecha que aún no ha llegado. Corrígelos en Eventos.</span>
+              <span className="block text-[13px] text-ink-3">{delMesActual} de {MESES[nowMonth]} y {revisar.length - delMesActual} de meses anteriores. Les falta la fecha de cobro o aún no ha llegado; corrígelos en Eventos.{futuros > 0 && ` Hay ${futuros} más de meses siguientes.`}</span>
             </span>
             <Pill tone="warning">{verRevisar ? 'Ocultar' : 'Ver'}</Pill>
           </button>
