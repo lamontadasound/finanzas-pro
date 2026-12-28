@@ -4,7 +4,7 @@ import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaC
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
-import { tocaLeer } from './automatico';
+import { mensajeSieteDias, tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -311,6 +311,12 @@ describe('Carpeta «Ventas»', () => {
   });
   it('Encuentra la carpeta de clientes por su nombre', () => {
     expect([carpetaClientes(['INBOX', 'Leads']), carpetaClientes(['LEADS', 'Ventas ']), carpetaClientes(['INBOX', 'Sent'])]).toEqual(['Leads', 'Ventas ', null]);
+  });
+  it('Diez leads a 7 días → un solo aviso con la lista, sin nombres', () => {
+    const ls = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, numero: i + 1, nombre: 'Nombre Privado', canal: 'Web', estado: 'pendiente', fecha: '2026-12-01', ultimo_contacto: '2026-12-10' }) as Lead);
+    const m = mensajeSieteDias(ls, 'Julia', '2026-12-28');
+    expect(m.titulo).toBe('10 leads esperan que les escribas');
+    expect(m.correo?.html.match(/Lead #\d+/g)).toHaveLength(10); expect(m.correo?.html).not.toContain('Privado');
   });
   it('Con la contraseña rechazada no insiste cada 5 minutos', () => {
     expect([tocaLeer(undefined, '10:20'), tocaLeer(FALLO_CLAVE, '10:20'), tocaLeer(FALLO_CLAVE, '12:00'), tocaLeer(FALLO_CLAVE, '12:05')]).toEqual([true, false, true, false]);

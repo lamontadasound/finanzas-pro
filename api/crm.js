@@ -130323,6 +130323,15 @@ function mensajeAviso(a, secreto, ahoraMs, hoy) {
     correo: { asunto: `CRM La Montada \xB7 ${a.tipo === "mismo_dia" ? "\xBFHas contactado hoy con" : "Sin contactar:"} ${ref(l)}${a.tipo === "mismo_dia" ? "?" : ""}`, html: correoHtml(`Hola${r && personas !== "todos" ? `, ${a.tipo === "julia" ? "equipo" : r}` : ""}:`, [`${esc(cuerpo2)} <b>${esc(ref(l))}</b>.`, ...!r ? ["No tiene responsable: \xE1brelo y pulsa \xABMe lo quedo\xBB."] : []], [{ titulo: "S\xED, contactado", url: boton(secreto, l, "contactado", ahoraMs) }, { titulo: "A\xFAn no", url: boton(secreto, l, "aun_no", ahoraMs) }, { titulo: "Abrir el lead", url: `${URL_APP}${abrirLead(l)}` }]) }
   } };
 }
+function mensajeSieteDias(leads, persona, hoy) {
+  const xs = [...leads].sort((a, b) => diasSinEscribir(b, hoy) - diasSinEscribir(a, hoy)), url = `${RUTA_CRM2}?vista=volver`;
+  return {
+    titulo: `${xs.length} leads esperan que les escribas`,
+    cuerpo: "Llevan 7 d\xEDas o m\xE1s sin noticias. \xC1brelo para ver la lista.",
+    url,
+    correo: { asunto: `CRM La Montada \xB7 ${xs.length} leads esperan que les escribas`, html: correoHtml(`Hola, ${persona}:`, ["Llevan 7 d\xEDas o m\xE1s sin que nadie les escriba:", xs.map((l) => `<a href="${URL_APP}${abrirLead(l)}">${esc(ref(l))}</a> \xB7 ${diasSinEscribir(l, hoy)} d\xEDas`).join("<br>")], [{ titulo: "Abrir la lista", url: `${URL_APP}${url}` }]) }
+  };
+}
 var auditar = (db, herramienta, l, antes, despues) => db.from("mcp_auditoria").insert({ user_id: null, via: "Autom\xE1tico", herramienta, entidad: "lead", entidad_id: l.id, antes, despues: { lead: `Lead #${l.numero}`, ...despues } }).then(ok);
 async function tick(db, ahora = /* @__PURE__ */ new Date()) {
   const cfg = await leerConfig(db);
@@ -130331,15 +130340,27 @@ async function tick(db, ahora = /* @__PURE__ */ new Date()) {
   const { tick_secreto } = await secretos(db);
   const leads = ok(await db.from("sound_leads").select("*").eq("eliminado", false).eq("estado", "pendiente").is("anonimizado_en", null).limit(5e3));
   const enviados = [];
+  const semana = /* @__PURE__ */ new Map();
+  const apuntarAviso = async (a, r) => {
+    await db.from("crm_actividades").insert({ lead_id: a.lead.id, tipo: "aviso", texto: `Aviso \xAB${TIPO_AVISO[a.tipo]}\xBB a ${r.map((x) => x.a).join(", ") || "nadie (sin usuarios ni correo)"}`, usuario_id: null });
+    await auditar(db, "crm_aviso", a.lead, null, { aviso: a.tipo, a: r.map((x) => x.a) });
+    enviados.push({ lead: a.lead.numero, tipo: a.tipo, a: r });
+  };
   for (const a of avisosDebidos(leads, momento2, cfg.automatico_desde)) {
     let q = db.from("sound_leads").update(a.nivel ? { aviso_contacto: a.nivel } : { ultimo_aviso_en: hoy }).eq("id", a.lead.id).eq("estado", "pendiente");
     q = a.nivel ? q.eq("aviso_contacto", a.nivel - 1) : a.lead.ultimo_aviso_en ? q.eq("ultimo_aviso_en", a.lead.ultimo_aviso_en) : q.is("ultimo_aviso_en", null);
     if (!ok(await q.select("id")).length) continue;
+    if (a.tipo === "siete_dias") {
+      const p = a.lead.contacto?.trim() || "Julia";
+      semana.set(p, [...semana.get(p) ?? [], a]);
+      continue;
+    }
     const { personas, m } = mensajeAviso(a, tick_secreto, ms, hoy);
-    const r = await mandar(db, personas, m);
-    await db.from("crm_actividades").insert({ lead_id: a.lead.id, tipo: "aviso", texto: `Aviso \xAB${TIPO_AVISO[a.tipo]}\xBB a ${r.map((x) => x.a).join(", ") || "nadie (sin usuarios ni correo)"}`, usuario_id: null });
-    await auditar(db, "crm_aviso", a.lead, null, { aviso: a.tipo, a: r.map((x) => x.a) });
-    enviados.push({ lead: a.lead.numero, tipo: a.tipo, a: r });
+    await apuntarAviso(a, await mandar(db, personas, m));
+  }
+  for (const [p, xs] of semana) {
+    const r = await mandar(db, [p], xs.length === 1 ? mensajeAviso(xs[0], tick_secreto, ms, hoy).m : mensajeSieteDias(xs.map((x) => x.lead), p, hoy));
+    for (const a of xs) await apuntarAviso(a, r);
   }
   const resumen = hora >= "09:00" ? await resumenDiario(db, cfg, hoy, momento2) : null;
   const carpeta = await buzonEnCadaPasada(db, cfg, hora);
