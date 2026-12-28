@@ -118,8 +118,9 @@ export async function tick(db: SupabaseClient, ahora = new Date()) {
   }
   const resumen = hora >= '09:00' ? await resumenDiario(db, cfg, hoy, momento) : null;
   const carpeta = await buzonEnCadaPasada(db, cfg, hora);
+  const programados = await enviarProgramados(db, ahora);
   const primeros = await pedirPrimerMensaje(db, cfg, hoy, hora, tick_secreto, ms);
-  return { activo: true, momento, avisos: enviados, resumen, carpeta, primeros };
+  return { activo: true, momento, avisos: enviados, resumen, carpeta, primeros, programados };
 }
 
 // ── Primer mensaje al lead: se prepara, Julia da el OK y se envía una sola vez ──
@@ -128,9 +129,16 @@ export function enHorario(fecha: string, hora: string): boolean {
   const domingo = new Date(`${fecha}T12:00:00Z`).getUTCDay() === 0;
   return domingo ? hora >= '10:00' && hora < '17:00' : hora >= '08:00' && hora < '21:00';
 }
+/** Cuándo sale el mensaje tras el OK: nunca antes de 15 minutos desde que escribió, y siempre dentro del horario. */
+export const MINUTOS_MINIMO = 15;
+export function horaDeSalida(escribio: string | null | undefined, ahora: Date): Date {
+  let t = Math.max(ahora.getTime(), escribio ? Date.parse(escribio) + MINUTOS_MINIMO * 60_000 : 0);
+  for (let i = 0; i < 600; i++) { const m = enMadrid(new Date(t)); if (enHorario(m.fecha, m.hora)) break; t = (Math.floor(t / 300_000) + 1) * 300_000; }
+  return new Date(t);
+}
 export function mensajeOK(l: Lead, secreto: string, ahoraMs: number): Mensaje {
   const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);
-  const como = l.email ? `Si das el OK, se envía desde info@ a ${esc(l.email)}.` : wa ? 'No ha dejado correo: se envía por WhatsApp con un toque.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
+  const como = l.email ? `Si das el OK, se envía desde info@ a ${esc(l.email)} (unos 15 minutos después de que escribiera, y siempre en horario).` : wa ? 'No ha dejado correo: se envía por WhatsApp con un toque.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
   const botones = [...(l.email ? [{ titulo: 'OK, revisar y enviar', url: ok }] : []), ...(wa ? [{ titulo: 'Enviar por WhatsApp', url: enlaceWhatsApp(l.telefono, texto) }] : []), ...(!l.email ? [{ titulo: 'Ya se lo he enviado', url: boton(secreto, l, 'contactado', ahoraMs) }] : []), { titulo: 'Abrir el lead', url: `${URL_APP}${abrirLead(l)}` }];
   return { titulo: `Nuevo lead: ${n}`, cuerpo: 'Tienes el primer mensaje escrito. Dale a OK para enviarlo.', url: abrirLead(l), ...(l.email && { acciones: [{ accion: 'abrir', titulo: 'Ver el mensaje', url: ok }] }),
     correo: { asunto: `Nuevo lead #${l.numero ?? ''} (${l.canal || 'correo'}) · ¿Envío este mensaje?`, html: correoHtml('Hola, Julia:', [`Ha entrado <b>${esc(n)}</b> por ${esc(l.canal || 'correo')}${l.notas ? `: «${esc(l.notas.slice(0, 400))}»` : '.'}`, `Le escribiría esto:`, `<span style="display:block;background:#f5f2ef;border-radius:12px;padding:14px">${esc(texto).replace(/\n/g, '<br>')}</span>`, como], botones) } };
@@ -159,16 +167,44 @@ export async function enviarPrimera(db: SupabaseClient, leadId: string, texto: s
   if (!t || t.length > 5000) return { ok: false, texto: 'El mensaje está vacío o es demasiado largo.' };
   const clave = `primera:${l.id}`, r = await db.from('crm_envios').insert({ clave });
   if (r.error) return { ok: false, texto: r.error.code === '23505' ? 'Este mensaje ya se había enviado.' : 'No se ha podido enviar. Vuelve a intentarlo.' };
-  if (!await enviar(l.email, { asunto: 'Tu solicitud a La Montada', html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, '<br>')}</div>`, texto: t, de: 'La Montada' })) {
+  const sale = horaDeSalida(l.cliente_escribio_en, ahora);
+  if (sale.getTime() > ahora.getTime()) {
+    const g = await db.from('crm_envios').update({ resultado: { estado: 'programado', texto: t, desde: sale.toISOString(), quien } }).eq('clave', clave);
+    if (g.error) { await db.from('crm_envios').delete().eq('clave', clave); return { ok: false, texto: 'No se ha podido guardar. Vuelve a intentarlo.' }; }
+    const m = enMadrid(sale);
+    return { ok: true, texto: `De acuerdo. Saldrá solo ${m.fecha === enMadrid(ahora).fecha ? 'hoy' : `el ${dia(m.fecha)}`} hacia las ${m.hora}.` };
+  }
+  if (!await mandarPrimera(db, l, t, quien, ahora, enviar)) {
     await db.from('crm_envios').delete().eq('clave', clave);
     return { ok: false, texto: 'El correo no ha salido. Vuelve a intentarlo.' };
   }
+  return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
+}
+async function mandarPrimera(db: SupabaseClient, l: Lead, t: string, quien: string | null, ahora: Date, enviar: typeof enviarCorreo): Promise<boolean> {
+  if (!await enviar(l.email, { asunto: 'Tu solicitud a La Montada', html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, '<br>')}</div>`, texto: t, de: 'La Montada' })) return false;
   const { fecha: hoy, hora } = enMadrid(ahora);
   const cambio: Partial<Lead> = { primer_contacto: hoy, hora_primer_contacto: hora, ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null, en_revision: false };
   ok(await db.from('sound_leads').update(cambio).eq('id', l.id));
   await db.from('crm_actividades').insert({ lead_id: l.id, tipo: 'contactado', canal: 'email', texto: `Primer mensaje enviado por correo: ${t}`.slice(0, 2000), usuario_id: quien });
   await auditar(db, 'crm_primer_mensaje', l, null, { enviado: 'Primer mensaje por correo', ...cambio });
-  return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
+  return true;
+}
+/** Los que tienen el OK y ya les toca salir. Si entretanto alguien contactó o cerró el lead, no se envía. */
+export async function enviarProgramados(db: SupabaseClient, ahora: Date, enviar = enviarCorreo): Promise<number> {
+  const fs = ok(await db.from('crm_envios').select('clave,resultado').like('clave', 'primera:%').eq('resultado->>estado', 'programado').limit(50)) as { clave: string; resultado: { texto: string; desde: string; quien: string | null } }[];
+  let n = 0;
+  for (const f of fs) {
+    if (Date.parse(f.resultado.desde) > ahora.getTime()) continue;
+    const l = ok(await db.from('sound_leads').select('*').eq('id', f.clave.slice(8)).maybeSingle()) as Lead | null;
+    const vale = !!l && !l.anonimizado_en && l.estado === 'pendiente' && !l.primer_contacto && !!l.email;
+    // Se marca antes de enviar: dos pasadas a la vez no lo mandan dos veces.
+    const mio = ok(await db.from('crm_envios').update({ resultado: { estado: vale ? 'enviando' : 'anulado' } }).eq('clave', f.clave).eq('resultado->>estado', 'programado').select('clave')) as unknown[];
+    if (!mio.length || !vale) continue;
+    const salio = await mandarPrimera(db, l, f.resultado.texto, f.resultado.quien, ahora, enviar);
+    await db.from('crm_envios').update({ resultado: salio ? { estado: 'enviado' } : { ...f.resultado, estado: 'programado' } }).eq('clave', f.clave);
+    if (salio) n++;
+  }
+  return n;
 }
 
 // ── Buzón: bandeja de entrada y carpeta «Ventas» ─────────────────────────────

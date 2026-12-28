@@ -4,7 +4,7 @@ import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaC
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
-import { enHorario, enviarPrimera, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
+import { enHorario, enviarPrimera, enviarProgramados, horaDeSalida, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -325,15 +325,40 @@ describe('Carpeta «Ventas»', () => {
       update: (c: any) => ({ eq: async () => { Object.assign(lead, c); return { data: null, error: null }; } }),
     }) } as any;
     const salidas: string[] = [];
-    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date(), async () => false)).ok).toBe(false);
+    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date('2026-12-28T11:00:00Z'), async () => false)).ok).toBe(false);
     const va = async (p: string) => { salidas.push(p); return true; };
     // Dos OK a la vez: solo sale uno.
-    const dos = await Promise.all([enviarPrimera(db, 'l1', 'Hola', null, new Date(), va), enviarPrimera(db, 'l1', 'Hola', null, new Date(), va)]);
+    const dos = await Promise.all([enviarPrimera(db, 'l1', 'Hola', null, new Date('2026-12-28T11:00:00Z'), va), enviarPrimera(db, 'l1', 'Hola', null, new Date('2026-12-28T11:00:00Z'), va)]);
     expect(dos.filter((x) => x.ok)).toHaveLength(1);
-    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date(), va)).ok).toBe(false);
+    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date('2026-12-28T11:00:00Z'), va)).ok).toBe(false);
     expect(salidas).toEqual(['v@example.com']);
     expect(lead).toMatchObject({ en_revision: false, seguimientos: 1 }); expect(lead.primer_contacto).toBeTruthy(); expect(act).toHaveLength(1);
     expect(mensajeOK({ ...lead, primer_contacto: null }, 's', 0).correo?.html).toContain('Enhorabuena');
+  });
+  it('Tras el OK: a los 15 minutos de escribir y siempre en horario', () => {
+    const h = (e: string, a: string) => horaDeSalida(e, new Date(a)).toISOString().slice(0, 16);
+    expect(h('2026-12-28T11:00:00Z', '2026-12-28T11:06:00Z')).toBe('2026-12-28T11:15');
+    expect(h('2026-12-28T11:00:00Z', '2026-12-28T12:00:00Z')).toBe('2026-12-28T12:00');
+    expect(h('2026-12-28T19:55:00Z', '2026-12-28T19:58:00Z')).toBe('2026-12-29T07:00'); // 21:10 en Madrid → 8:00
+    expect(h('2027-01-02T20:30:00Z', '2027-01-02T21:00:00Z')).toBe('2027-01-03T09:00'); // sábado noche → domingo 10:00
+  });
+  it('Programado: espera, sale una vez y no sale si ya se contactó', async () => {
+    const lead = { id: 'l1', numero: 5, nombre: 'V', email: 'v@example.com', telefono: '', estado: 'pendiente', canal: 'Web', servicio: 'boda', cliente_escribio_en: '2026-12-28T11:00:00Z' } as Lead;
+    const filas = new Map<string, any>(), salidas: string[] = [], va = async (p: string) => { salidas.push(p); return true; };
+    const envios = {
+      insert: async (x: any) => (filas.has(x.clave) ? { error: { code: '23505' } } : (filas.set(x.clave, null), { error: null })),
+      delete: () => ({ eq: async (_: string, k: string) => { filas.delete(k); } }),
+      update: (c: any) => ({ eq: (_: string, k: string) => Object.assign(Promise.resolve({ error: null }).then((x) => { filas.set(k, c.resultado); return x; }), { eq: () => ({ select: async () => { filas.set(k, c.resultado); return { data: [{ clave: k }], error: null }; } }) }) }),
+      select: () => ({ like: () => ({ eq: () => ({ limit: async () => ({ data: [...filas].filter(([, v]) => v?.estado === 'programado').map(([clave, resultado]) => ({ clave, resultado })), error: null }) }) }) }),
+    };
+    const db = { from: (t: string) => t === 'crm_envios' ? envios : { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { ...lead }, error: null }) }) }), insert: async () => ({ data: null, error: null }), update: (c: any) => ({ eq: async () => { Object.assign(lead, c); return { data: null, error: null }; } }) } } as any;
+    expect((await enviarPrimera(db, 'l1', 'Hola', null, new Date('2026-12-28T11:05:00Z'), va)).texto).toContain('hoy hacia las 12:15');
+    expect(await enviarProgramados(db, new Date('2026-12-28T11:10:00Z'), va)).toBe(0);
+    expect(await enviarProgramados(db, new Date('2026-12-28T11:15:00Z'), va)).toBe(1);
+    expect(await enviarProgramados(db, new Date('2026-12-28T11:20:00Z'), va)).toBe(0);
+    expect(salidas).toHaveLength(1); expect(lead.primer_contacto).toBe('2026-12-28');
+    filas.set('primera:l1', { estado: 'programado', texto: 'x', desde: '2026-12-28T11:00:00Z', quien: null });
+    expect(await enviarProgramados(db, new Date('2026-12-28T12:00:00Z'), va)).toBe(0); expect(filas.get('primera:l1').estado).toBe('anulado');
   });
   it('Bandeja de entrada con IA: crea al cliente y descarta al proveedor', async () => {
     const m = memoria(), e = { entrada: true };

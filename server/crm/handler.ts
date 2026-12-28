@@ -114,7 +114,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       const { tick_secreto } = await secretos(db), t = q.get('t') ?? '';
       const a = leerAccion(tick_secreto, t, Date.now());
       if (a?.a === 'enviar') {
-        if (req.method === 'POST') { const b = await cuerpo(req) as { texto?: string }, r = await enviarPrimera(db, a.l, String(b.texto ?? '')); return pagina(res, 200, r.ok ? 'Enviado' : 'No enviado', `<p>${esc(r.texto)}</p>`); }
+        if (req.method === 'POST') { const b = await cuerpo(req) as { texto?: string }, r = await enviarPrimera(db, a.l, String(b.texto ?? '')); return pagina(res, 200, r.ok ? 'Hecho' : 'No enviado', `<p>${esc(r.texto)}</p>`); }
         const l = ok(await db.from('sound_leads').select('*').eq('id', a.l).maybeSingle()) as Lead | null;
         if (!l || l.anonimizado_en || l.estado !== 'pendiente' || l.primer_contacto || !l.email) return pagina(res, 200, 'Nada que enviar', '<p>A este lead ya se le ha contactado o ya no está pendiente.</p>');
         return pagina(res, 200, 'Primer mensaje', `<p>Para ${esc(l.email)}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l))}</textarea><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px;margin-top:14px">OK, enviar</button></form>`);
