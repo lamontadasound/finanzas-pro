@@ -115529,8 +115529,8 @@ var simple_parser_default = simpleParser;
 
 // server/crm/carpeta.ts
 import { createHash as createHash2 } from "node:crypto";
-var CARPETA = "Ventas";
 var ENTRADA = "INBOX";
+var carpetaClientes = (nombres) => ["ventas", "leads", "lead", "venta"].map((n) => nombres.find((x) => x.trim().toLowerCase() === n)).find(Boolean) ?? null;
 var FALLO_CLAVE = "El buz\xF3n no acepta el usuario o la contrase\xF1a.";
 var BUZON = { usuario: (process.env.CORREO_USUARIO ?? "").trim(), clave: (process.env.CORREO_CLAVE ?? "").trim(), servidor: process.env.CORREO_IMAP || "imap.hostinger.com" };
 var hayBuzon = () => !!BUZON.usuario && !!BUZON.clave;
@@ -115588,7 +115588,7 @@ async function conBuzon(f) {
       } finally {
         cerrojo.release();
       }
-    });
+    }, cajas.map((x) => x.name));
   } finally {
     await c.logout().catch(() => c.close());
   }
@@ -130356,11 +130356,14 @@ async function leerCarpeta(db, cfg) {
   const marca = (uid, validez) => uid != null && validez ? { uid, validez } : null;
   const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? (/* @__PURE__ */ new Date()).toISOString()) - 3 * 864e5), queda = () => Date.now() < limite;
   try {
-    const ps = await conBuzon(async (abrir) => [
-      // Primero «Ventas»: lo que alguien ha puesto ahí es seguro un cliente.
-      await abrir(CARPETA, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda)),
-      await abrir(ENTRADA, (b) => leerNuevos(b, marca(cfg.entrada_uid, cfg.entrada_validez), desde, async (c) => (await procesar(repo, c, conLimite, { entrada: true })).resultado, (m) => anotar({ entrada_uid: m.uid, entrada_validez: m.validez }), queda))
-    ]);
+    const ps = await conBuzon(async (abrir, nombres) => {
+      const clientes = carpetaClientes(nombres);
+      return [
+        // Primero «Ventas»: lo que alguien ha puesto ahí es seguro un cliente.
+        ...clientes ? [await abrir(clientes, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda))] : [],
+        await abrir(ENTRADA, (b) => leerNuevos(b, marca(cfg.entrada_uid, cfg.entrada_validez), desde, async (c) => (await procesar(repo, c, conLimite, { entrada: true })).resultado, (m) => anotar({ entrada_uid: m.uid, entrada_validez: m.validez }), queda))
+      ];
+    });
     const todos = ps.flatMap((p) => p.resultados), n = (x) => todos.filter((y) => y === x).length;
     const r = { nuevos: todos.length, leads: n("lead_creado"), anadidos: n("actividad"), errores: n("error") };
     await anotar({ carpeta_leida_en: (/* @__PURE__ */ new Date()).toISOString(), ...(r.nuevos || !cfg.carpeta_resultado || cfg.carpeta_resultado.fallo) && { carpeta_resultado: r } });
@@ -130663,7 +130666,7 @@ async function handler(req, res) {
       if (ruta === "leer_carpeta") {
         if (!hayBuzon()) return json(res, 400, { error: "Falta la contrase\xF1a del buz\xF3n en Vercel (CORREO_USUARIO / CORREO_CLAVE)." });
         try {
-          if (!cfg.automatico) return json(res, 200, { modo: "comprobar", total: await conBuzon((abrir) => abrir(CARPETA, async (b) => b.total)) });
+          if (!cfg.automatico) return json(res, 200, { modo: "comprobar", ...await conBuzon(async (abrir, carpetas) => ({ total: await abrir(ENTRADA, async (b) => b.total), clientes: carpetaClientes(carpetas), carpetas })) });
           return json(res, 200, { modo: "leer", ...await leerCarpeta(db, cfg) });
         } catch (e) {
           console.error("carpeta", e.message);

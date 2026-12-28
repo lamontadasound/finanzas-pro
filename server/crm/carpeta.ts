@@ -7,7 +7,9 @@ import { simpleParser } from 'mailparser';
 import { createHash } from 'node:crypto';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 
-export const CARPETA = 'Ventas', ENTRADA = 'INBOX';
+export const ENTRADA = 'INBOX';
+/** La carpeta donde se apartan los clientes: la primera que exista con uno de estos nombres. */
+export const carpetaClientes = (nombres: string[]) => ['ventas', 'leads', 'lead', 'venta'].map((n) => nombres.find((x) => x.trim().toLowerCase() === n)).find(Boolean) ?? null;
 export const FALLO_CLAVE = 'El buzón no acepta el usuario o la contraseña.';
 const BUZON = { usuario: (process.env.CORREO_USUARIO ?? '').trim(), clave: (process.env.CORREO_CLAVE ?? '').trim(), servidor: process.env.CORREO_IMAP || 'imap.hostinger.com' };
 export const hayBuzon = () => !!BUZON.usuario && !!BUZON.clave;
@@ -37,7 +39,7 @@ export async function leerBruto(bruto: Buffer, llegada: Date): Promise<CorreoEnt
 }
 
 /** Entra en el buzón y deja abrir carpetas (siempre en solo lectura). Cierra al terminar. */
-export async function conBuzon<T>(f: (abrir: <R>(carpeta: string, g: (b: Buzon) => Promise<R>) => Promise<R>) => Promise<T>): Promise<T> {
+export async function conBuzon<T>(f: (abrir: <R>(carpeta: string, g: (b: Buzon) => Promise<R>) => Promise<R>, carpetas: string[]) => Promise<T>): Promise<T> {
   const c = new ImapFlow({ host: BUZON.servidor, port: 993, secure: true, auth: { user: BUZON.usuario, pass: BUZON.clave }, logger: false, connectionTimeout: 10_000, greetingTimeout: 8_000, socketTimeout: 25_000 });
   c.on('error', () => { /* el fallo llega por la promesa de la orden en curso */ });
   try { await c.connect(); } catch (e) { throw new Error((e as { authenticationFailed?: boolean }).authenticationFailed ? FALLO_CLAVE : 'No se ha podido conectar con el buzón.', { cause: e }); }
@@ -59,7 +61,7 @@ export async function conBuzon<T>(f: (abrir: <R>(carpeta: string, g: (b: Buzon) 
         },
       });
     } finally { cerrojo.release(); }
-    });
+    }, cajas.map((x) => x.name));
   } finally { await c.logout().catch(() => c.close()); }
 }
 

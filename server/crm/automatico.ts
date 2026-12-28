@@ -8,7 +8,7 @@ import { cerrar, diasSinEscribir, nombreLead, sumarDias } from '../../src/lib/cr
 import type { Lead } from '../../src/lib/soundLeads';
 import { claves, destinatarios, enviarCorreo, enviarPush, ok, URL_APP } from './envios';
 import { firmarAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
-import { conBuzon, hayBuzon, leerNuevos, CARPETA, ENTRADA, FALLO_CLAVE, type Marca } from './carpeta';
+import { conBuzon, hayBuzon, leerNuevos, carpetaClientes, ENTRADA, FALLO_CLAVE, type Marca } from './carpeta';
 import { hayIA, lectorClaude, type LeerConIA } from './ia';
 
 export const RUTA_CRM = '/lineas/montada-sound/crm';
@@ -113,11 +113,11 @@ export async function leerCarpeta(db: SupabaseClient, cfg: ConfigCompleta): Prom
   const marca = (uid: number | null, validez: string | null): Marca | null => (uid != null && validez ? { uid, validez } : null);
   const desde = new Date(Date.parse(cfg.carpeta_leida_en ?? new Date().toISOString()) - 3 * 86_400_000), queda = () => Date.now() < limite;
   try {
-    const ps = await conBuzon(async (abrir) => [
+    const ps = await conBuzon(async (abrir, nombres) => { const clientes = carpetaClientes(nombres); return [
       // Primero «Ventas»: lo que alguien ha puesto ahí es seguro un cliente.
-      await abrir(CARPETA, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda)),
+      ...(clientes ? [await abrir(clientes, (b) => leerNuevos(b, marca(cfg.carpeta_uid, cfg.carpeta_validez), desde, async (c) => (await procesar(repo, c, conLimite, { reprocesar: true, carpeta: true })).resultado, (m) => anotar({ carpeta_uid: m.uid, carpeta_validez: m.validez }), queda))] : []),
       await abrir(ENTRADA, (b) => leerNuevos(b, marca(cfg.entrada_uid, cfg.entrada_validez), desde, async (c) => (await procesar(repo, c, conLimite, { entrada: true })).resultado, (m) => anotar({ entrada_uid: m.uid, entrada_validez: m.validez }), queda)),
-    ]);
+    ]; });
     const todos = ps.flatMap((p) => p.resultados), n = (x: string) => todos.filter((y) => y === x).length;
     const r: ResultadoCarpeta = { nuevos: todos.length, leads: n('lead_creado'), anadidos: n('actividad'), errores: n('error') };
     // Las pasadas sin correo nuevo no borran el resultado de la última que sí tuvo.

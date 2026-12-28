@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
-import { leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
+import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
 import { tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
@@ -308,6 +308,9 @@ describe('Carpeta «Ventas»', () => {
     const m = memoria(), e = { entrada: true };
     expect((await procesar(m.repo, correo({ de: 'a@example.com', texto: 'Quiero un DJ' }), iaFija({}), e)).resultado).toBe('lead_creado');
     expect((await procesar(m.repo, correo({ de: 'b@example.com', texto: 'Factura' }), iaFija({ esCliente: false }), e)).resultado).toBe('ignorado');
+  });
+  it('Encuentra la carpeta de clientes por su nombre', () => {
+    expect([carpetaClientes(['INBOX', 'Leads']), carpetaClientes(['LEADS', 'Ventas ']), carpetaClientes(['INBOX', 'Sent'])]).toEqual(['Leads', 'Ventas ', null]);
   });
   it('Con la contraseña rechazada no insiste cada 5 minutos', () => {
     expect([tocaLeer(undefined, '10:20'), tocaLeer(FALLO_CLAVE, '10:20'), tocaLeer(FALLO_CLAVE, '12:00'), tocaLeer(FALLO_CLAVE, '12:05')]).toEqual([true, false, true, false]);

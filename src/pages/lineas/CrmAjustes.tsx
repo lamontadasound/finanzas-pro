@@ -48,8 +48,8 @@ export function CrmAjustes() {
   const leerCarpeta = async (encendido = cfg?.automatico) => {
     setBusy(true); setError('');
     try {
-      const x = await llamarCRM<{ modo: string; total?: number; primera?: boolean; terminado?: boolean; nuevos?: number; leads?: number; anadidos?: number; errores?: number }>('leer_carpeta', {});
-      setAviso(x.modo === 'comprobar' ? `Conexión correcta con info@: «Ventas» tiene ${x.total} correos. No se ha leído ninguno.`
+      const x = await llamarCRM<{ modo: string; total?: number; clientes?: string | null; carpetas?: string[]; primera?: boolean; terminado?: boolean; nuevos?: number; leads?: number; anadidos?: number; errores?: number }>('leer_carpeta', {});
+      setAviso(x.modo === 'comprobar' ? `Conexión correcta con info@: ${x.total} correos en la bandeja de entrada. ${x.clientes ? `Carpeta de clientes: «${x.clientes}».` : `No hay carpeta «Ventas» ni «Leads». Carpetas: ${(x.carpetas ?? []).join(', ')}.`} No se ha leído ninguno.`
         : x.primera ? 'Listo: a partir de ahora los clientes que escriban a info@ entran solos en el CRM. Lo que ya había no se importa.'
           : `${x.nuevos ? `${x.nuevos} correos nuevos: ${x.leads} leads creados, ${x.anadidos} añadidos a leads que ya existían${x.errores ? `, ${x.errores} con error` : ''}.` : 'No hay correos nuevos.'}${x.terminado ? '' : ' Quedan más: vuelve a pulsar.'}`);
       if (encendido) { const { data } = await supabase.from('crm_config').select('carpeta_leida_en,carpeta_resultado').eq('id', 1).single(); if (data) setCfg((c) => c && { ...c, ...data }); }
@@ -78,7 +78,7 @@ export function CrmAjustes() {
 
     <FormGroup title="Correo info@">
       <div className="field field-wide text-[13.5px] text-ink-2 space-y-1.5">
-        <p>Se leen la bandeja de entrada y la carpeta «Ventas». Si un cliente no entra solo, muévelo a «Ventas» y entrará. El correo se queda como está: no borra, no mueve y no marca nada como leído.</p>
+        <p>Se leen la bandeja de entrada y la carpeta «Ventas» (o «Leads»). Si un cliente no entra solo, muévelo a esa carpeta y entrará. El correo se queda como está: no borra, no mueve y no marca nada como leído.</p>
         <p>Cada lead lleva apuntado por dónde entró: Bodas.net, web, Instagram, anuncios o correo.</p>
         <p className="text-ink-3">{cfg.carpeta_resultado?.fallo ? `La última lectura falló: ${cfg.carpeta_resultado.fallo}` : cfg.carpeta_leida_en ? `Última lectura: ${new Date(cfg.carpeta_leida_en).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short' })} · ${cfg.carpeta_resultado?.nuevos ?? 0} correos nuevos, ${cfg.carpeta_resultado?.leads ?? 0} leads creados.` : 'Aún no se ha leído ninguna vez.'}</p>
       </div>
