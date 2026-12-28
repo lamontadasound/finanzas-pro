@@ -138,9 +138,9 @@ export function horaDeSalida(escribio: string | null | undefined, ahora: Date): 
 }
 export function mensajeOK(l: Lead, secreto: string, ahoraMs: number): Mensaje {
   const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);
-  const como = l.email ? `Si das el OK, se envía desde info@ a ${esc(l.email)} (unos 15 minutos después de que escribiera, y siempre en horario).` : wa ? 'No ha dejado correo: se envía por WhatsApp con un toque.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
-  const botones = [...(l.email ? [{ titulo: 'OK, revisar y enviar', url: ok }] : []), ...(wa ? [{ titulo: 'Enviar por WhatsApp', url: enlaceWhatsApp(l.telefono, texto) }] : []), ...(!l.email ? [{ titulo: 'Ya se lo he enviado', url: boton(secreto, l, 'contactado', ahoraMs) }] : []), { titulo: 'Abrir el lead', url: `${URL_APP}${abrirLead(l)}` }];
-  return { titulo: `Nuevo lead: ${n}`, cuerpo: 'Tienes el primer mensaje escrito. Dale a OK para enviarlo.', url: abrirLead(l), ...(l.email && { acciones: [{ accion: 'abrir', titulo: 'Ver el mensaje', url: ok }] }),
+  const como = l.email && wa ? 'Elige tú: por correo sale solo desde info@ (unos 15 minutos después de que escribiera, y siempre en horario); por WhatsApp se abre el chat con el mensaje escrito y le das a enviar.' : l.email ? `No ha dejado teléfono. Si das el OK, sale solo por correo a ${esc(l.email)}, unos 15 minutos después de que escribiera y siempre en horario.` : wa ? 'No ha dejado correo. Se abre WhatsApp con el mensaje escrito y le das a enviar.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
+  const botones = [...(l.email ? [{ titulo: 'Enviar por correo', url: ok }] : []), ...(wa ? [{ titulo: 'Enviar por WhatsApp', url: `${ok}&por=whatsapp` }] : []), ...(!l.email && !wa ? [{ titulo: 'Ya se lo he enviado', url: boton(secreto, l, 'contactado', ahoraMs) }] : []), { titulo: 'Abrir el lead', url: `${URL_APP}${abrirLead(l)}` }];
+  return { titulo: `Nuevo lead: ${n}`, cuerpo: 'Tienes el primer mensaje escrito. Dale a OK para enviarlo.', url: abrirLead(l), ...((l.email || wa) && { acciones: [{ accion: 'abrir', titulo: 'Ver y enviar', url: ok }] }),
     correo: { asunto: `Nuevo lead #${l.numero ?? ''} (${l.canal || 'correo'}) · ¿Envío este mensaje?`, html: correoHtml('Hola, Julia:', [`Ha entrado <b>${esc(n)}</b> por ${esc(l.canal || 'correo')}${l.notas ? `: «${esc(l.notas.slice(0, 400))}»` : '.'}`, `Le escribiría esto:`, `<span style="display:block;background:#f5f2ef;border-radius:12px;padding:14px">${esc(texto).replace(/\n/g, '<br>')}</span>`, como], botones) } };
 }
 async function pedirPrimerMensaje(db: SupabaseClient, cfg: ConfigCompleta, hoy: string, hora: string, secreto: string, ms: number): Promise<number> {
@@ -180,14 +180,35 @@ export async function enviarPrimera(db: SupabaseClient, leadId: string, texto: s
   }
   return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
 }
+/** Primer mensaje por WhatsApp: devuelve el chat con el texto escrito (lo envía la persona) y lo apunta como contactado. */
+export async function primeraWhatsApp(db: SupabaseClient, leadId: string, texto: string, quien: string | null = null, ahora = new Date()): Promise<{ ok: boolean; texto: string; url?: string }> {
+  const l = ok(await db.from('sound_leads').select('*').eq('id', leadId).maybeSingle()) as Lead | null, t = texto.trim();
+  if (!l || l.anonimizado_en) return { ok: false, texto: 'Este lead ya no existe.' };
+  if (l.estado !== 'pendiente') return { ok: false, texto: `${nombreLead(l)} ya no está pendiente.` };
+  if (l.primer_contacto) return { ok: false, texto: `A ${nombreLead(l)} ya se le había contactado.` };
+  if (!telWhatsApp(l.telefono)) return { ok: false, texto: 'Este lead no tiene un teléfono válido para WhatsApp.' };
+  if (!t || t.length > 5000) return { ok: false, texto: 'El mensaje está vacío o es demasiado largo.' };
+  const clave = `primera:${l.id}`, resultado = { estado: 'whatsapp' }, r = await db.from('crm_envios').insert({ clave, resultado });
+  if (r.error) {
+    // Si había un correo esperando su hora, se anula: el cliente recibe un solo mensaje.
+    const mio = r.error.code === '23505' ? ok(await db.from('crm_envios').update({ resultado }).eq('clave', clave).eq('resultado->>estado', 'programado').select('clave')) as unknown[] : [];
+    if (!mio.length) return { ok: false, texto: r.error.code === '23505' ? 'Este mensaje ya se había enviado.' : 'No se ha podido abrir. Vuelve a intentarlo.' };
+  }
+  await apuntarPrimera(db, l, t, quien, ahora, 'whatsapp');
+  return { ok: true, texto: `Abierto en WhatsApp y apuntado en el CRM.`, url: enlaceWhatsApp(l.telefono, t) };
+}
 async function mandarPrimera(db: SupabaseClient, l: Lead, t: string, quien: string | null, ahora: Date, enviar: typeof enviarCorreo): Promise<boolean> {
   if (!await enviar(l.email, { asunto: 'Tu solicitud a La Montada', html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, '<br>')}</div>`, texto: t, de: 'La Montada' })) return false;
+  await apuntarPrimera(db, l, t, quien, ahora, 'email');
+  return true;
+}
+async function apuntarPrimera(db: SupabaseClient, l: Lead, t: string, quien: string | null, ahora: Date, canal: 'email' | 'whatsapp') {
+  const por = canal === 'email' ? 'enviado por correo' : 'abierto en WhatsApp';
   const { fecha: hoy, hora } = enMadrid(ahora);
   const cambio: Partial<Lead> = { primer_contacto: hoy, hora_primer_contacto: hora, ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null, en_revision: false };
   ok(await db.from('sound_leads').update(cambio).eq('id', l.id));
-  await db.from('crm_actividades').insert({ lead_id: l.id, tipo: 'contactado', canal: 'email', texto: `Primer mensaje enviado por correo: ${t}`.slice(0, 2000), usuario_id: quien });
-  await auditar(db, 'crm_primer_mensaje', l, null, { enviado: 'Primer mensaje por correo', ...cambio });
-  return true;
+  await db.from('crm_actividades').insert({ lead_id: l.id, tipo: 'contactado', canal, texto: `Primer mensaje ${por}: ${t}`.slice(0, 2000), usuario_id: quien });
+  await auditar(db, 'crm_primer_mensaje', l, null, { enviado: `Primer mensaje ${por}`, ...cambio });
 }
 /** Los que tienen el OK y ya les toca salir. Si entretanto alguien contactó o cerró el lead, no se envía. */
 export async function enviarProgramados(db: SupabaseClient, ahora: Date, enviar = enviarCorreo): Promise<number> {

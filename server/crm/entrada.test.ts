@@ -4,7 +4,7 @@ import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaC
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
-import { enHorario, enviarPrimera, enviarProgramados, horaDeSalida, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
+import { enHorario, enviarPrimera, enviarProgramados, primeraWhatsApp, horaDeSalida, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -357,6 +357,12 @@ describe('Carpeta «Ventas»', () => {
     expect(await enviarProgramados(db, new Date('2026-12-28T11:15:00Z'), va)).toBe(1);
     expect(await enviarProgramados(db, new Date('2026-12-28T11:20:00Z'), va)).toBe(0);
     expect(salidas).toHaveLength(1); expect(lead.primer_contacto).toBe('2026-12-28');
+    // Con el correo esperando su hora, elegir WhatsApp lo anula: un solo mensaje.
+    lead.primer_contacto = null; lead.telefono = '600 111 222';
+    filas.set('primera:l1', { estado: 'programado', texto: 'x', desde: '2026-12-28T11:00:00Z', quien: null });
+    expect((await primeraWhatsApp(db, 'l1', 'Hola')).url).toBe('https://wa.me/34600111222?text=Hola');
+    expect(await enviarProgramados(db, new Date('2026-12-28T12:00:00Z'), va)).toBe(0); expect(lead.primer_contacto).toBeTruthy();
+    expect((await primeraWhatsApp(db, 'l1', 'Hola')).ok).toBe(false);
     filas.set('primera:l1', { estado: 'programado', texto: 'x', desde: '2026-12-28T11:00:00Z', quien: null });
     expect(await enviarProgramados(db, new Date('2026-12-28T12:00:00Z'), va)).toBe(0); expect(filas.get('primera:l1').estado).toBe('anulado');
   });

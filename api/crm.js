@@ -130431,13 +130431,13 @@ function horaDeSalida(escribio, ahora) {
 }
 function mensajeOK(l, secreto, ahoraMs) {
   const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok2 = boton(secreto, l, "enviar", ahoraMs);
-  const como = l.email ? `Si das el OK, se env\xEDa desde info@ a ${esc(l.email)} (unos 15 minutos despu\xE9s de que escribiera, y siempre en horario).` : wa ? "No ha dejado correo: se env\xEDa por WhatsApp con un toque." : "No ha dejado correo ni tel\xE9fono: cont\xE9stale por donde escribi\xF3.";
-  const botones = [...l.email ? [{ titulo: "OK, revisar y enviar", url: ok2 }] : [], ...wa ? [{ titulo: "Enviar por WhatsApp", url: enlaceWhatsApp(l.telefono, texto) }] : [], ...!l.email ? [{ titulo: "Ya se lo he enviado", url: boton(secreto, l, "contactado", ahoraMs) }] : [], { titulo: "Abrir el lead", url: `${URL_APP}${abrirLead(l)}` }];
+  const como = l.email && wa ? "Elige t\xFA: por correo sale solo desde info@ (unos 15 minutos despu\xE9s de que escribiera, y siempre en horario); por WhatsApp se abre el chat con el mensaje escrito y le das a enviar." : l.email ? `No ha dejado tel\xE9fono. Si das el OK, sale solo por correo a ${esc(l.email)}, unos 15 minutos despu\xE9s de que escribiera y siempre en horario.` : wa ? "No ha dejado correo. Se abre WhatsApp con el mensaje escrito y le das a enviar." : "No ha dejado correo ni tel\xE9fono: cont\xE9stale por donde escribi\xF3.";
+  const botones = [...l.email ? [{ titulo: "Enviar por correo", url: ok2 }] : [], ...wa ? [{ titulo: "Enviar por WhatsApp", url: `${ok2}&por=whatsapp` }] : [], ...!l.email && !wa ? [{ titulo: "Ya se lo he enviado", url: boton(secreto, l, "contactado", ahoraMs) }] : [], { titulo: "Abrir el lead", url: `${URL_APP}${abrirLead(l)}` }];
   return {
     titulo: `Nuevo lead: ${n}`,
     cuerpo: "Tienes el primer mensaje escrito. Dale a OK para enviarlo.",
     url: abrirLead(l),
-    ...l.email && { acciones: [{ accion: "abrir", titulo: "Ver el mensaje", url: ok2 }] },
+    ...(l.email || wa) && { acciones: [{ accion: "abrir", titulo: "Ver y enviar", url: ok2 }] },
     correo: { asunto: `Nuevo lead #${l.numero ?? ""} (${l.canal || "correo"}) \xB7 \xBFEnv\xEDo este mensaje?`, html: correoHtml("Hola, Julia:", [`Ha entrado <b>${esc(n)}</b> por ${esc(l.canal || "correo")}${l.notas ? `: \xAB${esc(l.notas.slice(0, 400))}\xBB` : "."}`, `Le escribir\xEDa esto:`, `<span style="display:block;background:#f5f2ef;border-radius:12px;padding:14px">${esc(texto).replace(/\n/g, "<br>")}</span>`, como], botones) }
   };
 }
@@ -130485,14 +130485,33 @@ async function enviarPrimera(db, leadId, texto, quien = null, ahora = /* @__PURE
   }
   return { ok: true, texto: `Mensaje enviado a ${nombreLead(l)} y apuntado en el CRM.` };
 }
+async function primeraWhatsApp(db, leadId, texto, quien = null, ahora = /* @__PURE__ */ new Date()) {
+  const l = ok(await db.from("sound_leads").select("*").eq("id", leadId).maybeSingle()), t = texto.trim();
+  if (!l || l.anonimizado_en) return { ok: false, texto: "Este lead ya no existe." };
+  if (l.estado !== "pendiente") return { ok: false, texto: `${nombreLead(l)} ya no est\xE1 pendiente.` };
+  if (l.primer_contacto) return { ok: false, texto: `A ${nombreLead(l)} ya se le hab\xEDa contactado.` };
+  if (!telWhatsApp(l.telefono)) return { ok: false, texto: "Este lead no tiene un tel\xE9fono v\xE1lido para WhatsApp." };
+  if (!t || t.length > 5e3) return { ok: false, texto: "El mensaje est\xE1 vac\xEDo o es demasiado largo." };
+  const clave = `primera:${l.id}`, resultado = { estado: "whatsapp" }, r = await db.from("crm_envios").insert({ clave, resultado });
+  if (r.error) {
+    const mio = r.error.code === "23505" ? ok(await db.from("crm_envios").update({ resultado }).eq("clave", clave).eq("resultado->>estado", "programado").select("clave")) : [];
+    if (!mio.length) return { ok: false, texto: r.error.code === "23505" ? "Este mensaje ya se hab\xEDa enviado." : "No se ha podido abrir. Vuelve a intentarlo." };
+  }
+  await apuntarPrimera(db, l, t, quien, ahora, "whatsapp");
+  return { ok: true, texto: `Abierto en WhatsApp y apuntado en el CRM.`, url: enlaceWhatsApp(l.telefono, t) };
+}
 async function mandarPrimera(db, l, t, quien, ahora, enviar) {
   if (!await enviar(l.email, { asunto: "Tu solicitud a La Montada", html: `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px">${esc(t).replace(/\r?\n/g, "<br>")}</div>`, texto: t, de: "La Montada" })) return false;
+  await apuntarPrimera(db, l, t, quien, ahora, "email");
+  return true;
+}
+async function apuntarPrimera(db, l, t, quien, ahora, canal) {
+  const por = canal === "email" ? "enviado por correo" : "abierto en WhatsApp";
   const { fecha: hoy, hora } = enMadrid(ahora);
   const cambio = { primer_contacto: hoy, hora_primer_contacto: hora, ultimo_contacto: hoy, seguimientos: (l.seguimientos ?? 0) + 1, ultimo_aviso_en: null, en_revision: false };
   ok(await db.from("sound_leads").update(cambio).eq("id", l.id));
-  await db.from("crm_actividades").insert({ lead_id: l.id, tipo: "contactado", canal: "email", texto: `Primer mensaje enviado por correo: ${t}`.slice(0, 2e3), usuario_id: quien });
-  await auditar(db, "crm_primer_mensaje", l, null, { enviado: "Primer mensaje por correo", ...cambio });
-  return true;
+  await db.from("crm_actividades").insert({ lead_id: l.id, tipo: "contactado", canal, texto: `Primer mensaje ${por}: ${t}`.slice(0, 2e3), usuario_id: quien });
+  await auditar(db, "crm_primer_mensaje", l, null, { enviado: `Primer mensaje ${por}`, ...cambio });
 }
 async function enviarProgramados(db, ahora, enviar = enviarCorreo) {
   const fs5 = ok(await db.from("crm_envios").select("clave,resultado").like("clave", "primera:%").eq("resultado->>estado", "programado").limit(50));
@@ -130814,12 +130833,25 @@ async function handler(req, res) {
       const a = leerAccion(tick_secreto, t, Date.now());
       if (a?.a === "enviar") {
         if (req.method === "POST") {
-          const b = await cuerpo(req), r2 = await enviarPrimera(db, a.l, String(b.texto ?? ""));
+          const b = await cuerpo(req), texto = String(b.texto ?? "");
+          if (b.por === "whatsapp") {
+            const w = await primeraWhatsApp(db, a.l, texto);
+            if (w.url) {
+              res.statusCode = 303;
+              res.setHeader("Location", w.url);
+              res.setHeader("Cache-Control", "no-store");
+              return res.end();
+            }
+            return pagina(res, 200, "No enviado", `<p>${esc3(w.texto)}</p>`);
+          }
+          const r2 = await enviarPrimera(db, a.l, texto);
           return pagina(res, 200, r2.ok ? "Hecho" : "No enviado", `<p>${esc3(r2.texto)}</p>`);
         }
-        const l = ok(await db.from("sound_leads").select("*").eq("id", a.l).maybeSingle());
-        if (!l || l.anonimizado_en || l.estado !== "pendiente" || l.primer_contacto || !l.email) return pagina(res, 200, "Nada que enviar", "<p>A este lead ya se le ha contactado o ya no est\xE1 pendiente.</p>");
-        return pagina(res, 200, "Primer mensaje", `<p>Para ${esc3(l.email)}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc3(respuestaPreparada(l))}</textarea><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px;margin-top:14px">OK, enviar</button></form>`);
+        const l = ok(await db.from("sound_leads").select("*").eq("id", a.l).maybeSingle()), wa = !!l && !!telWhatsApp(l.telefono);
+        if (!l || l.anonimizado_en || l.estado !== "pendiente" || l.primer_contacto || !l.email && !wa) return pagina(res, 200, "Nada que enviar", "<p>A este lead ya se le ha contactado o ya no est\xE1 pendiente.</p>");
+        const b1 = (por, t2, claro) => `<button name="por" value="${por}" style="font:inherit;width:100%;background:${claro ? "#fff" : "#4b3836"};color:${claro ? "#4b3836" : "#fff"};border:1px solid #4b3836;padding:14px 22px;border-radius:999px;margin-top:10px">${t2}</button>`;
+        const orden = q.get("por") === "whatsapp" ? ["whatsapp", "correo"] : ["correo", "whatsapp"], botones = orden.filter((x) => x === "correo" ? l.email : wa).map((x, i) => b1(x, x === "correo" ? "Enviar por correo" : "Enviar por WhatsApp", i > 0)).join("");
+        return pagina(res, 200, "Primer mensaje", `<p>Para ${esc3([l.nombre, l.email, l.telefono].filter(Boolean).join(" \xB7 "))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc3(respuestaPreparada(l))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ""}`);
       }
       if (!a || !ACCIONES[a.a]) return req.method === "POST" ? json(res, 400, { ok: false, texto: "El enlace ha caducado." }) : pagina(res, 400, "Enlace caducado", "<p>\xC1brelo desde el CRM.</p>");
       if (req.method === "POST") {
@@ -130838,7 +130870,7 @@ async function handler(req, res) {
       if (ruta === "ajustes_entrada") return json(res, 200, { ia: hayIA(), buzon: hayBuzon(), revision: await cifrasRevision(db, enMadrid(/* @__PURE__ */ new Date()).fecha) });
       if (ruta === "enviar_primera") {
         const b = await cuerpo(req);
-        return json(res, 200, await enviarPrimera(db, String(b.lead ?? ""), String(b.texto ?? ""), u.user.id));
+        return json(res, 200, await (b.por === "whatsapp" ? primeraWhatsApp : enviarPrimera)(db, String(b.lead ?? ""), String(b.texto ?? ""), u.user.id));
       }
       if (ruta === "leer_carpeta") {
         if (!hayBuzon()) return json(res, 400, { error: "Falta la contrase\xF1a del buz\xF3n en Vercel (CORREO_USUARIO / CORREO_CLAVE)." });

@@ -7,9 +7,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { anonimo, cuerpo, faltan, json, servicio, type Peticion } from '../mcp/entorno';
 import { deFila, leerAccion, procesar, type FilaCorreo } from './entrada';
 import { ENTRADA, carpetaClientes, conBuzon, hayBuzon } from './carpeta';
-import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, enviarPrimera, leerCarpeta, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
+import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, enviarPrimera, leerCarpeta, primeraWhatsApp, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
 import { hayIA } from './ia';
-import { respuestaPreparada } from '../../src/lib/crmRespuestas';
+import { respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
 import { enMadrid } from '../../src/lib/crmEntrada';
 import { hoyISO } from '../mcp/datos';
 import { diasSinEscribir, planDiario, tocaEscribir } from '../../src/lib/crm';
@@ -114,10 +114,21 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       const { tick_secreto } = await secretos(db), t = q.get('t') ?? '';
       const a = leerAccion(tick_secreto, t, Date.now());
       if (a?.a === 'enviar') {
-        if (req.method === 'POST') { const b = await cuerpo(req) as { texto?: string }, r = await enviarPrimera(db, a.l, String(b.texto ?? '')); return pagina(res, 200, r.ok ? 'Hecho' : 'No enviado', `<p>${esc(r.texto)}</p>`); }
-        const l = ok(await db.from('sound_leads').select('*').eq('id', a.l).maybeSingle()) as Lead | null;
-        if (!l || l.anonimizado_en || l.estado !== 'pendiente' || l.primer_contacto || !l.email) return pagina(res, 200, 'Nada que enviar', '<p>A este lead ya se le ha contactado o ya no está pendiente.</p>');
-        return pagina(res, 200, 'Primer mensaje', `<p>Para ${esc(l.email)}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l))}</textarea><button style="font:inherit;background:#4b3836;color:#fff;border:0;padding:12px 22px;border-radius:999px;margin-top:14px">OK, enviar</button></form>`);
+        if (req.method === 'POST') {
+          const b = await cuerpo(req) as { texto?: string; por?: string }, texto = String(b.texto ?? '');
+          if (b.por === 'whatsapp') {
+            const w = await primeraWhatsApp(db, a.l, texto);
+            if (w.url) { res.statusCode = 303; res.setHeader('Location', w.url); res.setHeader('Cache-Control', 'no-store'); return res.end(); }
+            return pagina(res, 200, 'No enviado', `<p>${esc(w.texto)}</p>`);
+          }
+          const r = await enviarPrimera(db, a.l, texto); return pagina(res, 200, r.ok ? 'Hecho' : 'No enviado', `<p>${esc(r.texto)}</p>`);
+        }
+        const l = ok(await db.from('sound_leads').select('*').eq('id', a.l).maybeSingle()) as Lead | null, wa = !!l && !!telWhatsApp(l.telefono);
+        if (!l || l.anonimizado_en || l.estado !== 'pendiente' || l.primer_contacto || (!l.email && !wa)) return pagina(res, 200, 'Nada que enviar', '<p>A este lead ya se le ha contactado o ya no está pendiente.</p>');
+        const b1 = (por: string, t: string, claro: boolean) => `<button name="por" value="${por}" style="font:inherit;width:100%;background:${claro ? '#fff' : '#4b3836'};color:${claro ? '#4b3836' : '#fff'};border:1px solid #4b3836;padding:14px 22px;border-radius:999px;margin-top:10px">${t}</button>`;
+        // El canal pulsado en el aviso va primero; el otro queda debajo por si se cambia de idea.
+        const orden = q.get('por') === 'whatsapp' ? ['whatsapp', 'correo'] : ['correo', 'whatsapp'], botones = orden.filter((x) => (x === 'correo' ? l.email : wa)).map((x, i) => b1(x, x === 'correo' ? 'Enviar por correo' : 'Enviar por WhatsApp', i > 0)).join('');
+        return pagina(res, 200, 'Primer mensaje', `<p>Para ${esc([l.nombre, l.email, l.telefono].filter(Boolean).join(' · '))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ''}`);
       }
       if (!a || !ACCIONES[a.a]) return req.method === 'POST' ? json(res, 400, { ok: false, texto: 'El enlace ha caducado.' }) : pagina(res, 400, 'Enlace caducado', '<p>Ábrelo desde el CRM.</p>');
       if (req.method === 'POST') {
@@ -135,7 +146,7 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       if (!puede) return json(res, 403, { error: 'No tienes permiso para editar el CRM.' });
       const cfg = await leerConfig(db);
       if (ruta === 'ajustes_entrada') return json(res, 200, { ia: hayIA(), buzon: hayBuzon(), revision: await cifrasRevision(db, enMadrid(new Date()).fecha) });
-      if (ruta === 'enviar_primera') { const b = await cuerpo(req) as { lead?: string; texto?: string }; return json(res, 200, await enviarPrimera(db, String(b.lead ?? ''), String(b.texto ?? ''), u.user.id)); }
+      if (ruta === 'enviar_primera') { const b = await cuerpo(req) as { lead?: string; texto?: string; por?: string }; return json(res, 200, await (b.por === 'whatsapp' ? primeraWhatsApp : enviarPrimera)(db, String(b.lead ?? ''), String(b.texto ?? ''), u.user.id)); }
       if (ruta === 'leer_carpeta') {
         if (!hayBuzon()) return json(res, 400, { error: 'Falta la contraseña del buzón en Vercel (CORREO_USUARIO / CORREO_CLAVE).' });
         try {
