@@ -52,7 +52,7 @@ export const SPACES: Space[] = [
   {
     id: 'personal', label: 'Mis finanzas', icon: PiggyBank,
     tint: { from: '#5b2fb0', to: '#9a6bf0', glow: '#c4a8ff' },
-    home: '/personal', prefixes: ['/personal'],
+    home: '/personal', prefixes: ['/personal'], adminOnly: true,
     items: [{ to: '/personal', label: 'Mis finanzas', icon: PiggyBank }],
   },
   {

@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { useAuthStore, type Profile } from './useAuthStore';
-const sdk = vi.hoisted(() => ({ listener: null as null | ((event: AuthChangeEvent, session: Session | null) => void), profile: vi.fn() }));
+const sdk = vi.hoisted(() => ({ listener: null as null | ((event: AuthChangeEvent, session: Session | null) => void), profile: vi.fn(), codigo: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ supabase: {
+  rpc: sdk.codigo,
   auth: { getSession: () => new Promise(() => {}), onAuthStateChange: (listener: typeof sdk.listener) => {
     sdk.listener = listener;
     return { data: { subscription: { unsubscribe: vi.fn() } } };
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   sdk.profile.mockReset().mockResolvedValue({ data: profile, error: null });
   useAuthStore.setState({ status: 'ready', session: session(), profile, user: profile, isAuthenticated: true });
+  sdk.codigo.mockReset().mockResolvedValue({ data: { estado: 'abierto' }, error: null });
   dispose = useAuthStore.getState().init();
 });
 afterEach(() => { dispose(); cleanup(); vi.useRealTimers(); });
@@ -57,6 +59,22 @@ describe('Conservar el editor al volver a la app', () => {
     await act(() => vi.runAllTimersAsync());
     expect(screen.queryByLabelText('Presupuesto en curso')).toBeNull();
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+  it('al caducar el código lo pide sin perder lo que se escribía', async () => {
+    sdk.codigo.mockResolvedValue({ data: { estado: 'pedir', espera: 0 }, error: null });
+    render(<Gate />);
+    fireEvent.change(screen.getByLabelText('Presupuesto en curso'), { target: { value: 'Boda' } });
+    act(() => sdk.listener!('TOKEN_REFRESHED', session()));
+    await act(() => vi.runAllTimersAsync());
+    expect(useAuthStore.getState().codigo).toEqual({ modo: 'pedir', espera: 0 });
+    expect((screen.getByLabelText('Presupuesto en curso') as HTMLInputElement).value).toBe('Boda');
+  });
+  it('sin código no se pide ni el perfil', async () => {
+    sdk.codigo.mockResolvedValue({ data: { estado: 'crear' }, error: null });
+    act(() => sdk.listener!('SIGNED_IN', session('otra')));
+    await act(() => vi.runAllTimersAsync());
+    expect(sdk.profile).not.toHaveBeenCalled();
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, codigo: { modo: 'crear' } });
   });
   it('una respuesta pendiente no restaura una sesión cerrada', async () => {
     let resolve!: (value: unknown) => void;

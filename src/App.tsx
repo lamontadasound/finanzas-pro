@@ -10,6 +10,8 @@ import { useAuthStore } from './store/useAuthStore';
 import { useStore } from './store/useStore';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PantallaCodigo } from './components/acceso/PantallaCodigo';
+import { SPACES } from './components/shell/spaces';
 import { RequireLinea, RequireModulo, RequireAdminStrict } from './components/guards/RouteGuards';
 
 const MontadaIngresos = lazy(() => import('./pages/lineas/MontadaIngresos').then(m => ({default:m.MontadaIngresos})));
@@ -132,13 +134,27 @@ const AuthGate = ({ children }: { children: ReactNode }) => {
 const RequireAuth = ({ children }: { children: ReactNode }) => {
   const status = useAuthStore((s) => s.status);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const codigo = useAuthStore((s) => s.codigo);
   if (status === 'loading') return <LoadingScreen />;
+  if (!isAuthenticated && codigo) return <PantallaCodigo />;
   if (!isAuthenticated) {
     // Al conectar Claude se vuelve a la pantalla de permiso después de iniciar sesión.
     if (window.location.pathname.startsWith('/conectar-claude/')) sessionStorage.setItem('volverTrasLogin', window.location.pathname + window.location.search);
     return <Navigate to="/login" replace />;
   }
-  return <DataLoader>{children}</DataLoader>;
+  // Si caduca con la app abierta, se tapa sin desmontar lo que se estaba haciendo.
+  return <><div inert={!!codigo}><DataLoader>{children}</DataLoader></div>{codigo && <PantallaCodigo />}</>;
+};
+
+// «Mi espacio» es de administración: el resto entra directo a su primer apartado.
+const Inicio = () => {
+  const isAdmin = useAuthStore((s) => s.isAdmin());
+  const canViewLinea = useAuthStore((s) => s.canViewLinea);
+  const canViewModulo = useAuthStore((s) => s.canViewModulo);
+  if (isAdmin) return <Dashboard />;
+  const destino = SPACES.find((s) => (s.linea && canViewLinea(s.linea)) || (s.modulo && canViewModulo(s.modulo)));
+  if (destino) return <Navigate to={destino.home} replace />;
+  return <p className="text-center text-gray-500 py-20">Todavía no tienes acceso a ningún apartado. Pídeselo a administración.</p>;
 };
 
 // ── App ───────────────────────────────────────────────────────────────────────
@@ -167,8 +183,8 @@ export default function App() {
                 <ErrorBoundary>
                   <Suspense fallback={<PageLoader />}>
                     <Routes>
-                      <Route index element={<Dashboard />} />
-                      <Route path="personal" element={<PersonalPage />} />
+                      <Route index element={<Inicio />} />
+                      <Route path="personal" element={<RequireAdminStrict><PersonalPage /></RequireAdminStrict>} />
                       <Route path="lineas/montada-sound/empresas" element={<RequireLinea linea="montada_sound"><EmpresasPage linea="montada_sound"/></RequireLinea>}/>
                       <Route path="lineas/dj/empresas" element={<RequireLinea linea="dj"><EmpresasPage linea="dj"/></RequireLinea>}/>
                       <Route path="lineas/real-madrid/empresas" element={<RequireLinea linea="real_madrid"><EmpresasPage linea="real_madrid"/></RequireLinea>}/>

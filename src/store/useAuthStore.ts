@@ -6,6 +6,7 @@ import { NO_PERM_CRUD, ALL_PERM_CRUD, NO_PERMS_FACTURACION } from '../types';
 import type { LineaId } from '../config/businessLines';
 import { LINEAS_ACTIVAS } from '../config/businessLines';
 import { supabase } from '../lib/supabase';
+import { abrirConCodigo, crearCodigo, leerEstadoCodigo, type EstadoCodigo, type RespuestaCodigo } from '../lib/codigoAcceso';
 
 // ============================================================================
 // Fase G — Supabase Auth como única fuente de verdad de la sesión.
@@ -73,6 +74,11 @@ interface AuthState {
    *  gran parte de la app ya usa `useAuthStore((s) => s.user)`. */
   user: Profile | null;
   isAuthenticated: boolean;
+  /** Hay sesión pero falta el código de acceso (null = no hace falta pedirlo). */
+  codigo: Exclude<EstadoCodigo, { modo: 'abierto' }> | null;
+  enviarCodigo: (codigo: string) => Promise<RespuestaCodigo>;
+  revisarCodigo: () => Promise<void>;
+  bloquear: () => Promise<void>;
 
   /** Arranca la sesión: getSession() + suscripción a onAuthStateChange.
    *  Debe llamarse UNA vez, al montar la app (ver `AuthGate` en App.tsx). */
@@ -159,7 +165,43 @@ async function cargarPerfil(userId: string, email: string): Promise<Profile | nu
   }
 }
 
+// Al caducar el código se vuelve a pedir encima de la pantalla abierta, sin
+// desmontarla: lo que se estuviera escribiendo no se pierde.
+let avisoCaduca: ReturnType<typeof setTimeout> | undefined;
+const programarCaducidad = (caduca?: string) => {
+  clearTimeout(avisoCaduca);
+  if (!caduca) return;
+  const ms = Math.max(0, new Date(caduca).getTime() - Date.now());
+  avisoCaduca = setTimeout(() => { void useAuthStore.getState().revisarCodigo(); }, Math.min(ms + 1000, 2 ** 31 - 1));
+};
+
 export const useAuthStore = create<AuthState>()((set, get) => ({
+  codigo: null,
+
+  revisarCodigo: async () => {
+    const session = get().session;
+    if (!session?.user) return;
+    const estado = await leerEstadoCodigo();
+    if (get().session?.user.id !== session.user.id) return;
+    if (estado.modo !== 'abierto') { set({ codigo: estado, status: 'ready' }); return; }
+    programarCaducidad(estado.caduca);
+    if (get().profile?.id === session.user.id) { set({ codigo: null }); return; }
+    const profile = await cargarPerfil(session.user.id, session.user.email ?? '');
+    if (get().session?.user.id !== session.user.id) return;
+    set({ codigo: null, profile, user: profile, isAuthenticated: !!profile, status: 'ready' });
+  },
+
+  enviarCodigo: async (codigo) => {
+    const r = await (get().codigo?.modo === 'crear' ? crearCodigo(codigo) : abrirConCodigo(codigo));
+    if (r.ok) await get().revisarCodigo();
+    return r;
+  },
+
+  bloquear: async () => {
+    const { error } = await supabase.rpc('codigo_cerrar');
+    set({ codigo: error ? { modo: 'error' } : { modo: 'pedir', espera: 0 } });
+  },
+
   status: 'loading',
   session: null,
   profile: null,
@@ -176,20 +218,30 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       if(session?.user.id && current.profile?.id===session.user.id && current.isAuthenticated && current.status==='ready'){
         set({session});
       } else {
-        set({status:session?'loading':'ready',session,profile:null,user:null,isAuthenticated:false});
+        set({status:session?'loading':'ready',session,profile:null,user:null,isAuthenticated:false,codigo:null});
       }
     };
     const apply=async(session:Session|null)=>{
       const ticket=++generation;
       prepare(session);
       try {
+        if(session?.user){
+          const estado=await leerEstadoCodigo();
+          if(cancelled||ticket!==generation)return;
+          if(estado.modo!=='abierto'){
+            // Un fallo de red con la app ya abierta no la bloquea: el servidor manda igual.
+            if(estado.modo!=='error'||!get().profile)set({codigo:estado,status:'ready'});
+            return;
+          }
+          programarCaducidad(estado.caduca);
+        }
         const profile=session?.user?await cargarPerfil(session.user.id,session.user.email??''):null;
         if(cancelled||ticket!==generation)return;
         // DataLoader also keys its data reset on this reference. Reuse it only
         // when every profile field and permission is unchanged.
         const current=get().profile;
         const stableProfile=current && profile && JSON.stringify(current)===JSON.stringify(profile)?current:profile;
-        set({session,profile:stableProfile,user:stableProfile,isAuthenticated:!!stableProfile,status:'ready'});
+        set({session,profile:stableProfile,user:stableProfile,isAuthenticated:!!stableProfile,codigo:null,status:'ready'});
       } catch {
         if(!cancelled&&ticket===generation)set({session:null,profile:null,user:null,isAuthenticated:false,status:'ready'});
       }
@@ -213,6 +265,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     if (error || !data.session) {
       return { ok: false, error: 'Email o contraseña incorrectos.' };
     }
+    // Falta el código: la pantalla que lo pide sale sola al entrar en la app.
+    const estado = await leerEstadoCodigo();
+    if (estado.modo !== 'abierto') {
+      set({ session: data.session, profile: null, user: null, isAuthenticated: false, codigo: estado, status: 'ready' });
+      return { ok: true };
+    }
     // onAuthStateChange ya actualiza el store — pero se espera aquí a que
     // el perfil esté cargado para poder redirigir sin parpadeo.
     const profile = await cargarPerfil(data.session.user.id, data.session.user.email ?? '');
@@ -229,7 +287,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   logout: async () => {
-    set({ session: null, profile: null, user: null, isAuthenticated: false, status: 'ready' });
+    clearTimeout(avisoCaduca);
+    set({ session: null, profile: null, user: null, isAuthenticated: false, codigo: null, status: 'ready' });
     await supabase.auth.signOut();
   },
 

@@ -2,8 +2,8 @@ import {LINEA_NAV_ITEMS} from '../../config/lineaNavItems';
 import {SECTION_LABELS,sectionForPath} from '../../config/serviceSections';
 import {LimitedList} from '../../components/kit/LimitedList';
 import {PageHeader,FormGroup,Field} from '../../components/kit';
-import { useMemo, useState } from 'react';
-import { Plus, Edit2, ShieldOff, ShieldCheck, Search, Shield, User, ChevronDown, Mail, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Edit2, ShieldOff, ShieldCheck, Search, Shield, User, ChevronDown, Mail, Trash2, KeyRound } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { supabase } from '../../lib/supabase';
@@ -199,6 +199,22 @@ export const AdminUsuarios = () => {
     );
   };
 
+  // Quién tiene ya su código de acceso (nunca cuál es).
+  const [conCodigo, setConCodigo] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (currentUser?.rol !== 'admin') return;
+    let on = true;
+    void supabase.rpc('codigo_usuarios').then(({ data, error }) => { if (on && !error) setConCodigo(new Set((data ?? []) as string[])); });
+    return () => { on = false; };
+  }, [currentUser?.rol]);
+  const restablecerCodigo = (u: Usuario) => showConfirm(`¿Quitar el código de ${u.nombre}? Tendrá que crear uno nuevo la próxima vez que entre.`, async () => {
+    setDeleteError(''); setDeleteNotice('');
+    const { error } = await supabase.rpc('codigo_restablecer', { p_user_id: u.id });
+    if (error) { setDeleteError('No se pudo quitar el código. Vuelve a intentarlo.'); return; }
+    setConCodigo((s) => new Set([...(s ?? [])].filter((id) => id !== u.id)));
+    setDeleteNotice(`${u.nombre} creará un código nuevo al entrar.`);
+  });
+
   const deleteUser = (u: Usuario) => {
     if (deleting || editandoAUnoMismo(u) || esUltimoAdmin(u) || currentUser?.rol !== 'admin') return;
     showConfirm(`¿Eliminar a ${u.nombre} (${u.email})? No podrá volver a acceder y desaparecerá de la lista. Se conservarán sus presupuestos y registros financieros. Esta acción no se puede deshacer.`, async () => {
@@ -267,6 +283,7 @@ export const AdminUsuarios = () => {
                 <p className="text-sm text-gray-500 truncate">{u.email}</p>
                 {/* Último acceso: solo si el dato existe realmente — hoy no se persiste, así que nunca se muestra un valor inventado. */}
                 {u.ultimoAcceso && <p className="text-xs text-gray-400 mt-0.5">Último acceso: {u.ultimoAcceso}</p>}
+                {conCodigo && <p className="text-xs text-gray-500 mt-0.5">{conCodigo.has(u.id) ? 'Código de acceso puesto' : 'Aún no ha creado su código'}</p>}
                 <div className="flex flex-wrap gap-1 mt-2">
                   {lineasDe(u).length === 0 && u.rol !== 'admin' ? (
                     <span className="text-[10px] text-gray-400 italic">Sin líneas asignadas</span>
@@ -288,6 +305,7 @@ export const AdminUsuarios = () => {
                   aria-label={`Eliminar usuario ${u.nombre}`}
                   title={editandoAUnoMismo(u) ? 'No puedes eliminar tu propia cuenta' : esUltimoAdmin(u) ? 'Debe quedar un administrador activo' : 'Eliminar usuario'}
                 ><Trash2 size={14}/>{deleting === u.id ? 'Eliminando…' : 'Eliminar'}</button>}
+                {conCodigo?.has(u.id) && !editandoAUnoMismo(u) && <button onClick={() => restablecerCodigo(u)} className="p-2 text-gray-400 hover:text-gold-500 hover:bg-gold-50 rounded-lg transition-colors" aria-label={`Restablecer el código de ${u.nombre}`} title="Restablecer su código"><KeyRound size={14} /></button>}
                 <button onClick={() => openEdit(u)} className="p-2 text-gray-400 hover:text-gold-500 hover:bg-gold-50 rounded-lg transition-colors" aria-label="Editar / permisos"><Edit2 size={14} /></button>
                 <button
                   onClick={() => toggleActivo(u)}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, HardDriveDownload, LogOut, Bot } from 'lucide-react';
+import { Bell, HardDriveDownload, LogOut, Bot, KeyRound, Lock } from 'lucide-react';
 import { diasPendienteDe, lineaDeIngreso } from '../../lib/contabilidad';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useStore } from '../../store/useStore';
@@ -9,6 +9,7 @@ import { isItemActive, type Space } from './spaces';
 import { SpaceGlyph } from './Dock';
 import { useAvisosMontada } from '../../hooks/useAvisosMontada';
 import { useRecordatoriosCierre } from '../../hooks/useRecordatoriosCierre';
+import { CambiarCodigo } from '../acceso/CambiarCodigo';
 import { ListaAvisos } from '../avisos/ListaAvisos';
 
 const downloadBackup = () => {
@@ -29,7 +30,8 @@ const downloadBackup = () => {
 };
 
 const ProfileMenu = () => {
-  const { user, logout, isAdmin, canViewLinea } = useAuthStore();
+  const { user, logout, isAdmin, canViewLinea, bloquear } = useAuthStore();
+  const [cambiando, setCambiando] = useState(false);
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -80,12 +82,19 @@ const ProfileMenu = () => {
                 <Bot size={16} /> Conectar con Claude
               </button>
             )}
+            <button role="menuitem" className="popover-item" onClick={() => { setCambiando(true); setOpen(false); }}>
+              <KeyRound size={16} /> Cambiar mi código
+            </button>
+            <button role="menuitem" className="popover-item" onClick={() => { setOpen(false); void bloquear(); }}>
+              <Lock size={16} /> Bloquear ahora
+            </button>
             <button role="menuitem" className="popover-item text-[#d70015]" onClick={async () => { await logout(); navigate('/login'); }}>
               <LogOut size={16} /> Cerrar sesión
             </button>
           </motion.div>
         )}
       </AnimatePresence>
+      {cambiando && <CambiarCodigo onClose={() => setCambiando(false)} />}
     </div>
   );
 };

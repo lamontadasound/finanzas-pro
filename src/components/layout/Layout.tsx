@@ -17,6 +17,8 @@ export const Layout = ({ children }: { children: ReactNode }) => {
   const isAdmin = useAuthStore((s) => s.isAdmin);
 
   const visible = SPACES.filter((s) => {
+    if (s.adminOnly && !isAdmin()) return false;
+    if (s.id === 'home') return isAdmin() || canViewModulo('informes') || canViewModulo('contabilidad');
     if (s.linea) return canViewLinea(s.linea);
     if (s.id === 'admin') return canViewModulo('administracion') || isAdmin();
     if (s.modulo) return canViewModulo(s.modulo);
@@ -25,7 +27,7 @@ export const Layout = ({ children }: { children: ReactNode }) => {
     .map((s) => (s.id === 'home' ? {
       ...s,
       items: s.items.filter((i) =>
-        i.to === '/' || (i.to.includes('informes') ? canViewModulo('informes') : canViewModulo('contabilidad'))),
+        i.to === '/' ? isAdmin() : (i.to.includes('informes') ? canViewModulo('informes') : canViewModulo('contabilidad'))),
     } : s));
 
   const space = visible.find((s) => s.id === spaceForPath(pathname).id) ?? spaceForPath(pathname);
