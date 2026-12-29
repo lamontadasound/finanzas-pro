@@ -4,7 +4,7 @@ import { Mail, Phone, Plus, ChevronRight } from 'lucide-react';
 import type { Factura, Ingreso } from '../../types';
 import { cargarCRM, type FichaCRM } from '../../lib/crmSound';
 import { eventoEsDe, facturaEsDe, fichaPorNombre } from '../../lib/eventoCliente';
-import { supabase } from '../../lib/supabase';
+import { crearFicha } from '../../lib/fichas';
 import { Btn } from '../kit';
 import { fmt } from '../../utils/helpers';
 
@@ -37,10 +37,9 @@ export function ClienteEvento({ ingreso, eventos, facturas, puedeEditar, puedeCr
   const crear = async () => {
     setOcupado(true); setError('');
     try {
-      const { data, error: e } = await supabase.rpc('crear_carpeta_sound', { p_nombre: ingreso.cliente.trim() });
-      if (e) throw new Error('No se ha podido crear la ficha. Reintenta.');
+      const id = await crearFicha(ingreso.cliente);
       setFichas(await cargarCRM());
-      await enlazar(String(data));
+      await enlazar(id);
     } catch (e) { setError(e instanceof Error ? e.message : 'No se ha podido crear la ficha.'); }
     setOcupado(false);
   };

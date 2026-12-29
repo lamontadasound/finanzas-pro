@@ -10,11 +10,11 @@ export const fichaPorNombre = (nombre: string, clientes: Cliente[]) => clientes.
 
 export const normalizarNif = (nif?: string | null) => (nif ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase();
 
-const esNif = (n: string) => n.length >= 8 && n.length <= 14 && (n.match(/\d/g)?.length ?? 0) >= 7;
+export const esNif = (n: string) => n.length >= 8 && n.length <= 14 && (n.match(/\d/g)?.length ?? 0) >= 7;
 
 /** Facturas del cliente: por ficha, por NIF/CIF o, si no hay NIF en alguna de las dos, por nombre. */
-export const facturaEsDe = (f: Pick<Factura, 'cliente' | 'clienteSnapshot'>, cliente: Cliente) => {
-  const s = f.clienteSnapshot as (Partial<Cliente> & { nif_cif?: string }) | undefined;
+export const facturaEsDe = (f: Pick<Factura, 'cliente' | 'clienteSnapshot' | 'clienteBorrador'>, cliente: Cliente) => {
+  const s = (f.clienteSnapshot ?? f.clienteBorrador) as (Partial<Cliente> & { nif_cif?: string }) | undefined;
   if (s?.id && s.id === cliente.id) return true;
   const suyo = normalizarNif(s?.nifCif || s?.nif_cif), ficha = normalizarNif(cliente.nifCif);
   // Un NIF mal copiado (p. ej. una dirección) no cuenta: entonces decide el nombre.

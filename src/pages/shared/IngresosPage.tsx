@@ -9,6 +9,7 @@ import { sinCapital } from '../../lib/aportaciones';
 import {lineaDeFactura,lineaDeIngreso} from '../../lib/contabilidad';
 import { ClienteEvento } from '../../components/ingresos/ClienteEvento';
 import { cargarCRM } from '../../lib/crmSound';
+import { crearFicha } from '../../lib/fichas';
 import { fichaPorNombre } from '../../lib/eventoCliente';
 import {useNavigate} from 'react-router-dom';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
@@ -16,7 +17,7 @@ import {IngresoRentabilidad} from '../../components/lineas/IngresoRentabilidad';
 import {ingresoRentabilidad} from '../../lib/ingresoRentabilidad';
 import { EventExpensePaymentFields } from '../../components/forms/EventExpensePaymentFields';
 import { EventCategoryField } from '../../components/forms/EventCategoryField';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { uid } from '../../utils/helpers';
 import { ReservaFields } from '../../components/forms/ReservaFields';
@@ -264,7 +265,10 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setShowModal(true);
   };
   // Fichas de la Base de datos, para enlazar el evento con su cliente (solo La Montada).
-  const [fichas, setFichas] = useState<Cliente[]>([]);
+  const [fichas, setFichas] = useState<Cliente[] | null>(null);
+  const [sinFicha, setSinFicha] = useState(false);
+  const [errorFicha, setErrorFicha] = useState('');
+  const guardando = useRef(false);
   const pideFichas = showModal && permLinea === 'montada_sound';
   useEffect(() => {
     if (!pideFichas) return;
@@ -295,7 +299,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setMostrarSuplidosForm(allSuplidos.some((s) => s.ingresoId === i.id));
     setShowModal(true);
   };
-  const closeModal = () => { setShowModal(false); setEditing(null); };
+  const closeModal = () => { setShowModal(false); setEditing(null); setSinFicha(false); setErrorFicha(''); };
 
   // ── Suplidos del ingreso actual (solo DJs) ────────────────────────────────
   const suplidosDelIngreso = useMemo(
@@ -361,13 +365,26 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   };
 
   const save = async () => {
-    if (!form.concepto || !form.cliente) return;
+    if (!form.concepto || !form.cliente || guardando.current) return;
+    guardando.current = true;
+    try {
     if (editing) {
       if (!await updateIngreso(editing.id, form)) return;
     } else {
-      if (!await addIngreso({ ...EMPTY(area, filterLinea), ...form, ...(permLinea === 'montada_sound' && { clienteId: form.clienteId ?? fichaPorNombre(form.cliente, fichas)?.id }), id: uid(), createdAt: new Date().toISOString() } as Ingreso)) return;
+      let clienteId = form.clienteId;
+      // Evento nuevo de La Montada: siempre con ficha. Sin fichas cargadas no se crea nada, para no duplicar.
+      if (permLinea === 'montada_sound' && !clienteId && !sinFicha && fichas) {
+        clienteId = fichaPorNombre(form.cliente, fichas)?.id;
+        if (!clienteId) {
+          try { clienteId = await crearFicha(form.cliente); }
+          catch { setErrorFicha('No se ha podido crear la ficha del cliente. Reintenta, o elige «Sin ficha» para guardar solo el evento.'); return; }
+        }
+        setForm((f) => ({ ...f, clienteId }));
+      }
+      if (!await addIngreso({ ...EMPTY(area, filterLinea), ...form, clienteId, id: uid(), createdAt: new Date().toISOString() } as Ingreso)) return;
     }
     closeModal();
+    } finally { guardando.current = false; }
   };
 
   // ── Gasto asociado directamente a un ingreso (Añadir gasto) ──
@@ -559,18 +576,21 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Concepto" wide>
             <input value={form.concepto ?? ''} onChange={(e) => setField('concepto', e.target.value)} className="input-form" placeholder="Boda Laura y Pablo" />
           </Field>
-          <Field label="Cliente">
-            <input value={form.cliente ?? ''} onChange={(e) => setField('cliente', e.target.value)} className="input-form" />
-          </Field>
-          {permLinea === 'montada_sound' && fichas.length > 0 && <Field label="Ficha del cliente" hint="Une el evento con su contacto y datos fiscales">
-            <select className="input-form" value={form.clienteId ?? ''} onChange={(e) => {
-              const ficha = fichas.find((c) => c.id === e.target.value);
-              setForm((f) => ({ ...f, clienteId: ficha?.id, ...(ficha && !f.cliente?.trim() && { cliente: ficha.nombre }) }));
+          {permLinea === 'montada_sound' && fichas && <Field label="Cliente de la Base de datos">
+            <select className="input-form" value={form.clienteId ?? (sinFicha && !editing ? 'sin' : '')} onChange={(e) => {
+              const ficha = fichas.find((c) => c.id === e.target.value), anterior = fichas.find((c) => c.id === form.clienteId);
+              setSinFicha(e.target.value === 'sin'); setErrorFicha('');
+              setForm((f) => ({ ...f, clienteId: ficha?.id, ...(ficha && (!f.cliente?.trim() || f.cliente === anterior?.nombre) && { cliente: ficha.nombre }) }));
             }}>
-              <option value="">Sin enlazar</option>
+              <option value="">{editing ? 'Sin enlazar' : 'Cliente nuevo: crear su ficha al guardar'}</option>
+              {!editing && <option value="sin">Sin ficha</option>}
               {fichas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
             </select>
+            {errorFicha && <p role="alert" className="text-[13px] text-[#d70015] mt-1">{errorFicha}</p>}
           </Field>}
+          <Field label={permLinea === 'montada_sound' ? 'Nombre del cliente en el evento' : 'Cliente'}>
+            <input value={form.cliente ?? ''} onChange={(e) => setField('cliente', e.target.value)} className="input-form" />
+          </Field>
           <Field label="Fecha del evento">
             <input type="date" value={form.fechaEvento ?? ''} onChange={(e) => setField('fechaEvento', e.target.value)} className="input-form" />
           </Field>
