@@ -5,6 +5,7 @@ import { Modal } from '../ui/Modal';
 import { supabase } from '../../lib/supabase';
 import { useStore } from '../../store/useStore';
 import { mesAnterior, resumenMes, type CuentaPersonal, type MovPersonal } from '../../lib/personal';
+import { faltanEn, type GastoFijo } from '../../lib/gastosFijos';
 import { ganadoPorMes, mediaMensual, planMes, porCobrar, type Ajustes, type DatosNegocio } from '../../lib/personalPlan';
 
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
@@ -12,7 +13,7 @@ const mesCorto = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString(
 const dia = (f: string) => (f ? new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) : 'Sin fecha');
 
 /** Cuánto puedes gastar este mes y cuándo entra el dinero, según lo que cobras en la app. */
-export function PlanMensual({ cuentas, movs, ajustes, hoy, onAjustes }: { cuentas: CuentaPersonal[]; movs: MovPersonal[]; ajustes: Ajustes; hoy: string; onAjustes: (a: Ajustes) => void }) {
+export function PlanMensual({ fijos, cuentas, movs, ajustes, hoy, onAjustes }: { fijos: GastoFijo[]; cuentas: CuentaPersonal[]; movs: MovPersonal[]; ajustes: Ajustes; hoy: string; onAjustes: (a: Ajustes) => void }) {
   const ingresos = useStore((s) => s.ingresos), gastos = useStore((s) => s.gastos), gastosEvento = useStore((s) => s.gastosEvento), socios = useStore((s) => s.socios), movimientos = useStore((s) => s.movimientosSocios);
   const [form, setForm] = useState<{ impuestosPct?: number; ahorroPct?: number } | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [todos, setTodos] = useState(false);
   const mes = hoy.slice(0, 7);
@@ -22,7 +23,9 @@ export function PlanMensual({ cuentas, movs, ajustes, hoy, onAjustes }: { cuenta
   }, [ingresos, gastos, gastosEvento, socios, movimientos, mes, hoy]);
   // Lo gastado desde una cuenta de empresa no es gasto personal.
   const gastado = useMemo(() => { const emp = new Set(cuentas.filter((c) => c.ambito === 'empresa').map((c) => c.id)); return resumenMes(movs.filter((x) => !emp.has(x.cuentaId)), mes).gastado; }, [cuentas, movs, mes]);
-  const plan = planMes(m.media, ajustes, gastado, hoy), max = Math.max(1, ...meses.map((x) => x.dj + x.realMadrid + x.montada));
+  // Los gastos mensuales que aún no han pasado se guardan: ese dinero ya no se puede gastar.
+  const reservado = useMemo(() => { const emp = new Set(cuentas.filter((c) => c.ambito === 'empresa').map((c) => c.id)); return faltanEn(fijos.filter((f) => !f.cuentaId || !emp.has(f.cuentaId)), movs, mes).reduce((a, f) => a + f.importe, 0); }, [fijos, cuentas, movs, mes]);
+  const plan = planMes(m.media, ajustes, gastado + reservado, hoy), max = Math.max(1, ...meses.map((x) => x.dj + x.realMadrid + x.montada));
   const total = espera.reduce((a, x) => a + x.importe, 0), tarde = espera.filter((x) => x.retrasado);
   const guardar = async () => {
     const a = { impuestosPct: form?.impuestosPct ?? 0, ahorroPct: form?.ahorroPct ?? 0 };
@@ -35,9 +38,9 @@ export function PlanMensual({ cuentas, movs, ajustes, hoy, onAjustes }: { cuenta
   return <>
     <Widget className="d-6" title="Qué puedes gastar este mes" action={<Btn onClick={() => { setError(''); setForm({ ...ajustes }); }}>Cambiar</Btn>}>
       {m.meses === 0 ? <p className="text-ink-3 text-[14px]">Aún no hay cobros tuyos en la app para calcularlo.</p> : <>
-        <p className={`num text-[30px] font-semibold ${plan.queda < 0 ? 'text-[#c0392b]' : ''}`}><Money value={gastado > 0 ? plan.queda : plan.gastar} /></p>
-        <p className="text-[13.5px] text-ink-2">{gastado <= 0 ? 'Es tu tope al mes. Aún no has apuntado gastos este mes: apúntalos en Movimientos y te diré cuánto te queda.' : plan.queda < 0 ? 'Te has pasado de lo previsto.' : `Te queda para ${plan.dias} ${plan.dias === 1 ? 'día' : 'días'}: ${eur(plan.alDia)} al día.`}</p>
-        <dl className="mt-4 space-y-2 text-[14px]">{([[`Ganas de media al mes (${m.meses} ${m.meses === 1 ? 'mes' : 'meses'}, sin IVA)`, m.media, '#2f6fd0'], [`Aparta para impuestos · ${ajustes.impuestosPct} %`, -plan.impuestos, '#d99a00'], [`Aparta para ahorro · ${ajustes.ahorroPct} %`, -plan.ahorro, '#1f9d55'], ['Para gastar al mes', plan.gastar, '#7a4fd0'], ['Ya has gastado', gastado ? -gastado : 0, '#e0483d']] as const).map(([k, v, c]) =>
+        <p className={`num text-[30px] font-semibold ${plan.queda < 0 ? 'text-[#c0392b]' : ''}`}><Money value={gastado + reservado > 0 ? plan.queda : plan.gastar} /></p>
+        <p className="text-[13.5px] text-ink-2">{gastado + reservado <= 0 ? 'Es tu tope al mes. Aún no has apuntado gastos este mes: apúntalos en Movimientos y te diré cuánto te queda.' : plan.queda < 0 ? 'Te has pasado de lo previsto.' : `Te queda para ${plan.dias} ${plan.dias === 1 ? 'día' : 'días'}: ${eur(plan.alDia)} al día.`}</p>
+        <dl className="mt-4 space-y-2 text-[14px]">{([[`Ganas de media al mes (${m.meses} ${m.meses === 1 ? 'mes' : 'meses'}, sin IVA)`, m.media, '#2f6fd0'], [`Aparta para impuestos · ${ajustes.impuestosPct} %`, -plan.impuestos, '#d99a00'], [`Aparta para ahorro · ${ajustes.ahorroPct} %`, -plan.ahorro, '#1f9d55'], ['Para gastar al mes', plan.gastar, '#7a4fd0'], ['Ya has gastado', gastado ? -gastado : 0, '#e0483d'], ...(reservado ? [['Gastos mensuales que faltan por pasar', -reservado, '#46474d'] as const] : [])] as const).map(([k, v, c]) =>
           <div key={k} className="flex justify-between gap-3"><dt className="flex items-center gap-2"><Dot color={c} />{k}</dt><dd className="num whitespace-nowrap">{eur(v)}</dd></div>)}</dl>
         <p className="text-[12px] text-ink-3 mt-4">El porcentaje de impuestos es orientativo: pídele el tuyo a la gestoría. «Ya has gastado» sale de tus Movimientos.</p></>}
     </Widget>

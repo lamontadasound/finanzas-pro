@@ -7,6 +7,8 @@ import { NumInput } from '../../components/contratos/campos';
 import { Modal } from '../../components/ui/Modal';
 import { supabase } from '../../lib/supabase';
 import { Tarjetas } from '../../components/personal/Tarjetas';
+import { GastosMensuales } from '../../components/personal/GastosMensuales';
+import { mapFijo, type GastoFijo } from '../../lib/gastosFijos';
 import { EnQueGasto } from '../../components/personal/EnQueGasto';
 import { claveSitio } from '../../lib/personalGastos';
 import { PlanMensual } from '../../components/personal/PlanMensual';
@@ -21,7 +23,7 @@ const nombreMes = (mes: string) => { const [y, m] = mes.split('-').map(Number); 
 const TONO = { bien: ['positive', 'Bien'], ojo: ['warning', 'Ojo'], info: ['info', 'Nota'] } as const;
 
 interface FormCuenta { id?: string; nombre: string; tipo: TipoCuenta; saldo: number | undefined; antes?: number; ambito: Ambito; aportado?: number; rendimientoDia?: number; participaciones?: number; cargoDesde?: number; cargoHasta?: number; cargoCuentaId?: string }
-interface FormMov { id?: string; tipo: TipoMovP; cuentaId: string; destinoId: string; fecha: string; importe: number | undefined; categoria: string; concepto: string; fijo: boolean; evitable: boolean }
+interface FormMov { id?: string; tipo: TipoMovP; cuentaId: string; destinoId: string; fecha: string; importe: number | undefined; categoria: string; concepto: string; fijo: boolean; evitable: boolean; gastoFijoId?: string }
 interface FormCobro { tarjeta: CuentaPersonal; cuentaId: string; fecha: string; importe: number | undefined }
 
 /** Finanzas personales: patrimonio, movimientos y consejos. Cada persona ve solo lo suyo. */
@@ -29,11 +31,12 @@ export function PersonalPage() {
   const confirm = useConfirmStore((s) => s.show);
   const [cuentas, setCuentas] = useState<CuentaPersonal[]>([]);
   const [movs, setMovs] = useState<MovPersonal[]>([]);
+  const [fijos, setFijos] = useState<GastoFijo[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [errorForm, setErrorForm] = useState('');
   const [busy, setBusy] = useState(false);
-  const [vista, setVista] = useState<'patrimonio' | 'movimientos' | 'gastos'>('patrimonio');
+  const [vista, setVista] = useState<'patrimonio' | 'movimientos' | 'gastos' | 'mensuales'>('patrimonio');
   const [mes, setMes] = useState(() => hoyISO().slice(0, 7));
   const [fc, setFc] = useState<FormCuenta | null>(null);
   const [fm, setFm] = useState<FormMov | null>(null);
@@ -55,10 +58,12 @@ export function PersonalPage() {
       err = r.error; filas.push(...(r.data ?? []));
       if ((r.data ?? []).length < 1000) break;
     }
+    const gf = await supabase.from('personal_gastos_fijos').select('*').order('created_at');
+    err ??= gf.error;
     const a = await supabase.from('personal_ajustes').select('impuestos_pct, ahorro_pct').maybeSingle();
     if (a.data) setAjustes({ impuestosPct: Number(a.data.impuestos_pct), ahorroPct: Number(a.data.ahorro_pct) });
     if (err) setError('No se han podido cargar tus finanzas. Vuelve a intentarlo.');
-    else { setError(''); setCuentas((c.data ?? []).map(mapCuentaP)); setMovs(filas.map(mapMovP).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn))); }
+    else { setError(''); setCuentas((c.data ?? []).map(mapCuentaP)); setFijos((gf.data ?? []).map(mapFijo)); setMovs(filas.map(mapMovP).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn))); }
     setCargando(false);
   }, []);
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -82,6 +87,7 @@ export function PersonalPage() {
   const conConcepto = (f: FormMov, concepto: string): FormMov => { const igual = !f.id && f.tipo === 'gasto' && movs.find((m) => m.tipo === 'gasto' && claveSitio(m.concepto) === claveSitio(concepto) && deEmpresa(m.cuentaId) === deEmpresa(f.cuentaId)); return { ...f, concepto, ...(igual && concepto.trim() && { categoria: igual.categoria }) }; };
   const sitios = [...new Map(movs.filter((m) => m.tipo === 'gasto' && m.concepto.trim()).map((m) => [claveSitio(m.concepto), m.concepto.trim()])).values()].slice(0, 60);
   const nuevoMov = () => { setErrorForm(''); setApuntado(''); setFm({ tipo: 'gasto', evitable: false, cuentaId: tarjeta || movs.find((m) => m.tipo === 'gasto')?.cuentaId || pagos[0]?.id || '', destinoId: '', fecha: hoy, importe: undefined, categoria: '', concepto: '', fijo: false }); };
+  const pagarFijo = (f: GastoFijo) => { nuevoMov(); setFm({ tipo: 'gasto', evitable: false, cuentaId: f.cuentaId ?? pagos[0]?.id ?? '', destinoId: '', fecha: hoy, importe: f.importe, categoria: f.categoria, concepto: f.nombre, fijo: true, gastoFijoId: f.id }); };
   const editarMov = (m: MovPersonal) => { setErrorForm(''); setApuntado(''); setFm({ id: m.id, evitable: !!m.evitable, tipo: m.tipo, cuentaId: m.cuentaId, destinoId: m.destinoId ?? '', fecha: m.fecha, importe: m.importe, categoria: m.categoria, concepto: m.concepto, fijo: m.fijo }); };
   const guardar = async (f: () => PromiseLike<{ error: { message: string; code?: string } | null }>, despues?: () => void) => {
     setBusy(true); setErrorForm('');
@@ -111,7 +117,7 @@ export function PersonalPage() {
     if (fm.tipo === 'traspaso' && (!fm.destinoId || fm.destinoId === fm.cuentaId)) { setErrorForm('Elige a qué otra cuenta va el dinero.'); return; }
     if (fm.tipo !== 'traspaso' && !fm.categoria) { setErrorForm('Elige en qué ha sido.'); return; }
     const datos = { tipo: fm.tipo, evitable: fm.tipo === 'gasto' && fm.evitable, cuenta_id: fm.cuentaId, destino_id: fm.tipo === 'traspaso' ? fm.destinoId : null, fecha: fm.fecha, importe: fm.importe, categoria: fm.tipo === 'traspaso' ? 'Traspaso' : fm.categoria, concepto: fm.concepto.trim(), fijo: fm.tipo === 'gasto' && fm.fijo };
-    void guardar(() => (fm.id ? supabase.from('personal_movimientos').update(datos).eq('id', fm.id) : supabase.from('personal_movimientos').insert(datos)), otro ? () => { setApuntado(`Apuntado: ${fm.concepto.trim() || fm.categoria}, ${eur(fm.importe!)}.`); setFm({ ...fm, importe: undefined, concepto: '', categoria: '', fijo: false, evitable: false }); } : undefined);
+    void guardar(() => (fm.id ? supabase.from('personal_movimientos').update(datos).eq('id', fm.id) : supabase.from('personal_movimientos').insert({ ...datos, ...(fm.gastoFijoId && fm.tipo === 'gasto' && { gasto_fijo_id: fm.gastoFijoId }) })), otro ? () => { setApuntado(`Apuntado: ${fm.concepto.trim() || fm.categoria}, ${eur(fm.importe!)}.`); setFm({ ...fm, gastoFijoId: undefined, importe: undefined, concepto: '', categoria: '', fijo: false, evitable: false }); } : undefined);
   };
   const guardarCobro = () => {
     if (!fk) return;
@@ -125,13 +131,13 @@ export function PersonalPage() {
   return (
     <div>
       <PageHeader title="Mis finanzas">
-        <Segmented id="personal-vista" value={vista} onChange={setVista} options={[{ value: 'patrimonio' as const, label: 'Patrimonio' }, { value: 'movimientos' as const, label: 'Movimientos' }, { value: 'gastos' as const, label: 'En qué gasto' }]} />
+        <Segmented id="personal-vista" value={vista} onChange={setVista} options={[{ value: 'patrimonio' as const, label: 'Patrimonio' }, { value: 'movimientos' as const, label: 'Movimientos' }, { value: 'gastos' as const, label: 'En qué gasto' }, { value: 'mensuales' as const, label: 'Mensuales' }]} />
         {cuentas.length > 0 && <Btn variant="primary" onClick={nuevoMov}><Plus size={16} strokeWidth={2.4} />Movimiento</Btn>}
       </PageHeader>
       <p className="text-[13px] text-ink-3 -mt-2 mb-4">Solo lo ves tú. El resto del equipo tiene el suyo y no puede abrir este.</p>
       {error && <div role="alert" className="banner banner-danger mb-4">{error}<button className="ml-auto underline" onClick={() => void cargar()}>Reintentar</button></div>}
 
-      {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : vista === 'patrimonio' ? (
+      {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : vista === 'mensuales' ? <div className="dash-wrap"><GastosMensuales fijos={fijos} cuentas={cuentas} pagos={pagos} movs={movs} hoy={hoy} negocio={perfil?.rol === 'admin'} onCambio={cargar} onPagar={pagarFijo} /></div> : vista === 'patrimonio' ? (
         <div className="dash-wrap">
           <div className="mb-4"><Segmented id="personal-ambito" value={ver} onChange={setVer} options={[{ value: 'todo' as const, label: 'Todo' }, { value: 'personal' as const, label: etiqueta('personal') }, { value: 'empresa' as const, label: etiqueta('empresa') }]} /></div>
           <div className="dash">
@@ -162,7 +168,7 @@ export function PersonalPage() {
                   {f.cuenta.rendimientoDia ? <span className="num block text-[13px] text-[#1f7a4d]">+{eur(f.cuenta.rendimientoDia)} al día</span> : null}
                 </button>); })}</div></div>)}
           </Widget>
-          {perfil?.rol === 'admin' && <PlanMensual cuentas={cuentas} movs={movs} ajustes={ajustes} hoy={hoy} onAjustes={setAjustes} />}
+          {perfil?.rol === 'admin' && <PlanMensual fijos={fijos} cuentas={cuentas} movs={movs} ajustes={ajustes} hoy={hoy} onAjustes={setAjustes} />}
         </div></div>
       ) : (
         <div className="dash-wrap">

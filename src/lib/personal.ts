@@ -14,12 +14,12 @@ export const CATEGORIAS_INGRESO = ['La Montada', 'DJ', 'Real Madrid', 'Nómina',
 export type Ambito = 'personal' | 'empresa';
 export interface CuentaPersonal { id: string; nombre: string; tipo: TipoCuenta; /** En una deuda, lo que se debe (positivo). */ saldo: number; saldoFecha: string; saldoEn: string; ambito?: Ambito; /** Inversión: lo que has metido. */ aportado?: number; /** Euros al día que da hoy. */ rendimientoDia?: number; participaciones?: number; /** Tarjeta: días del mes entre los que suelen cobrarla y de qué cuenta. */ cargoDesde?: number; cargoHasta?: number; cargoCuentaId?: string }
 export type TipoMovP = 'gasto' | 'ingreso' | 'traspaso';
-export interface MovPersonal { id: string; cuentaId: string; destinoId?: string; fecha: string; tipo: TipoMovP; importe: number; categoria: string; concepto: string; fijo: boolean; /** Marcado como «me lo podía haber ahorrado». */ evitable?: boolean; creadoEn: string }
+export interface MovPersonal { id: string; cuentaId: string; destinoId?: string; fecha: string; tipo: TipoMovP; importe: number; categoria: string; concepto: string; fijo: boolean; /** Marcado como «me lo podía haber ahorrado». */ evitable?: boolean; /** Pago de un gasto mensual. */ gastoFijoId?: string; creadoEn: string }
 
 type Raw = Record<string, unknown>;
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? undefined : Number(v));
 export const mapCuentaP = (r: Raw): CuentaPersonal => ({ id: String(r.id), nombre: String(r.nombre), tipo: r.tipo as TipoCuenta, saldo: Number(r.saldo) || 0, saldoFecha: String(r.saldo_fecha), saldoEn: String(r.saldo_en), ambito: r.ambito === 'empresa' ? 'empresa' : 'personal', aportado: num(r.aportado), rendimientoDia: num(r.rendimiento_dia), participaciones: num(r.participaciones), cargoDesde: num(r.cargo_desde), cargoHasta: num(r.cargo_hasta), cargoCuentaId: r.cargo_cuenta_id ? String(r.cargo_cuenta_id) : undefined });
-export const mapMovP = (r: Raw): MovPersonal => ({ id: String(r.id), cuentaId: String(r.cuenta_id), destinoId: r.destino_id ? String(r.destino_id) : undefined, fecha: String(r.fecha), tipo: r.tipo as TipoMovP, importe: Number(r.importe) || 0, categoria: String(r.categoria ?? ''), concepto: String(r.concepto ?? ''), fijo: !!r.fijo, evitable: !!r.evitable, creadoEn: String(r.created_at) });
+export const mapMovP = (r: Raw): MovPersonal => ({ id: String(r.id), cuentaId: String(r.cuenta_id), destinoId: r.destino_id ? String(r.destino_id) : undefined, fecha: String(r.fecha), tipo: r.tipo as TipoMovP, importe: Number(r.importe) || 0, categoria: String(r.categoria ?? ''), concepto: String(r.concepto ?? ''), fijo: !!r.fijo, evitable: !!r.evitable, gastoFijoId: r.gasto_fijo_id ? String(r.gasto_fijo_id) : undefined, creadoEn: String(r.created_at) });
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
 const suma = <T,>(xs: T[], f: (x: T) => number) => r2(xs.reduce((a, x) => a + f(x), 0));

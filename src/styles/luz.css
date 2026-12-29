@@ -158,6 +158,8 @@
   .seg { background: #fff; }
   .seg, .segbar .seg-pill { border-radius: 99px; }
   .segmented { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  /* La fila de botones de la cabecera no puede ser más ancha que la pantalla: las pestañas se deslizan. */
+  :has(> .segmented) { min-width: 0; max-width: 100%; }
   .segmented::-webkit-scrollbar { display: none; }
   .segmented-item { flex: 0 0 auto; padding-inline: 12px; }
 }
