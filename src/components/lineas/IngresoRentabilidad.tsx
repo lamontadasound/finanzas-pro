@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, ChevronRight } from 'lucide-react';
 import type { Ingreso, GastoEvento, Factura } from '../../types';
@@ -19,11 +20,12 @@ const paths = {
 };
 
 /** Ficha del evento: cifras clave, margen y gastos vinculados. */
-export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice, facturas, faltasCierre, onCerrar }: {
+export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, onGenerateInvoice, facturas, faltasCierre, onCerrar, cliente }: {
   ingreso: Ingreso; gastos: GastoEvento[]; onClose: () => void; onAddExpense?: () => void; onGenerateInvoice?: () => void;
   /** Facturas vinculadas al evento (La Montada). */ facturas?: Factura[];
   /** Lo que le falta para cerrarse (La Montada). */ faltasCierre?: string[];
   /** Botón «Cerrar evento». */ onCerrar?: () => void;
+  /** Datos del cliente (La Montada). */ cliente?: ReactNode;
 }) {
   const r = ingresoRentabilidad(ingreso, gastos);
   const margen = r.margen == null ? null : Math.round(r.margen * 10) / 10;
@@ -50,6 +52,8 @@ export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, on
           </div>
         ))}
       </div>
+
+      {cliente}
 
       {facturas && (() => {
         const d = diferenciaFacturado(ingreso, facturas);

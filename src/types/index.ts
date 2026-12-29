@@ -189,6 +189,8 @@ export interface Ingreso {
   estadoCierre?: 'abierto' | 'cerrado'; cerradoEn?: string; motivoSinFactura?: string;
   /** Socio que lleva el evento (recibe los recordatorios de cierre). */
   responsableSocioId?: string;
+  /** Ficha del cliente en la Base de datos (clientes.id). El nombre del evento puede ser otro. */
+  clienteId?: string;
 }
 
 export interface Gasto {

@@ -17,6 +17,7 @@ import {obtenerUrlFirmada} from '../../lib/storage';
 import {leerArchivoLocal} from '../../lib/localFileStore';
 import {CATEGORIAS,GRUPOS_CLIENTE,grupoCliente,type GrupoCliente,SERVICIOS_CRM,cargarCRM,listarArchivosCRM,subirArchivoCRM,descargarArchivoCRM,descargarBlobCRM,clienteCoincide,clienteFacturaDrive,type FichaCRM,type CategoriaCRM,type ArchivoCRM} from '../../lib/crmSound';
 import {Modal} from '../../components/ui/Modal';
+import {eventoEsDe,facturaEsDe} from '../../lib/eventoCliente';
 import {FiltroSublineas} from '../../components/kit/Sublineas';
 import {sublineaDeIngreso,type FiltroSublinea,type SublineaId} from '../../lib/sublineas';
 import {Button2} from '../../components/ui2/Button';
@@ -49,8 +50,9 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  const actions=(c:FichaCRM)=><div className="flex gap-2 flex-wrap">{canEdit&&<Button2 disabled={busy} aria-label={`Editar ${c.cliente.nombre}`} icon={<Pencil size={14}/>} onClick={()=>{setError('');setEdit({...c,cliente:{...c.cliente}});}}>Editar</Button2>}{canDelete&&<Button2 variant="danger" disabled={busy} aria-label={`Borrar ${c.cliente.nombre}`} icon={<Trash2 size={14}/>} onClick={()=>{setError('');setDeleting(c);}}>Borrar</Button2>}</div>;
  const match=(nombre:string)=>!!selected&&clienteCoincide(nombre,selected.cliente,[...allClients.filter(c=>!fichas.some(f=>f.cliente_id===c.id)),...fichas.map(f=>f.cliente)]);
  const relatedQuotes=quotes.filter(p=>match(p.contenido.cliente));
- const relatedInvoices=facturas.filter(f=>lineaDeFactura(f)==='montada_sound'&&(f.clienteSnapshot?.id===selected?.cliente_id||match(f.cliente)));
- const incomeIds=new Set(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&match(i.cliente)).map(i=>i.id));
+ const relatedInvoices=facturas.filter(f=>lineaDeFactura(f)==='montada_sound'&&!!selected&&facturaEsDe(f,selected.cliente));
+ const eventos=selected?ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&eventoEsDe(i,selected.cliente,[...allClients.filter(c=>!fichas.some(f=>f.cliente_id===c.id)),...fichas.map(f=>f.cliente)])).sort((a,b)=>b.fechaEvento.localeCompare(a.fechaEvento)):[];
+ const incomeIds=new Set(eventos.map(i=>i.id));
  const relatedDocs=documentos.filter(d=>(d.entityType==='ingreso'&&incomeIds.has(d.entityId))||(d.entityType==='factura'&&relatedInvoices.some(f=>f.id===d.entityId)));
  const downloadRow=(label:string,onClick:()=>void)=><button disabled={busy} onClick={onClick} className="doc-row"><span className="flex gap-3 items-center min-w-0"><FileText size={18} className="text-[var(--blue)] shrink-0"/><span className="truncate">{label}</span></span><Download size={16} className="shrink-0 text-ink-3"/></button>;
  const today=new Date().toLocaleDateString('en-CA');
@@ -59,7 +61,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
  const yearOf=(c:FichaCRM)=>Number((dates.get(c.cliente_id)||c.cliente.createdAt||'').slice(0,4))||new Date().getFullYear();
  const years=[...new Set(fichas.map(yearOf))].sort((x,y)=>y-x);
  // Sublíneas de cada cliente según sus eventos (Audiovisual si todavía no tiene ninguno).
- const sublineasDe=(c:FichaCRM):Set<SublineaId>=>{const xs=new Set(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&clienteCoincide(i.cliente,c.cliente,clientPool)).map(sublineaDeIngreso));if(!xs.size)xs.add('principal');return xs;};
+ const sublineasDe=(c:FichaCRM):Set<SublineaId>=>{const xs=new Set(ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound'&&eventoEsDe(i,c.cliente,clientPool)).map(sublineaDeIngreso));if(!xs.size)xs.add('principal');return xs;};
  const inYear=fichas.filter(c=>(yearFilter==='todos'||yearOf(c)===yearFilter)&&(subFilter==='todas'||sublineasDe(c).has(subFilter)));
  const shown=inYear.filter(c=>!serviceFilter||grupoCliente(c.tipo_servicio)===serviceFilter).sort((x,y)=>ordenEventoCliente(dates.get(x.cliente_id),dates.get(y.cliente_id),today)||x.cliente.nombre.localeCompare(y.cliente.nombre,'es'));
  const docCount=(k:CategoriaCRM)=>archivos.filter(a=>a.cliente_id===clienteId&&a.categoria===k).length+relatedDocs.filter(d=>(d.tipo==='contrato'?'contrato':d.tipo==='presupuesto'?'presupuesto':d.tipo==='factura'?'factura':'informacion')===k).length+(k==='presupuesto'?relatedQuotes.length:0)+(k==='factura'?relatedInvoices.length:0);
@@ -91,6 +93,7 @@ export function SoundCRM({vista='clientes'}:{vista?:'crm'|'clientes'}){
     </dl>
    </Widget>
   </div>
+  {eventos.length>0&&<Widget title="Sus eventos" className="mb-4">{eventos.map(i=><Link key={i.id} to={`${BASE}/eventos?abrir=${encodeURIComponent(i.id)}`} className="activity-row"><span className="flex-1 min-w-0"><b className="block text-[14.5px] font-semibold truncate">{i.concepto}</b><small className="text-[12.5px] text-ink-3">{fechaEventoCorta(i.fechaEvento)} · {i.tipoEvento}</small></span><span className="num text-[14.5px] font-semibold">{i.baseImponible.toLocaleString('es-ES',{style:'currency',currency:'EUR',useGrouping:'always'} as Intl.NumberFormatOptions)} <small className="font-normal text-ink-3">sin IVA</small></span><ChevronRight size={16} className="text-ink-3"/></Link>)}</Widget>}
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">{(Object.entries(CATEGORIAS) as [CategoriaCRM,string][]).filter(([key])=>categoryAllowed(key)).map(([key,label])=>{const Icon=FOLDER_ICON[key];return <button key={key} aria-pressed={categoria===key} onClick={()=>setCategoria(key)} className="widget tile p-4 text-left flex items-center gap-3" data-current={categoria===key}>
    <span className="cat-glyph" style={{background:'color-mix(in srgb, var(--tint-a) 16%, #fff)',color:'var(--tint-a)'}}><Icon size={18}/></span>
    <span className="min-w-0"><b className="block text-[14.5px] font-semibold truncate">{label}</b><small className="text-[12.5px] text-ink-3">{docCount(key)} {docCount(key)===1?'documento':'documentos'}</small></span>

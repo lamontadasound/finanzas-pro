@@ -6,7 +6,10 @@ import { faltasParaCerrar, faltasDetalladas, pendientesDeCompletar, estaCerrado,
 import { sociosMontada } from '../../lib/sociosTrabajo';
 import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
 import { sinCapital } from '../../lib/aportaciones';
-import {lineaDeIngreso} from '../../lib/contabilidad';
+import {lineaDeFactura,lineaDeIngreso} from '../../lib/contabilidad';
+import { ClienteEvento } from '../../components/ingresos/ClienteEvento';
+import { cargarCRM } from '../../lib/crmSound';
+import { fichaPorNombre } from '../../lib/eventoCliente';
 import {useNavigate} from 'react-router-dom';
 import {EventExpenseVatFields} from '../../components/forms/EventExpenseVatFields';
 import {IngresoRentabilidad} from '../../components/lineas/IngresoRentabilidad';
@@ -33,7 +36,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useConfirmStore } from '../../store/useConfirmStore';
-import type { Area, Ingreso, PaymentMethod, PaymentStatus, GastoEvento, GastoEventoCategoria, PagadoPor, Suplido } from '../../types';
+import type { Area, Cliente, Ingreso, PaymentMethod, PaymentStatus, GastoEvento, GastoEventoCategoria, PagadoPor, Suplido } from '../../types';
 import type { LineaId } from '../../config/businessLines';
 import { resolveLinea } from '../../config/resolveLinea';
 
@@ -123,6 +126,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const canEdit      = () => canEditLinea(permLinea);
   const canDelete    = () => canDeleteLinea(permLinea);
 
+  const todasFacturas=useStore(s=>s.facturas);
   const [detailId,setDetailId]=useState<string|null>(null);
   const detailIngreso=ingresos.find(i=>i.id===detailId);
   const [showModal, setShowModal] = useState(false);
@@ -259,6 +263,15 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setMostrarSuplidosForm(false);
     setShowModal(true);
   };
+  // Fichas de la Base de datos, para enlazar el evento con su cliente (solo La Montada).
+  const [fichas, setFichas] = useState<Cliente[]>([]);
+  const pideFichas = showModal && permLinea === 'montada_sound';
+  useEffect(() => {
+    if (!pideFichas) return;
+    let activo = true;
+    cargarCRM().then((f) => { if (activo) setFichas(f.map((x) => x.cliente).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))); }).catch(() => { /* sin fichas el evento se guarda igual, solo con el nombre */ });
+    return () => { activo = false; };
+  }, [pideFichas]);
   const [abrirParams, setAbrirParams] = useSearchParams();
   useEffect(() => {
     const id = abrirParams.get('abrir');
@@ -352,7 +365,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     if (editing) {
       if (!await updateIngreso(editing.id, form)) return;
     } else {
-      if (!await addIngreso({ ...EMPTY(area, filterLinea), ...form, id: uid(), createdAt: new Date().toISOString() } as Ingreso)) return;
+      if (!await addIngreso({ ...EMPTY(area, filterLinea), ...form, ...(permLinea === 'montada_sound' && { clienteId: form.clienteId ?? fichaPorNombre(form.cliente, fichas)?.id }), id: uid(), createdAt: new Date().toISOString() } as Ingreso)) return;
     }
     closeModal();
   };
@@ -539,7 +552,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           </div>}
         </div>
       </Modal>}
-      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso):undefined} onCerrar={conSublineas&&canEdit()&&!estaCerrado(detailIngreso)?()=>cerrarEvento(detailIngreso):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
+      {detailIngreso&&<IngresoRentabilidad onGenerateInvoice={lineaDeIngreso(detailIngreso)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(detailIngreso))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(detailIngreso),'facturas')?()=>invoiceFromIncome(detailIngreso):undefined} cliente={conSublineas&&lineaDeIngreso(detailIngreso)==='montada_sound'?<ClienteEvento key={detailIngreso.id} ingreso={detailIngreso} eventos={ingresos.filter(i=>lineaDeIngreso(i)==='montada_sound')} facturas={todasFacturas.filter(f=>lineaDeFactura(f)==='montada_sound')} puedeEditar={canEdit()} puedeCrear={canCreate()} onEnlazar={(clienteId)=>updateIngreso(detailIngreso.id,{clienteId})} onIrA={setDetailId}/>:undefined} ingreso={detailIngreso} gastos={allGastosEvento} facturas={conSublineas?facturasEvento.todas(detailIngreso.id).filter(f=>f.tipo==='emitida'&&f.estado!=='borrador'):undefined} faltasCierre={conSublineas?faltasParaCerrar(detailIngreso):undefined} onCerrar={conSublineas&&canEdit()&&!estaCerrado(detailIngreso)?()=>cerrarEvento(detailIngreso):undefined} onClose={()=>setDetailId(null)} onAddExpense={canCreate()?()=>{setDetailId(null);openGasto(detailIngreso);}:undefined}/>}
       {/* Modal edición */}
       <Modal isOpen={showModal} onClose={closeModal} title={editing ? 'Editar evento' : esEventos ? 'Nuevo evento' : 'Nuevo ingreso'} size="lg">
         <FormGroup title="Evento">
@@ -549,6 +562,15 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Cliente">
             <input value={form.cliente ?? ''} onChange={(e) => setField('cliente', e.target.value)} className="input-form" />
           </Field>
+          {permLinea === 'montada_sound' && fichas.length > 0 && <Field label="Ficha del cliente" hint="Une el evento con su contacto y datos fiscales">
+            <select className="input-form" value={form.clienteId ?? ''} onChange={(e) => {
+              const ficha = fichas.find((c) => c.id === e.target.value);
+              setForm((f) => ({ ...f, clienteId: ficha?.id, ...(ficha && !f.cliente?.trim() && { cliente: ficha.nombre }) }));
+            }}>
+              <option value="">Sin enlazar</option>
+              {fichas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+            </select>
+          </Field>}
           <Field label="Fecha del evento">
             <input type="date" value={form.fechaEvento ?? ''} onChange={(e) => setField('fechaEvento', e.target.value)} className="input-form" />
           </Field>
