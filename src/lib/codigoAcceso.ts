@@ -36,6 +36,6 @@ export function mensajeCodigo(r: RespuestaCodigo): string {
   if (r.motivo === 'mal') return `Código incorrecto. ${r.quedan === 1 ? 'Te queda 1 intento' : `Te quedan ${r.quedan} intentos`}.`;
   if (r.motivo === 'espera') return mensajeEspera(r.espera ?? 0);
   if (r.motivo === 'invalido') return 'Pon entre 4 y 8 números, sin repetir siempre el mismo ni usar 1234.';
-  if (r.motivo === 'existe') return 'Ya tienes un código puesto. Vuelve a cargar la página.';
+  if (r.motivo === 'existe') return 'Ya hay un código puesto. Vuelve a cargar la página.';
   return 'No se ha podido comprobar. Mira tu conexión y prueba otra vez.';
 }

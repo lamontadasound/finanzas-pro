@@ -39,48 +39,48 @@ beforeAll(async () => {
 }, 60000);
 
 describe('Código de acceso en la base de datos', () => {
-  it('con contraseña pero sin código no se ve nada; las peticiones sin sesión siguen igual', async () => {
-    await expect(datos(A, S1)).rejects.toThrow('codigo_requerido');
-    expect(await datos(null, null)).toEqual({ ok: true });
-  });
-  it('no deja códigos fáciles ni crear otro encima', async () => {
+  it('sin código puesto todo sigue igual, y solo administración lo puede poner', async () => {
+    expect(await datos(B, S3)).toEqual({ ok: true });
+    expect(await rpc(B, S3, 'codigo_estado')).toEqual({ estado: 'abierto' });
+    expect(await rpc(A, S1, 'codigo_estado')).toEqual({ estado: 'crear' });
+    await expect(rpc(B, S3, 'codigo_crear', `'9052'`)).rejects.toThrow('Solo administración');
     for (const c of ['12', '1234', '0000', '12a4']) expect(await rpc(A, S1, 'codigo_crear', `'${c}'`)).toMatchObject({ ok: false, motivo: 'invalido' });
+  });
+  it('al ponerlo se cierra para todos hasta que lo escriben, en cada sesión', async () => {
     expect(await rpc(A, S1, 'codigo_crear', `'9052'`)).toMatchObject({ ok: true });
     expect(await datos(A, S1)).toEqual({ ok: true });
-    expect(await rpc(A, S2, 'codigo_crear', `'8173'`)).toMatchObject({ ok: false, motivo: 'existe' });
-  });
-  it('cada sesión lo pide, y el de una persona no abre la de otra', async () => {
+    await expect(datos(B, S3)).rejects.toThrow('codigo_requerido');
     await expect(datos(A, S2)).rejects.toThrow('codigo_requerido');
     await expect(datos(B, S1)).rejects.toThrow('codigo_requerido');
-    expect(await rpc(A, S2, 'codigo_abrir', `'9052'`)).toMatchObject({ ok: true });
-    expect(await datos(A, S2)).toEqual({ ok: true });
+    expect(await datos(null, null)).toEqual({ ok: true });
+    expect(await rpc(B, S3, 'codigo_estado')).toEqual({ estado: 'pedir', espera: 0 });
+    expect(await rpc(A, S2, 'codigo_crear', `'8173'`)).toMatchObject({ ok: false, motivo: 'existe' });
+    expect(await rpc(B, S3, 'codigo_abrir', `'9052'`)).toMatchObject({ ok: true });
+    expect(await datos(B, S3)).toEqual({ ok: true });
   });
-  it('se bloquea tras 5 fallos, incluso con el código bueno', async () => {
-    await rpc(B, S3, 'codigo_crear', `'7421'`);
+  it('5 fallos bloquean a esa persona, incluso con el código bueno, y no a las demás', async () => {
     await rpc(B, S3, 'codigo_cerrar');
     await expect(datos(B, S3)).rejects.toThrow('codigo_requerido');
     for (let i = 4; i > 0; i--) expect(await rpc(B, S3, 'codigo_abrir', `'0001'`)).toMatchObject({ motivo: 'mal', quedan: i });
     expect(await rpc(B, S3, 'codigo_abrir', `'0001'`)).toMatchObject({ motivo: 'espera', espera: 900 });
-    expect(await rpc(B, S3, 'codigo_abrir', `'7421'`)).toMatchObject({ ok: false, motivo: 'espera' });
-    await db.exec(`update acceso.codigos set bloqueado_hasta=now()-interval '1 second',intentos=9 where user_id='${B}'`);
+    expect(await rpc(B, S3, 'codigo_abrir', `'9052'`)).toMatchObject({ ok: false, motivo: 'espera' });
+    expect(await rpc(A, S2, 'codigo_abrir', `'9052'`)).toMatchObject({ ok: true });
+    await db.exec(`update acceso.intentos set bloqueado_hasta=now()-interval '1 second',fallos=9 where user_id='${B}'`);
     expect(await rpc(B, S3, 'codigo_abrir', `'0001'`)).toMatchObject({ motivo: 'espera', espera: 86400 });
+    await db.exec(`delete from acceso.intentos`);
   });
-  it('solo administración restablece, y nadie lee los códigos', async () => {
-    await db.exec(`update acceso.codigos set bloqueado_hasta=null,intentos=0 where user_id='${B}'`);
-    await rpc(B, S3, 'codigo_abrir', `'7421'`);
-    await expect(rpc(B, S3, 'codigo_restablecer', `'${A}'`)).rejects.toThrow('Solo administración');
-    await expect(rpc(B, S3, 'codigo_usuarios')).rejects.toThrow('Solo administración');
-    await expect(api(B, S3, '/x', 'select hash r from acceso.codigos')).rejects.toThrow('permission denied');
+  it('nadie lee el código y solo administración lo cambia', async () => {
+    await rpc(B, S3, 'codigo_abrir', `'9052'`);
+    await expect(api(B, S3, '/x', 'select hash r from acceso.codigo')).rejects.toThrow('permission denied');
     await expect(api(null, null, '/x', `select public.codigo_abrir('1') r`)).rejects.toThrow('permission denied');
-    await rpc(A, S1, 'codigo_restablecer', `'${B}'`);
-    await expect(datos(B, S3)).rejects.toThrow('codigo_requerido');
-    expect(await rpc(B, S3, 'codigo_estado')).toEqual({ estado: 'crear' });
-  });
-  it('cambiarlo pide el actual y cierra las otras sesiones; caduca solo', async () => {
+    await expect(rpc(B, S3, 'codigo_cambiar', `'9052','8264'`)).rejects.toThrow('Solo administración');
     expect(await rpc(A, S1, 'codigo_cambiar', `'1111','8264'`)).toMatchObject({ motivo: 'mal' });
     expect(await rpc(A, S1, 'codigo_cambiar', `'9052','8264'`)).toMatchObject({ ok: true });
+    await expect(datos(B, S3)).rejects.toThrow('codigo_requerido');
     await expect(datos(A, S2)).rejects.toThrow('codigo_requerido');
     expect(await datos(A, S1)).toEqual({ ok: true });
+  });
+  it('caduca solo', async () => {
     await db.exec(`update acceso.sesiones set caduca=now()-interval '1 second'`);
     await expect(datos(A, S1)).rejects.toThrow('codigo_requerido');
   });

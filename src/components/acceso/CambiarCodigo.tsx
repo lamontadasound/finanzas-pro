@@ -22,9 +22,9 @@ export const CambiarCodigo = ({ onClose }: { onClose: () => void }) => {
     if (r.ok) setHecho(true); else setError(mensajeCodigo(r));
   };
   return (
-    <Modal open onClose={onClose} title="Cambiar mi código" size="sm">
+    <Modal open onClose={onClose} title="Cambiar el código de la app" size="sm">
       {hecho ? (
-        <div className="space-y-4"><p role="status" className="text-sm">Código cambiado. En tus otros dispositivos se pedirá el nuevo.</p><Button variant="primary" className="w-full" onClick={onClose}>Listo</Button></div>
+        <div className="space-y-4"><p role="status" className="text-sm">Código cambiado. A todo el equipo se le pedirá el nuevo: acuérdate de dárselo.</p><Button variant="primary" className="w-full" onClick={onClose}>Listo</Button></div>
       ) : (
         <form onSubmit={submit} className="space-y-4">
           <CampoCodigo label="Código actual" value={actual} onChange={setActual} autoFocus />

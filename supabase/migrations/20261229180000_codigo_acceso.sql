@@ -1,18 +1,22 @@
--- Código de acceso: además de la contraseña, cada usuario tiene su código.
--- Hasta que no lo escribe, la API no le devuelve ni un dato (se activa en
--- 20261229190000_codigo_acceso_activar.sql, cuando la app ya sabe pedirlo).
--- El código se guarda cifrado (bcrypt): no lo puede leer nadie.
+-- Código de acceso: además de la contraseña, un código común para todo el equipo.
+-- Lo pone y lo cambia solo la administración, desde la app. Hasta que no se
+-- escribe, la API no devuelve ni un dato (la puerta se activa en
+-- 20261229190000_codigo_acceso_activar.sql). Mientras no haya código puesto,
+-- no se pide. Se guarda cifrado (bcrypt): no lo puede leer nadie.
 begin;
 
 create schema if not exists acceso;
 revoke all on schema acceso from public, anon, authenticated;
 
-create table if not exists acceso.codigos (
-  user_id uuid primary key references auth.users(id) on delete cascade,
+create table if not exists acceso.codigo (
+  unico boolean primary key default true check (unico),
   hash text not null,
-  intentos integer not null default 0,
-  bloqueado_hasta timestamptz,
   updated_at timestamptz not null default now()
+);
+create table if not exists acceso.intentos (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  fallos integer not null default 0,
+  bloqueado_hasta timestamptz
 );
 create table if not exists acceso.sesiones (
   session_id uuid primary key,
@@ -20,14 +24,15 @@ create table if not exists acceso.sesiones (
   caduca timestamptz not null
 );
 create index if not exists sesiones_user on acceso.sesiones(user_id);
-alter table acceso.codigos enable row level security;
+alter table acceso.codigo enable row level security;
+alter table acceso.intentos enable row level security;
 alter table acceso.sesiones enable row level security;
 revoke all on all tables in schema acceso from public, anon, authenticated;
 
--- ¿Esta sesión ya ha puesto el código?
+-- ¿Esta sesión puede pasar? Sí, si ha puesto el código o si aún no hay ninguno.
 create or replace function public.codigo_abierto() returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (
+  select not exists (select 1 from acceso.codigo) or exists (
     select 1 from acceso.sesiones s
     where s.session_id = nullif(auth.jwt() ->> 'session_id', '')::uuid
       and s.user_id = auth.uid() and s.caduca > now());
@@ -52,46 +57,49 @@ $$;
 
 create or replace function public.codigo_estado() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
-declare c acceso.codigos;
+declare v_hasta timestamptz;
 begin
   if auth.uid() is null then raise exception 'Inicia sesión.'; end if;
-  select * into c from acceso.codigos where user_id = auth.uid();
-  if not found then return jsonb_build_object('estado', 'crear'); end if;
+  if not exists (select 1 from acceso.codigo) then
+    return jsonb_build_object('estado', case when public.is_admin(auth.uid()) then 'crear' else 'abierto' end);
+  end if;
   if public.codigo_abierto() then
     return jsonb_build_object('estado', 'abierto', 'caduca', (select caduca from acceso.sesiones where session_id = (auth.jwt() ->> 'session_id')::uuid));
   end if;
-  return jsonb_build_object('estado', 'pedir', 'espera', greatest(0, ceil(extract(epoch from coalesce(c.bloqueado_hasta, now()) - now())))::int);
+  select bloqueado_hasta into v_hasta from acceso.intentos where user_id = auth.uid();
+  return jsonb_build_object('estado', 'pedir', 'espera', greatest(0, ceil(extract(epoch from coalesce(v_hasta, now()) - now())))::int);
 end $$;
 
 create or replace function public.codigo_crear(p_codigo text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then raise exception 'Inicia sesión.'; end if;
+  if not public.is_admin(auth.uid()) then raise exception using errcode = '42501', message = 'Solo administración.'; end if;
   if not acceso.valido(p_codigo) then return jsonb_build_object('ok', false, 'motivo', 'invalido'); end if;
-  insert into acceso.codigos(user_id, hash) values (auth.uid(), extensions.crypt(p_codigo, extensions.gen_salt('bf', 10)))
-    on conflict (user_id) do nothing;
+  insert into acceso.codigo(hash) values (extensions.crypt(p_codigo, extensions.gen_salt('bf', 10))) on conflict (unico) do nothing;
   if not found then return jsonb_build_object('ok', false, 'motivo', 'existe'); end if;
   return jsonb_build_object('ok', true, 'caduca', acceso.abrir_sesion());
 end $$;
 
--- 5 fallos: 15 minutos sin poder probar. A partir de 10: un día entero.
+-- 5 fallos de una persona: 15 minutos sin poder probar. A partir de 10: un día.
 create or replace function public.codigo_abrir(p_codigo text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare c acceso.codigos; v_n integer; v_hasta timestamptz;
+declare c acceso.intentos; v_hash text; v_n integer; v_hasta timestamptz;
 begin
   if auth.uid() is null then raise exception 'Inicia sesión.'; end if;
-  select * into c from acceso.codigos where user_id = auth.uid() for update;
-  if not found then return jsonb_build_object('ok', false, 'motivo', 'crear'); end if;
+  select hash into v_hash from acceso.codigo;
+  if v_hash is null then return jsonb_build_object('ok', false, 'motivo', 'crear'); end if;
+  insert into acceso.intentos(user_id) values (auth.uid()) on conflict (user_id) do nothing;
+  select * into c from acceso.intentos where user_id = auth.uid() for update;
   if c.bloqueado_hasta > now() then
     return jsonb_build_object('ok', false, 'motivo', 'espera', 'espera', ceil(extract(epoch from c.bloqueado_hasta - now()))::int);
   end if;
-  if c.hash = extensions.crypt(coalesce(p_codigo, ''), c.hash) then
-    update acceso.codigos set intentos = 0, bloqueado_hasta = null where user_id = c.user_id;
+  if v_hash = extensions.crypt(coalesce(p_codigo, ''), v_hash) then
+    update acceso.intentos set fallos = 0, bloqueado_hasta = null where user_id = c.user_id;
     return jsonb_build_object('ok', true, 'caduca', acceso.abrir_sesion());
   end if;
-  v_n := c.intentos + 1;
+  v_n := c.fallos + 1;
   if v_n % 5 = 0 then v_hasta := now() + case when v_n >= 10 then interval '24 hours' else interval '15 minutes' end; end if;
-  update acceso.codigos set intentos = v_n, bloqueado_hasta = v_hasta where user_id = c.user_id;
+  update acceso.intentos set fallos = v_n, bloqueado_hasta = v_hasta where user_id = c.user_id;
   return jsonb_build_object('ok', false, 'motivo', case when v_hasta is null then 'mal' else 'espera' end,
     'quedan', 5 - v_n % 5, 'espera', coalesce(ceil(extract(epoch from v_hasta - now()))::int, 0));
 end $$;
@@ -101,35 +109,18 @@ language sql security definer set search_path = '' as $$
   delete from acceso.sesiones where user_id = auth.uid() and session_id = nullif(auth.jwt() ->> 'session_id', '')::uuid;
 $$;
 
--- Cambiarlo pide el actual y cierra las demás sesiones abiertas.
+-- Solo administración: pide el actual y obliga a todos a escribir el nuevo.
 create or replace function public.codigo_cambiar(p_actual text, p_nuevo text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare r jsonb;
 begin
+  if not public.is_admin(auth.uid()) then raise exception using errcode = '42501', message = 'Solo administración.'; end if;
   if not acceso.valido(p_nuevo) then return jsonb_build_object('ok', false, 'motivo', 'invalido'); end if;
   r := public.codigo_abrir(p_actual);
   if not (r ->> 'ok')::boolean then return r; end if;
-  update acceso.codigos set hash = extensions.crypt(p_nuevo, extensions.gen_salt('bf', 10)), updated_at = now() where user_id = auth.uid();
-  delete from acceso.sesiones where user_id = auth.uid() and session_id <> (auth.jwt() ->> 'session_id')::uuid;
+  update acceso.codigo set hash = extensions.crypt(p_nuevo, extensions.gen_salt('bf', 10)), updated_at = now() where unico;
+  delete from acceso.sesiones where session_id <> (auth.jwt() ->> 'session_id')::uuid;
   return r;
-end $$;
-
--- Administración: quién tiene código y quitárselo a quien lo olvide (nunca verlo).
-create or replace function public.codigo_usuarios() returns setof uuid
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  if not public.is_admin(auth.uid()) or not public.codigo_abierto() then raise exception using errcode = '42501', message = 'Solo administración.'; end if;
-  return query select c.user_id from acceso.codigos c;
-end $$;
-
-create or replace function public.codigo_restablecer(p_user_id uuid) returns void
-language plpgsql security definer set search_path = '' as $$
-begin
-  if not public.is_admin(auth.uid()) or not public.codigo_abierto() or p_user_id = auth.uid() then
-    raise exception using errcode = '42501', message = 'Solo administración, y no sobre tu propio código.';
-  end if;
-  delete from acceso.sesiones where user_id = p_user_id;
-  delete from acceso.codigos where user_id = p_user_id;
 end $$;
 
 -- Puerta de entrada de la API: se ejecuta antes de cada petición.
@@ -148,7 +139,7 @@ do $$
 declare f regprocedure;
 begin
   for f in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.proname in ('codigo_abierto','codigo_estado','codigo_crear','codigo_abrir','codigo_cerrar','codigo_cambiar','codigo_usuarios','codigo_restablecer')
+    where n.nspname = 'public' and p.proname in ('codigo_abierto','codigo_estado','codigo_crear','codigo_abrir','codigo_cerrar','codigo_cambiar')
   loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);

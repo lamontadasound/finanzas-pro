@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { LARGO_MIN, mensajeCodigo, mensajeEspera } from '../../lib/codigoAcceso';
 import { CampoCodigo } from './CampoCodigo';
 
-/** Tapa toda la app hasta que se escribe el código (o se crea, la primera vez). */
+/** Tapa toda la app hasta que se escribe el código (o administración lo pone, la primera vez). */
 export const PantallaCodigo = () => {
   const codigo = useAuthStore((s) => s.codigo);
   const enviar = useAuthStore((s) => s.enviarCodigo);
@@ -35,8 +35,8 @@ export const PantallaCodigo = () => {
       <div className="w-full max-w-sm space-y-6">
         <div className="flex flex-col items-center gap-3 text-center">
           <div className="w-14 h-14 rounded-2xl bg-white border border-gray-200 flex items-center justify-center shadow-raised text-accent-500"><BrandMark size={26} /></div>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{crear ? 'Crea tu código' : 'Tu código'}</h1>
-          <p className="text-sm text-gray-500">{crear ? 'Entre 4 y 8 números que solo sepas tú. Se te pedirá al entrar, además de la contraseña.' : 'Escríbelo para entrar.'}</p>
+          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{crear ? 'Pon el código de la app' : 'Código de acceso'}</h1>
+          <p className="text-sm text-gray-500">{crear ? 'Será el mismo para todo el equipo. Desde ahora se pedirá al entrar, además de la contraseña.' : 'Escríbelo para entrar.'}</p>
         </div>
         <div className="bg-white border border-gray-200 rounded-card shadow-card p-8">
           {codigo.modo === 'error' ? (
@@ -50,7 +50,7 @@ export const PantallaCodigo = () => {
               {crear && <CampoCodigo label="Repítelo" value={repetido} onChange={setRepetido} />}
               {aviso && <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{aviso}</p>}
               <Button type="submit" variant="primary" className="w-full" loading={enviando} disabled={valor.length < LARGO_MIN}>{crear ? 'Guardar y entrar' : 'Entrar'}</Button>
-              {!crear && <p className="text-xs text-gray-500 text-center">¿Lo has olvidado? Pide a administración que te lo restablezca.</p>}
+              {!crear && <p className="text-xs text-gray-500 text-center">¿Lo has olvidado? Pídeselo a administración.</p>}
             </form>
           )}
         </div>

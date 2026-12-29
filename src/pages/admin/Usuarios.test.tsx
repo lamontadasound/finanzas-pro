@@ -5,7 +5,7 @@ import { useConfirmStore } from '../../store/useConfirmStore';
 const mocks=vi.hoisted(()=>({invoke:vi.fn(),init:vi.fn(),rol:'admin'}));
 const admin={id:'11111111-1111-4111-8111-111111111111',nombre:'Admin',email:'admin@example.test',rol:'admin',activo:true};
 const target={id:'22222222-2222-4222-8222-222222222222',nombre:'Prueba',email:'prueba@example.test',rol:'usuario',activo:true};
-vi.mock('../../lib/supabase',()=>({supabase:{rpc:async()=>({data:[],error:null}),functions:{invoke:mocks.invoke}}}));
+vi.mock('../../lib/supabase',()=>({supabase:{functions:{invoke:mocks.invoke}}}));
 vi.mock('../../store/useStore',()=>({useStore:(s:(v:unknown)=>unknown)=>s({usuarios:[admin,target],_loaded:true,initData:mocks.init,permisosFacturacion:{}})}));
 vi.mock('../../store/useAuthStore',()=>({useAuthStore:(s:(v:unknown)=>unknown)=>s({user:{...admin,rol:mocks.rol}})}));
 afterEach(cleanup);

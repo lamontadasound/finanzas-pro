@@ -82,9 +82,11 @@ const ProfileMenu = () => {
                 <Bot size={16} /> Conectar con Claude
               </button>
             )}
+            {isAdmin() && (
             <button role="menuitem" className="popover-item" onClick={() => { setCambiando(true); setOpen(false); }}>
-              <KeyRound size={16} /> Cambiar mi código
+              <KeyRound size={16} /> Cambiar el código
             </button>
+            )}
             <button role="menuitem" className="popover-item" onClick={() => { setOpen(false); void bloquear(); }}>
               <Lock size={16} /> Bloquear ahora
             </button>
