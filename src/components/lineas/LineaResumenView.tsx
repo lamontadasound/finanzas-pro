@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LineaFinanceResult } from '../../hooks/useLineaFinance';
 import type { Gasto, GastoEvento, Ingreso } from '../../types';
+import { DotMoney } from '../kit/DotMoney';
 import { PageHeader, YearStepper, Widget, Metric, Money, Dot } from '../kit';
 import { GlowCard, DotMatrix, StripedBars, TickGauge } from '../kit/dash';
 import { dashListas } from '../kit/dashData';
@@ -27,7 +28,7 @@ export function LineaResumenView({
         </Widget>
         <GlowCard className="d-6" delay={0.05}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}</p>
-          <p className="hero-value mt-3"><Money value={m.ingresosOperativos} /></p>
+          <p className="hero-value mt-4"><DotMoney value={m.ingresosOperativos} /></p>
           <p className="mt-2 text-[14px] opacity-70"><Money value={m.facturacionConIva} /> con IVA</p>
           <div className="mt-auto pt-6 flex gap-8 text-[13px]">
             <span><span className="opacity-60 block">Beneficio operativo</span><b className="num text-[19px]"><Money value={m.beneficioOperativo} /></b></span>
@@ -37,7 +38,7 @@ export function LineaResumenView({
         <Widget className="d-9" title="Ingresos por mes" delay={0.08} action={
           <span className="flex gap-3 text-[12.5px] text-ink-2">
             <span className="flex items-center gap-1.5"><Dot color="#16171c" />Cobrado</span>
-            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--tint-b) 55%, #fff)" />Por cobrar</span>
+            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--m1) 78%, #6b6b70)" />Por cobrar</span>
           </span>
         }><StripedBars year={year} data={months} /></Widget>
         <Widget className="d-3 flex flex-col" title="Cobrado" delay={0.11}>

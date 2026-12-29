@@ -63,7 +63,7 @@ export const Login = () => {
 
   return (
     <div className="finance-auth min-h-screen bg-white flex items-center justify-center p-4">
-      <aside className="finance-auth-intro"><div className="finance-auth-wordmark">LA MONTADA<span>MI ESPACIO</span></div><div><p>Menos vueltas.<br/>Más perspectiva.</p><span>Clientes, proyectos y finanzas.<br/>Todo en un mismo lugar.</span></div><div className="finance-auth-orbit" aria-hidden="true"><i/><i/><i/></div></aside>
+      <aside className="finance-auth-intro"><span className="mesh" aria-hidden><i/><i/><i/></span><div className="finance-auth-wordmark">LA MONTADA<span>MI ESPACIO</span></div><div><p>Menos vueltas.<br/>Más perspectiva.</p><span>Clientes, proyectos y finanzas.<br/>Todo en un mismo lugar.</span></div><div className="finance-auth-orbit" aria-hidden="true"><i/><i/><i/></div></aside>
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}

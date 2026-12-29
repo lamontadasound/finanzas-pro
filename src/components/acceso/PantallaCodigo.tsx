@@ -31,8 +31,9 @@ export const PantallaCodigo = () => {
   const aviso = error || (codigo.modo === 'pedir' && codigo.espera > 0 ? mensajeEspera(codigo.espera) : '');
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Código de acceso" className="fixed inset-0 z-[9999] bg-slate-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-sm space-y-6">
+    <div role="dialog" aria-modal="true" aria-label="Código de acceso" className="acceso fixed inset-0 z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+      <span className="mesh" aria-hidden><i /><i /><i /></span>
+      <div className="acceso-caja relative w-full max-w-sm space-y-6">
         <div className="flex flex-col items-center gap-3 text-center">
           <div className="w-14 h-14 rounded-2xl bg-white border border-gray-200 flex items-center justify-center shadow-raised text-accent-500"><BrandMark size={26} /></div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{crear ? 'Pon el código de la app' : 'Código de acceso'}</h1>

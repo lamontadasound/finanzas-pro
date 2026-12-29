@@ -15,6 +15,7 @@ export const Layout = ({ children }: { children: ReactNode }) => {
   const canViewLinea = useAuthStore((s) => s.canViewLinea);
   const canViewModulo = useAuthStore((s) => s.canViewModulo);
   const isAdmin = useAuthStore((s) => s.isAdmin);
+  useAuthStore((s) => s.profile); // repinta el menú si cambian los permisos
 
   const visible = SPACES.filter((s) => {
     if (s.adminOnly && !isAdmin()) return false;
@@ -35,6 +36,7 @@ export const Layout = ({ children }: { children: ReactNode }) => {
   return (
     <div
       className="app"
+      data-space={space.id}
       style={{ '--tint-a': space.tint.from, '--tint-b': space.tint.to, '--tint-glow': space.tint.glow, '--tint-ink': space.tint.ink ?? '#ffffff' } as CSSProperties}
     >
       <Sidebar spaces={visible} activeId={space.id} />

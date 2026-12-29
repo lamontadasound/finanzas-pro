@@ -1,24 +1,51 @@
-import { useState, type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import { useState, type PointerEvent, type ReactNode } from 'react';
+import { motion, useReducedMotion, useSpring } from 'framer-motion';
 import { fmtShort } from '../../utils/helpers';
 
 const spring = { type: 'spring' as const, bounce: 0, duration: 0.8 };
 const MESES = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const MESES_LARGOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
-/** Tarjeta oscura con un halo del color del espacio activo. */
-export const GlowCard = ({ children, className = '', delay = 0, label }: { children: ReactNode; className?: string; delay?: number; label?: string }) => (
-  <motion.section
-    aria-label={label}
-    className={`glow-card ${className}`}
-    initial={{ opacity: 0, y: 14, filter: 'blur(10px)' }}
-    animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-    whileHover={{ y: -3 }}
-    transition={{ type: 'spring', bounce: 0, duration: 0.6, delay }}
-  >
-    <span className="glow-card-halo" aria-hidden />
-    <div className="relative h-full flex flex-col">{children}</div>
-  </motion.section>
+/** Tarjeta protagonista: manchas de color del espacio que respiran y siguen al puntero. */
+export const GlowCard = ({ children, className = '', delay = 0, label }: { children: ReactNode; className?: string; delay?: number; label?: string }) => {
+  const reduce = useReducedMotion();
+  const x = useSpring(0, { stiffness: 60, damping: 18 });
+  const y = useSpring(0, { stiffness: 60, damping: 18 });
+  const mover = (e: PointerEvent<HTMLElement>) => {
+    if (reduce || e.pointerType !== 'mouse') return;
+    const r = e.currentTarget.getBoundingClientRect();
+    x.set(((e.clientX - r.left) / r.width - 0.5) * 70);
+    y.set(((e.clientY - r.top) / r.height - 0.5) * 50);
+  };
+  return (
+    <motion.section
+      aria-label={label}
+      className={`glow-card ${className}`}
+      initial={{ opacity: 0, y: 18, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', bounce: 0, duration: 0.7, delay }}
+      onPointerMove={mover}
+      onPointerLeave={() => { x.set(0); y.set(0); }}
+    >
+      <motion.span className="mesh" aria-hidden style={{ x, y }}><i /><i /><i /></motion.span>
+      <div className="relative h-full flex flex-col">{children}</div>
+    </motion.section>
+  );
+};
+
+/** Regla de meses: rayitas y un marcador que se desliza hasta el elegido. */
+export const MonthRuler = ({ value, onChange, label = 'Mes' }: { value: number; onChange: (mes: number) => void; label?: string }) => (
+  <div role="tablist" aria-label={label} className="ruler">
+    <svg className="ruler-ticks" viewBox="0 0 48 20" preserveAspectRatio="none" aria-hidden>
+      {Array.from({ length: 48 }, (_, i) => <line key={i} x1={i} x2={i} y1={i % 4 ? 9 : 0} y2={20} data-mes={i % 4 === 0} />)}
+    </svg>
+    {MESES_LARGOS.map((m, i) => (
+      <button key={m} role="tab" aria-selected={i === value} aria-label={new Date(2026, i, 1).toLocaleDateString('es-ES', { month: 'long' })} onClick={() => onChange(i)}>
+        <span>{m.slice(0, 1)}</span>
+        {i === value && <motion.i layoutId="ruler-mark" className="ruler-mark" transition={{ type: 'spring', bounce: 0.25, duration: 0.55 }} />}
+      </button>
+    ))}
+  </div>
 );
 
 export interface DotRow { label: string; values: number[] }

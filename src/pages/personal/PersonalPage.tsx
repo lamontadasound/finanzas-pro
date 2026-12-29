@@ -1,3 +1,4 @@
+import { DotMoney } from '../../components/kit/DotMoney';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { Btn, Dot, Field, FormGroup, Money, PageHeader, Pill, Segmented, Widget } from '../../components/kit';
@@ -112,7 +113,7 @@ export function PersonalPage() {
           <div className="dash">
           <GlowCard className="d-6">
             <p className="text-[13px] opacity-70">{ver === 'todo' ? 'Tu patrimonio' : `Patrimonio · ${etiqueta(ver)}`}</p>
-            <p className="hero-value mt-3"><Money value={p.neto} /></p>
+            <p className="hero-value mt-4"><DotMoney value={p.neto} /></p>
             <div className="mt-auto pt-6 flex flex-wrap gap-x-8 gap-y-3 text-[13px]">
               {ver === 'todo' && partes.map((x) => <span key={x.a}><span className="opacity-60 block">{etiqueta(x.a)}</span><b className="num text-[19px]"><Money value={x.neto} /></b></span>)}
               <span><span className="opacity-60 block">Tienes</span><b className="num text-[19px]"><Money value={p.tengo} /></b></span>
