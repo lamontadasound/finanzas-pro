@@ -15,14 +15,14 @@ export function Tarjetas({ cuentas, movs, mes, hoy, elegida, onElegir, onCobro }
       return (
         <div key={c.id} className="rounded-[22px] bg-white p-4 flex flex-col" style={{ boxShadow: on ? `inset 0 0 0 2px ${COLOR_TIPO[c.tipo]}` : undefined } as CSSProperties}>
           <button type="button" className="text-left press flex-1 flex flex-col items-stretch justify-start" aria-pressed={on} onClick={() => onElegir(on ? '' : c.id)}>
-            <span className="flex justify-between gap-2 text-[12.5px] text-ink-3"><span>{c.ambito === 'empresa' ? 'Empresa' : 'Personal'}</span>{e?.sinApuntar && <Pill tone="warning">Falta el cobro</Pill>}</span>
+            <span className="flex flex-wrap justify-between gap-1 text-[12.5px] text-ink-3"><span>{c.ambito === 'empresa' ? 'Empresa' : 'Personal'}</span>{e?.sinApuntar && <Pill tone="warning">Falta</Pill>}</span>
             <b className="block text-[15px] mt-0.5">{c.nombre}</b>
             <span className="num block text-[24px] font-semibold mt-2"><Money value={gastado} /></span>
             <span className="block text-[12.5px] text-ink-3">gastado este mes</span>
             <span className="block text-[13px] mt-2">{e ? <>Pendiente de cobro: <b className="num"><Money value={e.debe} /></b></> : <>Quedan <b className="num"><Money value={saldoDe(c, movs, hoy)} /></b></>}</span>
             {e?.desde && e.hasta && <span className="block text-[12.5px] text-ink-3">{e.sinApuntar ? 'Ya ha pasado la fecha de este mes.' : `Suele pasar del ${dia(e.desde)} al ${dia(e.hasta)}`}</span>}
           </button>
-          {e && e.debe > 0 && <div className="mt-3"><Btn onClick={() => onCobro(c, e.debe)}>Me han pasado el cobro</Btn></div>}
+          {e && e.debe > 0 && <div className="mt-3"><Btn onClick={() => onCobro(c, e.debe)}>Ya cobrada</Btn></div>}
         </div>);
     })}</div>
   );
