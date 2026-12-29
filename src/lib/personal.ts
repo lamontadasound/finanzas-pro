@@ -8,12 +8,14 @@ export const COLOR_TIPO: Record<TipoCuenta, string> = { banco: '#2f6fd0', papel:
 export const CATEGORIAS_GASTO = ['Casa', 'Comida', 'Restaurantes', 'Transporte', 'Coche', 'Salud', 'Ropa', 'Ocio', 'Viajes', 'Suscripciones', 'Familia', 'Impuestos', 'Otros'];
 export const CATEGORIAS_INGRESO = ['La Montada', 'DJ', 'Real Madrid', 'Nómina', 'Otros'];
 
-export interface CuentaPersonal { id: string; nombre: string; tipo: TipoCuenta; /** En una deuda, lo que se debe (positivo). */ saldo: number; saldoFecha: string; saldoEn: string }
+export type Ambito = 'personal' | 'empresa';
+export interface CuentaPersonal { id: string; nombre: string; tipo: TipoCuenta; /** En una deuda, lo que se debe (positivo). */ saldo: number; saldoFecha: string; saldoEn: string; ambito?: Ambito; /** Inversión: lo que has metido. */ aportado?: number; /** Euros al día que da hoy. */ rendimientoDia?: number; participaciones?: number }
 export type TipoMovP = 'gasto' | 'ingreso' | 'traspaso';
 export interface MovPersonal { id: string; cuentaId: string; destinoId?: string; fecha: string; tipo: TipoMovP; importe: number; categoria: string; concepto: string; fijo: boolean; creadoEn: string }
 
 type Raw = Record<string, unknown>;
-export const mapCuentaP = (r: Raw): CuentaPersonal => ({ id: String(r.id), nombre: String(r.nombre), tipo: r.tipo as TipoCuenta, saldo: Number(r.saldo) || 0, saldoFecha: String(r.saldo_fecha), saldoEn: String(r.saldo_en) });
+const num = (v: unknown) => (v === null || v === undefined || v === '' ? undefined : Number(v));
+export const mapCuentaP = (r: Raw): CuentaPersonal => ({ id: String(r.id), nombre: String(r.nombre), tipo: r.tipo as TipoCuenta, saldo: Number(r.saldo) || 0, saldoFecha: String(r.saldo_fecha), saldoEn: String(r.saldo_en), ambito: r.ambito === 'empresa' ? 'empresa' : 'personal', aportado: num(r.aportado), rendimientoDia: num(r.rendimiento_dia), participaciones: num(r.participaciones) });
 export const mapMovP = (r: Raw): MovPersonal => ({ id: String(r.id), cuentaId: String(r.cuenta_id), destinoId: r.destino_id ? String(r.destino_id) : undefined, fecha: String(r.fecha), tipo: r.tipo as TipoMovP, importe: Number(r.importe) || 0, categoria: String(r.categoria ?? ''), concepto: String(r.concepto ?? ''), fijo: !!r.fijo, creadoEn: String(r.created_at) });
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
@@ -32,6 +34,13 @@ export function saldoDe(c: CuentaPersonal, movs: MovPersonal[], hoy: string): nu
     if (m.destinoId === c.id) s += signo * m.importe;
   }
   return r2(s);
+}
+
+/** Lo ganado o perdido de una inversión, en euros y en % sobre lo aportado. */
+export function ganancia(c: CuentaPersonal, saldo: number): { euros: number; pct: number } | null {
+  if (c.tipo !== 'inversion' || !c.aportado) return null;
+  const euros = r2(saldo - c.aportado);
+  return { euros, pct: r2((euros / c.aportado) * 100) };
 }
 
 export function patrimonio(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: string) {
@@ -87,5 +96,16 @@ export function consejos(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: st
   const fijos = suma(previos, (r) => r.fijos) / n;
   if (fijos > 0) out.push({ tono: ingreso > 0 && fijos > ingreso / 2 ? 'ojo' : 'info', titulo: 'Gastos fijos', texto: `Son ${eur(fijos)} al mes, ${eur(fijos * 12)} al año. Repasa los que ya no uses.` });
   if (p.debo > 0) out.push({ tono: 'info', titulo: 'Deudas', texto: `Debes ${eur(p.debo)}.${meses >= MESES_COLCHON ? ' Con el colchón cubierto, mira si te sale a cuenta adelantar la que tenga más interés.' : ' Primero completa el colchón y sigue pagando las cuotas.'}` });
+  return out;
+}
+
+/** Los consejos miran solo lo personal: el dinero de la empresa no es colchón tuyo. */
+export function consejosPersonales(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: string): Consejo[] {
+  const mias = cuentas.filter((c) => c.ambito !== 'empresa'), ids = new Set(mias.map((c) => c.id));
+  const out = consejos(mias, movs.filter((m) => ids.has(m.cuentaId) || (!!m.destinoId && ids.has(m.destinoId))), hoy);
+  const empresa = patrimonio(cuentas.filter((c) => c.ambito === 'empresa'), movs, hoy).disponible;
+  if (empresa > 0) out.push({ tono: 'info', titulo: 'El dinero de la empresa va aparte', texto: `Hay ${eur(empresa)} en la empresa. De ahí salen antes el IVA, los impuestos y los pagos pendientes.` });
+  const filas = patrimonio(mias, movs, hoy).filas, papel = suma(filas.filter((f) => f.cuenta.tipo === 'papel'), (f) => f.saldo);
+  if (papel >= 3000) out.push({ tono: 'info', titulo: 'Papel en casa', texto: `Tienes ${eur(papel)} en casa: no rinde y se puede perder o robar. Mira si tu seguro de hogar lo cubre y hasta cuánto.` });
   return out;
 }

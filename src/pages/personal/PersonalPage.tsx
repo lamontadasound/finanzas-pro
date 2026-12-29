@@ -6,15 +6,18 @@ import { DateGlyph } from '../../components/ingresos/IngresosViews';
 import { NumInput } from '../../components/contratos/campos';
 import { Modal } from '../../components/ui/Modal';
 import { supabase } from '../../lib/supabase';
+import { PlanMensual } from '../../components/personal/PlanMensual';
+import { AJUSTES_INICIALES, type Ajustes } from '../../lib/personalPlan';
+import { useAuthStore } from '../../store/useAuthStore';
 import { useConfirmStore } from '../../store/useConfirmStore';
-import { CATEGORIAS_GASTO, CATEGORIAS_INGRESO, COLOR_TIPO, TIPOS_CUENTA, consejos, mapCuentaP, mapMovP, mesAnterior, patrimonio, resumenMes, type CuentaPersonal, type MovPersonal, type TipoCuenta, type TipoMovP } from '../../lib/personal';
+import { CATEGORIAS_GASTO, CATEGORIAS_INGRESO, COLOR_TIPO, TIPOS_CUENTA, consejosPersonales, ganancia, mapCuentaP, mapMovP, mesAnterior, patrimonio, resumenMes, type Ambito, type CuentaPersonal, type MovPersonal, type TipoCuenta, type TipoMovP } from '../../lib/personal';
 
 const hoyISO = () => new Date().toLocaleDateString('en-CA');
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
 const nombreMes = (mes: string) => { const [y, m] = mes.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }); };
 const TONO = { bien: ['positive', 'Bien'], ojo: ['warning', 'Ojo'], info: ['info', 'Nota'] } as const;
 
-interface FormCuenta { id?: string; nombre: string; tipo: TipoCuenta; saldo: number | undefined; antes?: number }
+interface FormCuenta { id?: string; nombre: string; tipo: TipoCuenta; saldo: number | undefined; antes?: number; ambito: Ambito; aportado?: number; rendimientoDia?: number; participaciones?: number }
 interface FormMov { id?: string; tipo: TipoMovP; cuentaId: string; destinoId: string; fecha: string; importe: number | undefined; categoria: string; concepto: string; fijo: boolean }
 
 /** Finanzas personales: patrimonio, movimientos y consejos. Cada persona ve solo lo suyo. */
@@ -30,6 +33,9 @@ export function PersonalPage() {
   const [mes, setMes] = useState(() => hoyISO().slice(0, 7));
   const [fc, setFc] = useState<FormCuenta | null>(null);
   const [fm, setFm] = useState<FormMov | null>(null);
+  const [ver, setVer] = useState<'todo' | Ambito>('todo');
+  const [ajustes, setAjustes] = useState<Ajustes>(AJUSTES_INICIALES);
+  const perfil = useAuthStore((s) => s.profile), yo = perfil?.nombre?.trim().split(/\s+/)[0] || 'Yo';
   const hoy = hoyISO();
 
   const cargar = useCallback(async () => {
@@ -42,6 +48,8 @@ export function PersonalPage() {
       err = r.error; filas.push(...(r.data ?? []));
       if ((r.data ?? []).length < 1000) break;
     }
+    const a = await supabase.from('personal_ajustes').select('impuestos_pct, ahorro_pct').maybeSingle();
+    if (a.data) setAjustes({ impuestosPct: Number(a.data.impuestos_pct), ahorroPct: Number(a.data.ahorro_pct) });
     if (err) setError('No se han podido cargar tus finanzas. Vuelve a intentarlo.');
     else { setError(''); setCuentas((c.data ?? []).map(mapCuentaP)); setMovs(filas.map(mapMovP).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn))); }
     setCargando(false);
@@ -49,9 +57,12 @@ export function PersonalPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void cargar(); }, [cargar]);
 
-  const p = useMemo(() => patrimonio(cuentas, movs, hoy), [cuentas, movs, hoy]);
+  const p = useMemo(() => patrimonio(ver === 'todo' ? cuentas : cuentas.filter((c) => (c.ambito ?? 'personal') === ver), movs, hoy), [cuentas, movs, hoy, ver]);
+  const partes = useMemo(() => (['personal', 'empresa'] as const).map((a) => ({ a, neto: patrimonio(cuentas.filter((c) => (c.ambito ?? 'personal') === a), movs, hoy).neto })), [cuentas, movs, hoy]);
+  const grupos = (['personal', 'empresa'] as const).map((a) => ({ a, filas: p.filas.filter((f) => (f.cuenta.ambito ?? 'personal') === a) })).filter((g) => g.filas.length);
+  const etiqueta = (a: Ambito) => `${yo} ${a}`;
   const r = useMemo(() => resumenMes(movs, mes), [movs, mes]);
-  const cs = useMemo(() => consejos(cuentas, movs, hoy), [cuentas, movs, hoy]);
+  const cs = useMemo(() => consejosPersonales(cuentas, movs, hoy), [cuentas, movs, hoy]);
   const delMes = movs.filter((m) => m.fecha.startsWith(mes));
   const nombre = (id?: string) => cuentas.find((c) => c.id === id)?.nombre ?? '';
 
@@ -68,7 +79,8 @@ export function PersonalPage() {
     if (!fc) return;
     if (!fc.nombre.trim()) { setErrorForm('Ponle un nombre.'); return; }
     if (fc.saldo === undefined) { setErrorForm('Escribe cuánto hay hoy.'); return; }
-    const base = { nombre: fc.nombre.trim(), tipo: fc.tipo };
+    const inv = fc.tipo === 'inversion';
+    const base = { nombre: fc.nombre.trim(), tipo: fc.tipo, ambito: fc.ambito, aportado: inv ? fc.aportado ?? null : null, participaciones: inv ? fc.participaciones ?? null : null, rendimiento_dia: inv || fc.tipo === 'ahorro' ? fc.rendimientoDia ?? null : null };
     // El saldo solo se vuelve a fijar si cambia: lo apuntado antes deja de sumar desde ese momento.
     const datos = fc.id && fc.saldo === fc.antes ? base : { ...base, saldo: fc.saldo, saldo_fecha: hoy, saldo_en: new Date().toISOString() };
     void guardar(() => (fc.id ? supabase.from('personal_cuentas').update(datos).eq('id', fc.id) : supabase.from('personal_cuentas').insert(datos)));
@@ -95,30 +107,37 @@ export function PersonalPage() {
       {error && <div role="alert" className="banner banner-danger mb-4">{error}<button className="ml-auto underline" onClick={() => void cargar()}>Reintentar</button></div>}
 
       {cargando ? <p className="text-ink-3 text-[14px]">Cargando…</p> : vista === 'patrimonio' ? (
-        <div className="dash-wrap"><div className="dash">
+        <div className="dash-wrap">
+          <div className="mb-4"><Segmented id="personal-ambito" value={ver} onChange={setVer} options={[{ value: 'todo' as const, label: 'Todo' }, { value: 'personal' as const, label: etiqueta('personal') }, { value: 'empresa' as const, label: etiqueta('empresa') }]} /></div>
+          <div className="dash">
           <GlowCard className="d-6">
-            <p className="text-[13px] opacity-70">Tu patrimonio</p>
+            <p className="text-[13px] opacity-70">{ver === 'todo' ? 'Tu patrimonio' : `Patrimonio · ${etiqueta(ver)}`}</p>
             <p className="hero-value mt-3"><Money value={p.neto} /></p>
             <div className="mt-auto pt-6 flex flex-wrap gap-x-8 gap-y-3 text-[13px]">
+              {ver === 'todo' && partes.map((x) => <span key={x.a}><span className="opacity-60 block">{etiqueta(x.a)}</span><b className="num text-[19px]"><Money value={x.neto} /></b></span>)}
               <span><span className="opacity-60 block">Tienes</span><b className="num text-[19px]"><Money value={p.tengo} /></b></span>
               <span><span className="opacity-60 block">Debes</span><b className="num text-[19px]"><Money value={p.debo} /></b></span>
               <span><span className="opacity-60 block">Disponible ya</span><b className="num text-[19px]"><Money value={p.disponible} /></b></span>
             </div>
           </GlowCard>
-          <Widget className="d-6" title="Qué te recomiendo" delay={0.04}>
+          <Widget className="d-6" title="Qué conviene mirar" delay={0.04}>
             <ul className="space-y-3">{cs.map((x) => <li key={x.titulo} className="flex gap-3 items-start text-[14px]"><Pill tone={TONO[x.tono][0]}>{TONO[x.tono][1]}</Pill><span><b className="block">{x.titulo}</b><span className="text-ink-2">{x.texto}</span></span></li>)}</ul>
             <p className="text-[12px] text-ink-3 mt-4">Sale de lo que apuntas aquí. No es asesoramiento financiero ni recomienda inversiones.</p>
           </Widget>
-          <Widget title="Dónde está el dinero" delay={0.08} action={<Btn onClick={() => { setErrorForm(''); setFc({ nombre: '', tipo: 'banco', saldo: undefined }); }}><Plus size={15} strokeWidth={2.4} />Cuenta</Btn>}>
+          <Widget title="Dónde está el dinero" delay={0.08} action={<Btn onClick={() => { setErrorForm(''); setFc({ nombre: '', tipo: 'banco', saldo: undefined, ambito: ver === 'empresa' ? 'empresa' : 'personal' }); }}><Plus size={15} strokeWidth={2.4} />Cuenta</Btn>}>
             {p.filas.length === 0 ? <p className="text-ink-3 text-[14px]">Añade tu primera cuenta: un banco, el papel que tengas en casa, una inversión, el coche o un préstamo.</p>
-              : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{p.filas.map((f) => (
+              : grupos.map((g) => <div key={g.a} className="mb-5 last:mb-0"><p className="flex justify-between text-[13.5px] font-semibold mb-2"><span>{etiqueta(g.a)}</span><span className="num">{eur(partes.find((x) => x.a === g.a)!.neto)}</span></p><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{g.filas.map((f) => { const gan = ganancia(f.cuenta, f.saldo); return (
                 <button key={f.cuenta.id} type="button" className="text-left rounded-2xl p-4 press" style={{ background: `color-mix(in srgb, ${COLOR_TIPO[f.cuenta.tipo]} 14%, #fff)` } as CSSProperties}
-                  onClick={() => { setErrorForm(''); setFc({ id: f.cuenta.id, nombre: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.saldo, antes: f.saldo }); }}>
+                  onClick={() => { setErrorForm(''); setFc({ id: f.cuenta.id, nombre: f.cuenta.nombre, tipo: f.cuenta.tipo, saldo: f.saldo, antes: f.saldo, ambito: f.cuenta.ambito ?? 'personal', aportado: f.cuenta.aportado, rendimientoDia: f.cuenta.rendimientoDia, participaciones: f.cuenta.participaciones }); }}>
                   <span className="flex items-center gap-2 text-[12.5px] text-ink-2"><Dot color={COLOR_TIPO[f.cuenta.tipo]} />{TIPOS_CUENTA[f.cuenta.tipo]}</span>
                   <b className="block mt-1 text-[15px]">{f.cuenta.nombre}</b>
                   <span className="num block text-[20px] font-semibold mt-1">{f.cuenta.tipo === 'deuda' && f.saldo > 0 ? '−' : ''}{eur(f.saldo)}</span>
-                </button>))}</div>}
+                  {gan && <span className={`num block text-[13px] ${gan.euros < 0 ? 'text-[#c0392b]' : 'text-[#1f7a4d]'}`}>{gan.euros < 0 ? '−' : '+'}{eur(Math.abs(gan.euros))} · {gan.pct.toLocaleString('es-ES')} %</span>}
+                  {f.cuenta.participaciones ? <span className="block text-[12.5px] text-ink-3">{f.cuenta.participaciones.toLocaleString('es-ES', { maximumFractionDigits: 8 })} participaciones</span> : null}
+                  {f.cuenta.rendimientoDia ? <span className="num block text-[13px] text-[#1f7a4d]">+{eur(f.cuenta.rendimientoDia)} al día</span> : null}
+                </button>); })}</div></div>)}
           </Widget>
+          {perfil?.rol === 'admin' && <PlanMensual cuentas={cuentas} movs={movs} ajustes={ajustes} hoy={hoy} onAjustes={setAjustes} />}
         </div></div>
       ) : (
         <div className="dash-wrap">
@@ -151,7 +170,10 @@ export function PersonalPage() {
         {fc && <form onSubmit={(e) => { e.preventDefault(); guardarCuenta(); }}>{alerta}<fieldset disabled={busy}><FormGroup>
           <Field label="Nombre" wide><input className="input-form" maxLength={80} placeholder="Revolut, papel en casa, coche…" value={fc.nombre} onChange={(e) => setFc({ ...fc, nombre: e.target.value })} /></Field>
           <Field label="Qué es" wide><select className="input-form" value={fc.tipo} onChange={(e) => setFc({ ...fc, tipo: e.target.value as TipoCuenta })}>{Object.entries(TIPOS_CUENTA).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          <div className="field field-wide"><span className="field-label">De quién es</span><Segmented id="personal-de" value={fc.ambito} onChange={(ambito) => setFc({ ...fc, ambito })} options={[{ value: 'personal' as const, label: etiqueta('personal') }, { value: 'empresa' as const, label: etiqueta('empresa') }]} /></div>
           <Field label={fc.tipo === 'deuda' ? 'Lo que debes hoy (€)' : fc.tipo === 'bien' || fc.tipo === 'inversion' ? 'Lo que vale hoy (€)' : 'Lo que hay hoy (€)'} wide hint={fc.id ? 'Si lo cambias, se cuenta desde este momento.' : undefined}><NumInput min="-10000000" cero value={fc.saldo} onChange={(v) => setFc({ ...fc, saldo: v })} /></Field>
+          {fc.tipo === 'inversion' && <><Field label="Lo que has metido (€)"><NumInput value={fc.aportado} onChange={(v) => setFc({ ...fc, aportado: v })} /></Field><Field label="Participaciones"><NumInput step="any" value={fc.participaciones} onChange={(v) => setFc({ ...fc, participaciones: v })} /></Field></>}
+          {(fc.tipo === 'inversion' || fc.tipo === 'ahorro') && <Field label="Te da al día (€, si lo sabes)" wide><NumInput value={fc.rendimientoDia} onChange={(v) => setFc({ ...fc, rendimientoDia: v })} /></Field>}
         </FormGroup></fieldset>
           <div className="sheet-actions">
             {fc.id && <Btn type="button" variant="danger" size="lg" disabled={busy} onClick={() => confirm(`¿Borrar «${fc.nombre}»? No se puede deshacer.`, () => { void guardar(() => supabase.from('personal_cuentas').delete().eq('id', fc.id!)); })}>Borrar</Btn>}

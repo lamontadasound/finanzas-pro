@@ -9,5 +9,13 @@
     { "source": "/api/oauth-token", "destination": "/api/mcp?ruta=token" },
     { "source": "/api/oauth-register", "destination": "/api/mcp?ruta=register" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
-  ]
+  ],
+  "headers": [{ "source": "/(.*)", "headers": [
+    {"key": "X-Frame-Options", "value": "SAMEORIGIN"},
+    {"key": "Content-Security-Policy", "value": "frame-ancestors 'self'; base-uri 'self'"},
+    {"key": "X-Content-Type-Options", "value": "nosniff"},
+    {"key": "Referrer-Policy", "value": "strict-origin-when-cross-origin"},
+    {"key": "X-Robots-Tag", "value": "noindex, nofollow"},
+    {"key": "Permissions-Policy", "value": "geolocation=(), payment=()"}
+  ] }]
 }
