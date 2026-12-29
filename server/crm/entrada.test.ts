@@ -4,7 +4,7 @@ import { firmarAccion, leerAccion, procesar, type Aviso, type Config, type FilaC
 import type { LeerConIA, LecturaIA } from './ia';
 import type { CorreoEntrante } from '../../src/lib/crmEntrada';
 import { carpetaClientes, leerBruto, leerNuevos, type Buzon, type Marca, FALLO_CLAVE } from './carpeta';
-import { enHorario, enviarPrimera, enviarProgramados, primeraWhatsApp, horaDeSalida, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
+import { enHorario, enviarPrimera, diaLibre, enviarProgramados, primeraWhatsApp, horaDeSalida, mensajeOK, mensajeSieteDias, tocaLeer } from './automatico';
 import { claveTelefono, extraerFecha, htmlATexto, normalizarTelefono, soloDelCliente } from '../../src/lib/crmEntrada';
 import type { Lead } from '../../src/lib/soundLeads';
 
@@ -334,6 +334,12 @@ describe('Carpeta «Ventas»', () => {
     expect(salidas).toEqual(['v@example.com']);
     expect(lead).toMatchObject({ en_revision: false, seguimientos: 1 }); expect(lead.primer_contacto).toBeTruthy(); expect(act).toHaveLength(1);
     expect(mensajeOK({ ...lead, primer_contacto: null }, 's', 0).correo?.html).toContain('Enhorabuena');
+  });
+  it('Disponibilidad: mira los eventos de La Montada de ese día; si falla la consulta, no afirma nada', async () => {
+    const con = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: async () => ({ data, error }) }) }) }) as any, l = { fecha_evento: '2027-06-12' };
+    const ev = (linea_negocio: string) => ({ id: 'x', area: 'sound', tipo_evento: 'boda', fecha_evento: '2027-06-12', estado_pago: 'pendiente', linea_negocio });
+    const ver = (db: any, x: any = l) => diaLibre(db, x, '2026-12-29');
+    expect([await ver(con([])), await ver(con([ev('montada_sound')])), await ver(con([ev('dj')])), await ver(con(null, { message: 'x' })), await ver(con([]), { fecha_evento: null })]).toEqual([true, false, true, undefined, undefined]);
   });
   it('Tras el OK: a los 15 minutos de escribir y siempre en horario', () => {
     const h = (e: string, a: string) => horaDeSalida(e, new Date(a)).toISOString().slice(0, 16);

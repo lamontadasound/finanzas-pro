@@ -7,9 +7,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { anonimo, cuerpo, faltan, json, servicio, type Peticion } from '../mcp/entorno';
 import { deFila, leerAccion, procesar, type FilaCorreo } from './entrada';
 import { ENTRADA, carpetaClientes, conBuzon, hayBuzon } from './carpeta';
-import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, enviarPrimera, leerCarpeta, primeraWhatsApp, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
+import { ACCIONES, RUTA_CRM, aplicarAccion, cifrasRevision, diaLibre, enviarPrimera, leerCarpeta, primeraWhatsApp, leerConfig, lector, repoSimulado, repoSupabase, secretos, tick } from './automatico';
 import { hayIA } from './ia';
-import { respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
+import { casoDe, respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
 import { enMadrid } from '../../src/lib/crmEntrada';
 import { hoyISO } from '../mcp/datos';
 import { diasSinEscribir, planDiario, tocaEscribir } from '../../src/lib/crm';
@@ -128,7 +128,8 @@ export default async function handler(req: Peticion, res: ServerResponse) {
         const b1 = (por: string, t: string, claro: boolean) => `<button name="por" value="${por}" style="font:inherit;width:100%;background:${claro ? '#fff' : '#4b3836'};color:${claro ? '#4b3836' : '#fff'};border:1px solid #4b3836;padding:14px 22px;border-radius:999px;margin-top:10px">${t}</button>`;
         // El canal pulsado en el aviso va primero; el otro queda debajo por si se cambia de idea.
         const orden = q.get('por') === 'whatsapp' ? ['whatsapp', 'correo'] : ['correo', 'whatsapp'], botones = orden.filter((x) => (x === 'correo' ? l.email : wa)).map((x, i) => b1(x, x === 'correo' ? 'Enviar por correo' : 'Enviar por WhatsApp', i > 0)).join('');
-        return pagina(res, 200, 'Primer mensaje', `<p>Para ${esc([l.nombre, l.email, l.telefono].filter(Boolean).join(' · '))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ''}`);
+        const libre = await diaLibre(db, l, enMadrid(new Date()).fecha);
+        return pagina(res, 200, 'Primer mensaje', `${libre === false ? '<p><b>Ojo: ese día ya hay un evento.</b> Mira si podéis antes de contestar.</p>' : ''}<p>Para ${esc([l.nombre, l.email, l.telefono].filter(Boolean).join(' · '))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc(respuestaPreparada(l, casoDe(l), libre))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ''}`);
       }
       if (!a || !ACCIONES[a.a]) return req.method === 'POST' ? json(res, 400, { ok: false, texto: 'El enlace ha caducado.' }) : pagina(res, 400, 'Enlace caducado', '<p>Ábrelo desde el CRM.</p>');
       if (req.method === 'POST') {

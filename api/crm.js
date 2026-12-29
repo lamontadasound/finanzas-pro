@@ -141468,32 +141468,100 @@ var fechaLarga = (f) => {
   const [y, m, d] = f.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
 };
-function respuestaPreparada(l, caso = casoDe(l)) {
-  const nombre = /^sin nombre/i.test(l.nombre.trim()) ? "" : l.nombre.trim().split(/\s+/)[0], quien = l.contacto?.trim();
-  const saludo = `Hola${nombre ? `, ${nombre}` : ""}. Soy ${quien ? `${quien}, de` : "del equipo de"} La Montada.`;
-  const donde = l.zona?.trim() ? ` en ${l.zona.trim()}` : "", cuando = l.fecha_evento ? ` para el ${fechaLarga(l.fecha_evento)}` : "";
+var nombrePila = (n) => {
+  const x = n.trim().split(/\s+/)[0];
+  return x === x.toLowerCase() || x.length > 2 && x === x.toUpperCase() ? x.charAt(0).toUpperCase() + x.slice(1).toLowerCase() : x;
+};
+function fechaLibre(fecha, eventos, hoy) {
+  if (!fecha || fecha < hoy || !eventos) return void 0;
+  return !eventos.some((e) => e.fecha.slice(0, 10) === fecha.slice(0, 10) && e.estado !== "cancelado" && e.estado !== "presupuesto");
+}
+function respuestaPreparada(l, caso = casoDe(l), libre) {
+  const nombre = /^sin nombre/i.test(l.nombre.trim()) ? "" : nombrePila(l.nombre), quien = l.contacto?.trim() || "Rodrigo";
   const intro = {
-    boda: `\xA1Enhorabuena por la boda! Gracias por pensar en nosotros${cuando}${donde}.`,
-    casino: `Gracias por escribirnos por el casino${cuando}${donde}.`,
-    instalacion: `Gracias por escribirnos por la instalaci\xF3n${donde}.`,
-    alquiler: `Gracias por escribirnos por el alquiler${cuando}${donde}.`,
-    evento: `Gracias por escribirnos por tu evento${cuando}${donde}.`
+    boda: "\xA1Enhorabuena por la boda! Gracias por pensar en nosotros.",
+    casino: "Gracias por pensar en nosotros para el casino.",
+    instalacion: "Gracias por pensar en nosotros para la instalaci\xF3n.",
+    alquiler: "Gracias por pensar en nosotros para el alquiler.",
+    evento: "Gracias por pensar en nosotros para tu evento."
   };
-  const falta = caso === "instalacion" ? "Para orientarte bien, \xBFnos cuentas c\xF3mo es el espacio y qu\xE9 necesitas?" : l.fecha_evento ? "Estamos mirando la disponibilidad de ese d\xEDa." : "\xBFQu\xE9 fecha ten\xE9is pensada? As\xED miramos la disponibilidad.";
-  return `${saludo}
+  const dia3 = l.fecha_evento ? `${fechaLarga(l.fecha_evento)}${l.zona?.trim() ? ` en ${l.zona.trim()}` : ""}` : "";
+  const fecha = caso === "instalacion" ? "\xBFNos cuentas c\xF3mo es el espacio y qu\xE9 necesitas?" : !dia3 ? "\xBFQu\xE9 fecha ten\xE9is pensada? As\xED miramos la disponibilidad." : libre ? `Para el ${dia3} tenemos disponibilidad.` : `Estamos mirando la disponibilidad para el ${dia3}.`;
+  return `\xA1Hola${nombre ? `, ${nombre}` : ""}! Soy ${quien}, de La Montada Sound, la empresa de producci\xF3n audiovisual y animaci\xF3n. Te escribo porque hemos recibido tu solicitud.
 
-${intro[caso]} ${falta}
+${intro[caso]} ${fecha}
 
-\xBFTe viene bien una llamada corta para contarnos lo que buscas y prepararte una propuesta? Dinos qu\xE9 d\xEDa y a qu\xE9 hora te va mejor.
-
-Un saludo,
-${quien ? `${quien} \xB7 ` : ""}La Montada`;
+\xBFTe viene bien una llamada corta para contarnos lo que buscas y prepararte una propuesta? Dinos qu\xE9 d\xEDa y a qu\xE9 hora te va mejor. \u{1F60A}`;
 }
 var telWhatsApp = (t) => {
   const n = t.replace(/\D/g, "").replace(/^00/, "");
   return /^[6-9]\d{8}$/.test(n) ? `34${n}` : n.length >= 10 ? n : "";
 };
 var enlaceWhatsApp = (t, texto) => `https://wa.me/${telWhatsApp(t)}?text=${encodeURIComponent(texto)}`;
+
+// src/config/resolveLinea.ts
+var REAL_MADRID_CONFIRMED_IDS = ["tavsmkotyqfms30yxr1", "gsdi12lqqoms30zk7x"];
+var resolveLinea = (item) => {
+  const canonical = { montada_sound: "montada_sound", dj: "dj", real_madrid: "real_madrid", montada_installations: "montada_installations", "La Montada Sound": "montada_sound", DJs: "dj", "Real Madrid": "real_madrid", "La Montada Installations": "montada_installations" };
+  if (item.lineaNegocio && canonical[item.lineaNegocio]) return canonical[item.lineaNegocio];
+  if (item.area === "montada") return "montada_sound";
+  if (item.id && REAL_MADRID_CONFIRMED_IDS.includes(item.id)) return "real_madrid";
+  if (item.lineaNegocio === "Real Madrid") return "real_madrid";
+  if (item.lineaNegocio === "La Montada Sound") return "montada_sound";
+  if (item.tipoEvento === "real_madrid" || item.tipoEvento === "Partido") return "real_madrid";
+  return "dj";
+};
+
+// src/lib/contabilidad.ts
+var lineaDeIngreso = (i) => resolveLinea({ id: i.id, area: i.area, tipoEvento: i.tipoEvento, lineaNegocio: i.lineaNegocio });
+
+// src/lib/dbMap.ts
+var mapIngreso = (r) => ({
+  id: r.id,
+  area: r.area,
+  concepto: r.concepto,
+  cliente: r.cliente,
+  empresa: r.empresa ?? false,
+  tipoEvento: r.tipo_evento,
+  eventoId: r.evento_id ?? void 0,
+  fechaEvento: r.fecha_evento,
+  fechaFactura: r.fecha_factura ?? void 0,
+  fechaCobroPrevista: r.fecha_cobro_prevista ?? void 0,
+  fechaPago: r.fecha_pago ?? void 0,
+  baseImponible: Number(r.base_imponible),
+  porcentajeIVA: Number(r.porcentaje_iva),
+  importeIVA: Number(r.importe_iva),
+  total: Number(r.total),
+  metodoPago: r.metodo_pago,
+  estadoPago: r.estado_pago,
+  pagosRecibidos: Number(r.pagos_recibidos),
+  facturaEmitida: r.factura_emitida,
+  numeroFactura: r.numero_factura ?? void 0,
+  notas: r.notas ?? void 0,
+  createdAt: r.created_at,
+  numeroReservas: r.numero_reservas ?? 1,
+  reserva2: Number(r.reserva_2 ?? 0),
+  fechaCobroReserva2: r.fecha_cobro_reserva_2 ?? void 0,
+  metodoPagoReserva2: r.metodo_pago_reserva_2 ?? void 0,
+  reserva2IncluyeIva: r.reserva_2_incluye_iva ?? void 0,
+  cuentaReserva: r.cuenta_reserva ?? void 0,
+  cuentaReserva2: r.cuenta_reserva_2 ?? void 0,
+  cuentaPago: r.cuenta_pago ?? void 0,
+  estadoCierre: r.estado_cierre === "cerrado" ? "cerrado" : "abierto",
+  cerradoEn: r.cerrado_en ?? void 0,
+  motivoSinFactura: r.motivo_sin_factura ?? void 0,
+  responsableSocioId: r.responsable_socio_id ?? void 0,
+  clienteId: r.cliente_id ?? void 0,
+  reserva: r.reserva == null ? void 0 : Number(r.reserva),
+  sinFactura: r.sin_factura ?? void 0,
+  lineaNegocio: r.linea_negocio ?? void 0,
+  tieneReserva: r.tiene_reserva ?? void 0,
+  reservaIncluyeIva: r.reserva_incluye_iva ?? void 0,
+  restanteIncluyeIva: r.restante_incluye_iva ?? void 0,
+  fechaCobroReserva: r.fecha_cobro_reserva ?? void 0,
+  metodoPagoReserva: r.metodo_pago_reserva ?? void 0,
+  djRelacionado: r.dj_relacionado ?? void 0
+});
 
 // server/crm/automatico.ts
 var RUTA_CRM2 = "/lineas/montada-sound/crm";
@@ -141615,8 +141683,14 @@ function horaDeSalida(escribio, ahora) {
   }
   return new Date(t);
 }
-function mensajeOK(l, secreto, ahoraMs) {
-  const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok2 = boton(secreto, l, "enviar", ahoraMs);
+async function diaLibre(db, l, hoy) {
+  if (!l.fecha_evento) return void 0;
+  const { data, error: error2 } = await db.from("ingresos").select("*").eq("fecha_evento", l.fecha_evento);
+  if (error2 || !data) return void 0;
+  return fechaLibre(l.fecha_evento, data.map(mapIngreso).filter((i) => lineaDeIngreso(i) === "montada_sound").map((i) => ({ fecha: i.fechaEvento ?? "", estado: i.estadoPago })), hoy);
+}
+function mensajeOK(l, secreto, ahoraMs, libre) {
+  const texto = respuestaPreparada(l, casoDe(l), libre), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok2 = boton(secreto, l, "enviar", ahoraMs);
   const como = l.email && wa ? "Elige t\xFA: por correo sale solo desde info@ (unos 15 minutos despu\xE9s de que escribiera, y siempre en horario); por WhatsApp se abre el chat con el mensaje escrito y le das a enviar." : l.email ? `No ha dejado tel\xE9fono. Si das el OK, sale solo por correo a ${esc(l.email)}, unos 15 minutos despu\xE9s de que escribiera y siempre en horario.` : wa ? "No ha dejado correo. Se abre WhatsApp con el mensaje escrito y le das a enviar." : "No ha dejado correo ni tel\xE9fono: cont\xE9stale por donde escribi\xF3.";
   const botones = [...l.email ? [{ titulo: "Enviar por correo", url: ok2 }] : [], ...wa ? [{ titulo: "Enviar por WhatsApp", url: `${ok2}&por=whatsapp` }] : [], ...!l.email && !wa ? [{ titulo: "Ya se lo he enviado", url: boton(secreto, l, "contactado", ahoraMs) }] : [], { titulo: "Abrir el lead", url: `${URL_APP}${abrirLead(l)}` }];
   return {
@@ -141637,7 +141711,7 @@ async function pedirPrimerMensaje(db, cfg, hoy, hora, secreto, ms) {
       if (r.error.code === "23505") continue;
       throw new Error(r.error.message);
     }
-    const a = await mandar(db, ["Julia"], mensajeOK(l, secreto, ms));
+    const a = await mandar(db, ["Julia"], mensajeOK(l, secreto, ms, await diaLibre(db, l, hoy)));
     if (!a.some((x) => x.correo || x.push)) {
       await db.from("crm_envios").delete().eq("clave", clave);
       continue;
@@ -142037,7 +142111,8 @@ async function handler(req, res) {
         if (!l || l.anonimizado_en || l.estado !== "pendiente" || l.primer_contacto || !l.email && !wa) return pagina(res, 200, "Nada que enviar", "<p>A este lead ya se le ha contactado o ya no est\xE1 pendiente.</p>");
         const b1 = (por, t2, claro) => `<button name="por" value="${por}" style="font:inherit;width:100%;background:${claro ? "#fff" : "#4b3836"};color:${claro ? "#4b3836" : "#fff"};border:1px solid #4b3836;padding:14px 22px;border-radius:999px;margin-top:10px">${t2}</button>`;
         const orden = q.get("por") === "whatsapp" ? ["whatsapp", "correo"] : ["correo", "whatsapp"], botones = orden.filter((x) => x === "correo" ? l.email : wa).map((x, i) => b1(x, x === "correo" ? "Enviar por correo" : "Enviar por WhatsApp", i > 0)).join("");
-        return pagina(res, 200, "Primer mensaje", `<p>Para ${esc3([l.nombre, l.email, l.telefono].filter(Boolean).join(" \xB7 "))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc3(respuestaPreparada(l))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ""}`);
+        const libre = await diaLibre(db, l, enMadrid(/* @__PURE__ */ new Date()).fecha);
+        return pagina(res, 200, "Primer mensaje", `${libre === false ? "<p><b>Ojo: ese d\xEDa ya hay un evento.</b> Mira si pod\xE9is antes de contestar.</p>" : ""}<p>Para ${esc3([l.nombre, l.email, l.telefono].filter(Boolean).join(" \xB7 "))}. Puedes cambiarlo antes de enviar.</p><form method="post"><textarea name="texto" maxlength="5000" rows="14" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:12px;border:1px solid #ccc">${esc3(respuestaPreparada(l, casoDe(l), libre))}</textarea>${botones}</form>${wa ? '<p style="font-size:13px;color:#6e6e73">WhatsApp se abre con el mensaje escrito: solo tienes que darle a enviar.</p>' : ""}`);
       }
       if (!a || !ACCIONES[a.a]) return req.method === "POST" ? json(res, 400, { ok: false, texto: "El enlace ha caducado." }) : pagina(res, 400, "Enlace caducado", "<p>\xC1brelo desde el CRM.</p>");
       if (req.method === "POST") {

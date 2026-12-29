@@ -8,7 +8,9 @@ import { cerrar, diasSinEscribir, nombreLead, sumarDias } from '../../src/lib/cr
 import type { Lead } from '../../src/lib/soundLeads';
 import { claves, destinatarios, enviarCorreo, enviarPush, ok, URL_APP } from './envios';
 import { firmarAccion, procesar, type Aviso, type Config, type FilaCorreo, type Repo } from './entrada';
-import { enlaceWhatsApp, respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
+import { casoDe, enlaceWhatsApp, fechaLibre, respuestaPreparada, telWhatsApp } from '../../src/lib/crmRespuestas';
+import { lineaDeIngreso } from '../../src/lib/contabilidad';
+import { mapIngreso } from '../../src/lib/dbMap';
 import { conBuzon, hayBuzon, leerNuevos, carpetaClientes, ENTRADA, FALLO_CLAVE, type Marca } from './carpeta';
 import { hayIA, lectorClaude, type LeerConIA } from './ia';
 
@@ -136,8 +138,15 @@ export function horaDeSalida(escribio: string | null | undefined, ahora: Date): 
   for (let i = 0; i < 600; i++) { const m = enMadrid(new Date(t)); if (enHorario(m.fecha, m.hora)) break; t = (Math.floor(t / 300_000) + 1) * 300_000; }
   return new Date(t);
 }
-export function mensajeOK(l: Lead, secreto: string, ahoraMs: number): Mensaje {
-  const texto = respuestaPreparada(l), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);
+/** ¿Tiene La Montada libre el día que pide? Si no se puede mirar, no se afirma nada. */
+export async function diaLibre(db: SupabaseClient, l: Pick<Lead, 'fecha_evento'>, hoy: string): Promise<boolean | undefined> {
+  if (!l.fecha_evento) return undefined;
+  const { data, error } = await db.from('ingresos').select('*').eq('fecha_evento', l.fecha_evento);
+  if (error || !data) return undefined;
+  return fechaLibre(l.fecha_evento, data.map(mapIngreso).filter((i) => lineaDeIngreso(i) === 'montada_sound').map((i) => ({ fecha: i.fechaEvento ?? '', estado: i.estadoPago })), hoy);
+}
+export function mensajeOK(l: Lead, secreto: string, ahoraMs: number, libre?: boolean): Mensaje {
+  const texto = respuestaPreparada(l, casoDe(l), libre), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);
   const como = l.email && wa ? 'Elige tú: por correo sale solo desde info@ (unos 15 minutos después de que escribiera, y siempre en horario); por WhatsApp se abre el chat con el mensaje escrito y le das a enviar.' : l.email ? `No ha dejado teléfono. Si das el OK, sale solo por correo a ${esc(l.email)}, unos 15 minutos después de que escribiera y siempre en horario.` : wa ? 'No ha dejado correo. Se abre WhatsApp con el mensaje escrito y le das a enviar.' : 'No ha dejado correo ni teléfono: contéstale por donde escribió.';
   const botones = [...(l.email ? [{ titulo: 'Enviar por correo', url: ok }] : []), ...(wa ? [{ titulo: 'Enviar por WhatsApp', url: `${ok}&por=whatsapp` }] : []), ...(!l.email && !wa ? [{ titulo: 'Ya se lo he enviado', url: boton(secreto, l, 'contactado', ahoraMs) }] : []), { titulo: 'Abrir el lead', url: `${URL_APP}${abrirLead(l)}` }];
   return { titulo: `Nuevo lead: ${n}`, cuerpo: 'Tienes el primer mensaje escrito. Dale a OK para enviarlo.', url: abrirLead(l), ...((l.email || wa) && { acciones: [{ accion: 'abrir', titulo: 'Ver y enviar', url: ok }] }),
@@ -150,7 +159,7 @@ async function pedirPrimerMensaje(db: SupabaseClient, cfg: ConfigCompleta, hoy: 
   for (const l of ls) {
     const clave = `pregunta:${l.id}`, r = await db.from('crm_envios').insert({ clave });
     if (r.error) { if (r.error.code === '23505') continue; throw new Error(r.error.message); }
-    const a = await mandar(db, ['Julia'], mensajeOK(l, secreto, ms));
+    const a = await mandar(db, ['Julia'], mensajeOK(l, secreto, ms, await diaLibre(db, l, hoy)));
     // Si no ha salido por ningún lado, se intenta en la siguiente pasada.
     if (!a.some((x) => x.correo || x.push)) { await db.from('crm_envios').delete().eq('clave', clave); continue; }
     n++;
