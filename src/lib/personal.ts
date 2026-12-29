@@ -1,22 +1,25 @@
 // Finanzas personales: dónde está el dinero, en qué se va y qué conviene mirar.
 // Cada usuario ve solo lo suyo (lo garantiza la base de datos).
 export const TIPOS_CUENTA = {
-  banco: 'Banco', papel: 'Papel', ahorro: 'Ahorro', inversion: 'Inversión', bien: 'Casa, coche u otro bien', deuda: 'Deuda o préstamo',
+  banco: 'Banco', papel: 'Papel', ahorro: 'Ahorro', inversion: 'Inversión', bien: 'Casa, coche u otro bien', deuda: 'Deuda o préstamo', tarjeta: 'Tarjeta que se cobra una vez al mes',
 } as const;
 export type TipoCuenta = keyof typeof TIPOS_CUENTA;
-export const COLOR_TIPO: Record<TipoCuenta, string> = { banco: '#2f6fd0', papel: '#1f9d55', ahorro: '#d99a00', inversion: '#7a4fd0', bien: '#0f8b8d', deuda: '#e0483d' };
+export const COLOR_TIPO: Record<TipoCuenta, string> = { banco: '#2f6fd0', papel: '#1f9d55', ahorro: '#d99a00', inversion: '#7a4fd0', bien: '#0f8b8d', deuda: '#e0483d', tarjeta: '#46474d' };
+/** Lo que se debe: suma al gastar y baja al pagar. */
+export const esDeuda = (t: TipoCuenta) => t === 'deuda' || t === 'tarjeta';
 export const CATEGORIAS_GASTO = ['Casa', 'Comida', 'Restaurantes', 'Transporte', 'Coche', 'Salud', 'Ropa', 'Ocio', 'Viajes', 'Suscripciones', 'Familia', 'Impuestos', 'Otros'];
+export const CATEGORIAS_EMPRESA = ['Equipo', 'Programas', 'Publicidad', 'Gestoría', 'Dietas', 'Transporte', 'Coche', 'Viajes', 'Suscripciones', 'Restaurantes', 'Impuestos', 'Otros'];
 export const CATEGORIAS_INGRESO = ['La Montada', 'DJ', 'Real Madrid', 'Nómina', 'Otros'];
 
 export type Ambito = 'personal' | 'empresa';
-export interface CuentaPersonal { id: string; nombre: string; tipo: TipoCuenta; /** En una deuda, lo que se debe (positivo). */ saldo: number; saldoFecha: string; saldoEn: string; ambito?: Ambito; /** Inversión: lo que has metido. */ aportado?: number; /** Euros al día que da hoy. */ rendimientoDia?: number; participaciones?: number }
+export interface CuentaPersonal { id: string; nombre: string; tipo: TipoCuenta; /** En una deuda, lo que se debe (positivo). */ saldo: number; saldoFecha: string; saldoEn: string; ambito?: Ambito; /** Inversión: lo que has metido. */ aportado?: number; /** Euros al día que da hoy. */ rendimientoDia?: number; participaciones?: number; /** Tarjeta: días del mes entre los que suelen cobrarla y de qué cuenta. */ cargoDesde?: number; cargoHasta?: number; cargoCuentaId?: string }
 export type TipoMovP = 'gasto' | 'ingreso' | 'traspaso';
-export interface MovPersonal { id: string; cuentaId: string; destinoId?: string; fecha: string; tipo: TipoMovP; importe: number; categoria: string; concepto: string; fijo: boolean; creadoEn: string }
+export interface MovPersonal { id: string; cuentaId: string; destinoId?: string; fecha: string; tipo: TipoMovP; importe: number; categoria: string; concepto: string; fijo: boolean; /** Marcado como «me lo podía haber ahorrado». */ evitable?: boolean; creadoEn: string }
 
 type Raw = Record<string, unknown>;
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? undefined : Number(v));
-export const mapCuentaP = (r: Raw): CuentaPersonal => ({ id: String(r.id), nombre: String(r.nombre), tipo: r.tipo as TipoCuenta, saldo: Number(r.saldo) || 0, saldoFecha: String(r.saldo_fecha), saldoEn: String(r.saldo_en), ambito: r.ambito === 'empresa' ? 'empresa' : 'personal', aportado: num(r.aportado), rendimientoDia: num(r.rendimiento_dia), participaciones: num(r.participaciones) });
-export const mapMovP = (r: Raw): MovPersonal => ({ id: String(r.id), cuentaId: String(r.cuenta_id), destinoId: r.destino_id ? String(r.destino_id) : undefined, fecha: String(r.fecha), tipo: r.tipo as TipoMovP, importe: Number(r.importe) || 0, categoria: String(r.categoria ?? ''), concepto: String(r.concepto ?? ''), fijo: !!r.fijo, creadoEn: String(r.created_at) });
+export const mapCuentaP = (r: Raw): CuentaPersonal => ({ id: String(r.id), nombre: String(r.nombre), tipo: r.tipo as TipoCuenta, saldo: Number(r.saldo) || 0, saldoFecha: String(r.saldo_fecha), saldoEn: String(r.saldo_en), ambito: r.ambito === 'empresa' ? 'empresa' : 'personal', aportado: num(r.aportado), rendimientoDia: num(r.rendimiento_dia), participaciones: num(r.participaciones), cargoDesde: num(r.cargo_desde), cargoHasta: num(r.cargo_hasta), cargoCuentaId: r.cargo_cuenta_id ? String(r.cargo_cuenta_id) : undefined });
+export const mapMovP = (r: Raw): MovPersonal => ({ id: String(r.id), cuentaId: String(r.cuenta_id), destinoId: r.destino_id ? String(r.destino_id) : undefined, fecha: String(r.fecha), tipo: r.tipo as TipoMovP, importe: Number(r.importe) || 0, categoria: String(r.categoria ?? ''), concepto: String(r.concepto ?? ''), fijo: !!r.fijo, evitable: !!r.evitable, creadoEn: String(r.created_at) });
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
 const suma = <T,>(xs: T[], f: (x: T) => number) => r2(xs.reduce((a, x) => a + f(x), 0));
@@ -26,7 +29,7 @@ const suma = <T,>(xs: T[], f: (x: T) => number) => r2(xs.reduce((a, x) => a + f(
  * apuntó después de escribir el saldo. Lo que tiene fecha futura no cuenta hasta que llega.
  */
 export function saldoDe(c: CuentaPersonal, movs: MovPersonal[], hoy: string): number {
-  const signo = c.tipo === 'deuda' ? -1 : 1;
+  const signo = esDeuda(c.tipo) ? -1 : 1;
   let s = c.saldo;
   for (const m of movs) {
     if (m.fecha > hoy || m.fecha < c.saldoFecha || (m.fecha === c.saldoFecha && Date.parse(m.creadoEn) <= Date.parse(c.saldoEn))) continue;
@@ -46,7 +49,7 @@ export function ganancia(c: CuentaPersonal, saldo: number): { euros: number; pct
 export function patrimonio(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: string) {
   const filas = cuentas.map((c) => ({ cuenta: c, saldo: saldoDe(c, movs, hoy) })).sort((a, b) => Object.keys(TIPOS_CUENTA).indexOf(a.cuenta.tipo) - Object.keys(TIPOS_CUENTA).indexOf(b.cuenta.tipo) || b.saldo - a.saldo);
   const de = (...t: TipoCuenta[]) => suma(filas.filter((f) => t.includes(f.cuenta.tipo)), (f) => f.saldo);
-  const tengo = de('banco', 'papel', 'ahorro', 'inversion', 'bien'), debo = de('deuda');
+  const tengo = de('banco', 'papel', 'ahorro', 'inversion', 'bien'), debo = de('deuda', 'tarjeta');
   return { filas, tengo, debo, neto: r2(tengo - debo), disponible: de('banco', 'papel', 'ahorro') };
 }
 
@@ -74,7 +77,7 @@ export function consejos(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: st
   if (!cuentas.length) return [{ tono: 'info', titulo: 'Empieza por tus cuentas', texto: 'Apunta dónde tienes el dinero: bancos, papel, ahorro, inversiones y lo que debas.' }];
   const out: Consejo[] = [], mes = hoy.slice(0, 7), p = patrimonio(cuentas, movs, hoy);
   const previos = [1, 2, 3].map((n) => resumenMes(movs, mesAnterior(mes, n))).filter((r) => r.gastado > 0);
-  const negativas = p.filas.filter((f) => f.cuenta.tipo !== 'deuda' && f.saldo < 0);
+  const negativas = p.filas.filter((f) => !esDeuda(f.cuenta.tipo) && f.saldo < 0);
   if (negativas.length) out.push({ tono: 'ojo', titulo: 'Hay cuentas en negativo', texto: `${negativas.map((f) => f.cuenta.nombre).join(', ')}: falta apuntar un ingreso o corregir el saldo.` });
   if (!previos.length) {
     out.push({ tono: 'info', titulo: 'Faltan datos para compararte', texto: 'Apunta tus gastos un mes completo y te diré cuánto colchón tienes y en qué gastas de más.' });
@@ -95,7 +98,8 @@ export function consejos(cuentas: CuentaPersonal[], movs: MovPersonal[], hoy: st
   if (subida) out.push({ tono: 'ojo', titulo: `Este mes gastas más en ${subida.nombre}`, texto: `Llevas ${eur(subida.importe)} y lo normal son ${eur(subida.antes)}.` });
   const fijos = suma(previos, (r) => r.fijos) / n;
   if (fijos > 0) out.push({ tono: ingreso > 0 && fijos > ingreso / 2 ? 'ojo' : 'info', titulo: 'Gastos fijos', texto: `Son ${eur(fijos)} al mes, ${eur(fijos * 12)} al año. Repasa los que ya no uses.` });
-  if (p.debo > 0) out.push({ tono: 'info', titulo: 'Deudas', texto: `Debes ${eur(p.debo)}.${meses >= MESES_COLCHON ? ' Con el colchón cubierto, mira si te sale a cuenta adelantar la que tenga más interés.' : ' Primero completa el colchón y sigue pagando las cuotas.'}` });
+  const deuda = suma(p.filas.filter((f) => f.cuenta.tipo === 'deuda'), (f) => f.saldo);
+  if (deuda > 0) out.push({ tono: 'info', titulo: 'Deudas', texto: `Debes ${eur(deuda)}.${meses >= MESES_COLCHON ? ' Con el colchón cubierto, mira si te sale a cuenta adelantar la que tenga más interés.' : ' Primero completa el colchón y sigue pagando las cuotas.'}` });
   return out;
 }
 
