@@ -582,7 +582,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               setSinFicha(e.target.value === 'sin'); setErrorFicha('');
               setForm((f) => ({ ...f, clienteId: ficha?.id, ...(ficha && (!f.cliente?.trim() || f.cliente === anterior?.nombre) && { cliente: ficha.nombre }) }));
             }}>
-              <option value="">{editing ? 'Sin enlazar' : 'Cliente nuevo: crear su ficha al guardar'}</option>
+              <option value="">{editing ? 'Sin enlazar' : 'Nuevo (se crea su ficha)'}</option>
               {!editing && <option value="sin">Sin ficha</option>}
               {fichas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
             </select>
