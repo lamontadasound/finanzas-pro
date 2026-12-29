@@ -1,4 +1,3 @@
-import { DotMoney } from '../../components/kit/DotMoney';
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader, YearStepper, Widget, Metric, Money, Dot } from '../../components/kit';
@@ -171,7 +170,7 @@ export function MontadaPanel() {
 
         <GlowCard className="d-6" delay={0.1}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}{sub !== 'todas' && ` · ${labelSublinea(sub)}`}</p>
-          <p className="hero-value mt-4"><DotMoney value={a.sinIva} /></p>
+          <p className="hero-value mt-4"><Money value={a.sinIva} /></p>
           <p className="mt-2 text-[14px] opacity-70"><Money value={a.conIva} /> con IVA</p>
           <div className="mt-auto pt-6 flex flex-wrap gap-x-8 gap-y-3 text-[13px]">
             <span><span className="opacity-60 block">Beneficio {year}</span><b className="num text-[19px]"><Money value={a.beneficio} /></b></span>

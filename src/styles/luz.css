@@ -1,7 +1,7 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    Sistema "Luz" — diciembre 2026. Se carga el último y solo cambia el aspecto.
-   Lienzo gris claro, tarjetas casi blancas, manchas de color vivas por espacio,
-   cifras de puntos, reglas de rayitas y un único acento lima.
+   Lienzo gris claro, tarjetas casi blancas, un color suave por espacio,
+   cifras finas, reglas de rayitas y un único acento lima.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
   --bg: #e7e8ea;
@@ -13,14 +13,16 @@
   --lima: #d7f24b;
   --r-widget: 28px;
   --font-num: var(--font-display);
-  --m1: #ff8a3c; --m2: #ffc56e; --m3: #a8c8ff;
+  --m1: #ff9a52;
 }
-.app[data-space='personal'] { --m1: #ff5f8f; --m2: #ffab8a; --m3: #cbb8ff; }
-.app[data-space='montada'] { --m1: #ffc21f; --m2: #ff9347; --m3: #a9dc7c; }
-.app[data-space='dj'] { --m1: #ff4d7a; --m2: #ff9a5c; --m3: #ffc4dc; }
-.app[data-space='rm'] { --m1: #4d94ff; --m2: #79dcec; --m3: #c3d4ff; }
-.app[data-space='conta'] { --m1: #4fc65a; --m2: #cdec52; --m3: #ffb45e; }
-.app[data-space='admin'] { --m1: #a9b0bd; --m2: #d5dae2; --m3: #c5d3e8; }
+/* Un solo color por espacio: los otros dos tonos son el mismo, más claro */
+:root, .app { --m2: color-mix(in srgb, var(--m1) 48%, #fff); --m3: color-mix(in srgb, var(--m1) 24%, #fff); }
+.app[data-space='personal'] { --m1: #a184ff; }
+.app[data-space='montada'] { --m1: #ffc21f; }
+.app[data-space='dj'] { --m1: #ff4d7a; }
+.app[data-space='rm'] { --m1: #4d94ff; }
+.app[data-space='conta'] { --m1: #4fc65a; }
+.app[data-space='admin'] { --m1: #a9b0bd; }
 
 /* ── Marco ───────────────────────────────────────────────────────────────── */
 html, body, .app { background: var(--bg) !important; }
@@ -97,12 +99,8 @@ html, body, .app { background: var(--bg) !important; }
 
 /* ── Cifras ──────────────────────────────────────────────────────────────── */
 .num { font-family: var(--font-display); }
-.hero-value { font-weight: 400; }
+.hero-value { font-weight: 400; font-size: clamp(38px, 5vw, 60px); letter-spacing: -0.05em; line-height: 1; }
 .metric-value { font-weight: 400; font-size: clamp(27px, 3vw, 36px); letter-spacing: -0.045em; }
-.dotnum { display: block; }
-.dotnum svg { display: block; height: clamp(34px, 4.6vw, 54px); max-width: 100%; overflow: visible; }
-.dotnum circle { fill: currentColor; transform-box: fill-box; transform-origin: center; animation: punto .5s var(--spring) both; }
-@keyframes punto { from { opacity: 0; transform: scale(0); } }
 
 /* ── Gráficos ────────────────────────────────────────────────────────────── */
 .sbar { border-radius: 0; }
@@ -147,7 +145,7 @@ html, body, .app { background: var(--bg) !important; }
   .sbar[data-current='true'] { border-radius: 7px; }
   .sbar-cob, .sbar-pend { background-size: 6px 6px; }
 }
-@media (prefers-reduced-motion: reduce) { .mesh > i, .dotnum circle { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .mesh > i { animation: none !important; } }
 
 /* ── Entrada y código ────────────────────────────────────────────────────── */
 .acceso { background: var(--bg); overflow-x: hidden; }

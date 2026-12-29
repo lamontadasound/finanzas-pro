@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import type { LineaFinanceResult } from '../../hooks/useLineaFinance';
 import type { Gasto, GastoEvento, Ingreso } from '../../types';
-import { DotMoney } from '../kit/DotMoney';
 import { PageHeader, YearStepper, Widget, Metric, Money, Dot } from '../kit';
 import { GlowCard, DotMatrix, StripedBars, TickGauge } from '../kit/dash';
 import { dashListas } from '../kit/dashData';
@@ -28,7 +27,7 @@ export function LineaResumenView({
         </Widget>
         <GlowCard className="d-6" delay={0.05}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}</p>
-          <p className="hero-value mt-4"><DotMoney value={m.ingresosOperativos} /></p>
+          <p className="hero-value mt-4"><Money value={m.ingresosOperativos} /></p>
           <p className="mt-2 text-[14px] opacity-70"><Money value={m.facturacionConIva} /> con IVA</p>
           <div className="mt-auto pt-6 flex gap-8 text-[13px]">
             <span><span className="opacity-60 block">Beneficio operativo</span><b className="num text-[19px]"><Money value={m.beneficioOperativo} /></b></span>
