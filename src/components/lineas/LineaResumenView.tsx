@@ -25,7 +25,7 @@ export function LineaResumenView({
           <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2 mb-4"><Money value={m.gastosOperativos} /></p>
           {categorias.length ? <DotMatrix rows={categorias} /> : <p className="text-ink-3 text-[14px]">Sin gastos en {year}.</p>}
         </Widget>
-        <GlowCard className="d-6" delay={0.05}>
+        <GlowCard className="d-6" delay={0.05} serie={months.map((x) => x.cobrado + x.pendiente)}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}</p>
           <p className="hero-value mt-4"><Money value={m.ingresosOperativos} /></p>
           <p className="mt-2 text-[14px] opacity-70"><Money value={m.facturacionConIva} /> con IVA</p>
@@ -37,7 +37,7 @@ export function LineaResumenView({
         <Widget className="d-9" title="Ingresos por mes" delay={0.08} action={
           <span className="flex gap-3 text-[12.5px] text-ink-2">
             <span className="flex items-center gap-1.5"><Dot color="#16171c" />Cobrado</span>
-            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--m1) 78%, #6b6b70)" />Por cobrar</span>
+            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--tint-b) 55%, #fff)" />Por cobrar</span>
           </span>
         }><StripedBars year={year} data={months} /></Widget>
         <Widget className="d-3 flex flex-col" title="Cobrado" delay={0.11}>

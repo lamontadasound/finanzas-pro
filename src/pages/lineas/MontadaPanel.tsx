@@ -168,7 +168,7 @@ export function MontadaPanel() {
           <p>{ahora.nCartera} eventos vendidos, sin IVA</p>
         </Tarjeta>
 
-        <GlowCard className="d-6" delay={0.1}>
+        <GlowCard className="d-6" delay={0.1} serie={a.meses.map((x) => x.cobrado + x.pendiente)}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}{sub !== 'todas' && ` · ${labelSublinea(sub)}`}</p>
           <p className="hero-value mt-4"><Money value={a.sinIva} /></p>
           <p className="mt-2 text-[14px] opacity-70"><Money value={a.conIva} /> con IVA</p>
@@ -186,7 +186,7 @@ export function MontadaPanel() {
         <Widget className="d-9" title="Ingresos por mes" delay={0.14} action={
           <span className="flex gap-3 text-[12.5px] text-ink-2">
             <span className="flex items-center gap-1.5"><Dot color="#16171c" />Cobrado</span>
-            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--m1) 78%, #6b6b70)" />Por cobrar</span>
+            <span className="flex items-center gap-1.5"><Dot color="color-mix(in srgb, var(--tint-b) 55%, #fff)" />Por cobrar</span>
           </span>
         }><StripedBars year={year} data={a.meses} /></Widget>
         <Widget className="d-3 flex flex-col" title={`Cobrado · ${year}`} delay={0.16}>

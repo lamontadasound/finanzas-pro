@@ -1,7 +1,7 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    Sistema "Luz" — diciembre 2026. Se carga el último y solo cambia el aspecto.
-   Lienzo gris claro, tarjetas casi blancas, un color suave por espacio,
-   cifras finas, reglas de rayitas y un único acento lima.
+   Mezcla con el estilo anterior: marco blanco, panel gris, protagonista negra con
+   luz del color del espacio, barras rayadas, cifras finas y acento lima.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
   --bg: #e7e8ea;
@@ -24,63 +24,47 @@
 .app[data-space='conta'] { --m1: #4fc65a; }
 .app[data-space='admin'] { --m1: #a9b0bd; }
 
-/* ── Marco ───────────────────────────────────────────────────────────────── */
-html, body, .app { background: var(--bg) !important; }
-.topbar { background: color-mix(in srgb, var(--bg) 78%, transparent); }
-.app-main { background: none !important; border-radius: 0 !important; }
-.page-title { font-size: clamp(30px, 4.4vw, 46px); font-weight: 400; letter-spacing: -0.045em; line-height: 1; }
-.side-hello { font-weight: 400; font-size: 30px; letter-spacing: -0.045em; }
-.widget-title { font-weight: 500; letter-spacing: -0.025em; }
-
-.seg { background: var(--widget); }
-.seg:hover { background: #fff; }
-.seg[aria-current='page'] { color: #fff !important; }
-.segbar .seg-pill { background: var(--ink) !important; box-shadow: none !important; }
-.round-btn, .stepper { background: var(--widget); box-shadow: none; }
-.round-btn:hover { background: #fff; }
-.round-badge { background: var(--lima); color: var(--ink); box-shadow: 0 0 0 2px var(--bg); }
-.side-pill { background: var(--ink); }
+/* ── Marco: blanco por fuera, panel gris por dentro ─────────────────────── */
+.page-title { font-size: clamp(28px, 3.8vw, 40px); font-weight: 500; letter-spacing: -0.04em; line-height: 1.05; }
+.side-hello { font-weight: 500; font-size: 28px; letter-spacing: -0.04em; }
+.widget-title { letter-spacing: -0.02em; }
+.round-badge { background: var(--lima); color: var(--ink); }
 .side-item svg { transition: transform .35s var(--spring); }
 @media (hover: hover) { .side-item:hover svg { transform: scale(1.14) rotate(-5deg); } }
+@media (min-width: 720px) { .app-main { border-radius: 32px 32px 0 0; } }
 
 /* ── Tarjetas ────────────────────────────────────────────────────────────── */
 .widget, .finance-card, .finance-content-card, .premium-panel, .line-card {
   border-radius: var(--r-widget) !important; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .75) !important;
 }
 .line-card { background: var(--widget); }
-.glow-card { border-radius: 32px; padding: 26px; min-height: 250px; background: color-mix(in srgb, var(--m2) 34%, #f2f2f3); color: var(--ink); box-shadow: none; isolation: isolate; }
+.widget, .line-card { background: #fff; }
 
+/* Protagonista: negra, con una luz del color del espacio que se mueve */
+.glow-card .opacity-60, .glow-card .opacity-70 { opacity: .82; }
+.glow-card { border-radius: 30px; padding: 26px; min-height: 260px; isolation: isolate; background: #0d0e12; color: #fff; }
 .mesh { position: absolute; inset: -20%; z-index: 0; pointer-events: none; }
-.mesh > i { position: absolute; border-radius: 50%; filter: blur(38px); will-change: transform; }
-.mesh > i:nth-child(1) { width: 58%; aspect-ratio: 1; right: 6%; top: 4%; background: var(--m1); opacity: .92; animation: mesh-a 13s ease-in-out infinite alternate; }
-.mesh > i:nth-child(2) { width: 52%; aspect-ratio: 1; left: 18%; bottom: -6%; background: var(--m2); opacity: .9; animation: mesh-b 17s ease-in-out infinite alternate; }
-.mesh > i:nth-child(3) { width: 44%; aspect-ratio: 1; left: 2%; top: 2%; background: var(--m3); opacity: .8; animation: mesh-c 15s ease-in-out infinite alternate; }
-@keyframes mesh-a { to { transform: translate(-26%, 20%) scale(1.14); } }
-@keyframes mesh-b { to { transform: translate(24%, -16%) scale(.88); } }
-@keyframes mesh-c { to { transform: translate(18%, 26%) scale(1.2); } }
-
-/* Protagonistas de las páginas interiores: la misma luz, en estático */
-.hero-card, .bento > .metric:first-child, .grid > .finance-stat-widget:first-child, .side-promo {
-  color: var(--ink) !important; box-shadow: none !important;
-  background:
-    radial-gradient(70% 110% at 88% 8%, var(--m1), transparent 72%),
-    radial-gradient(80% 120% at 40% 112%, var(--m2), transparent 74%),
-    color-mix(in srgb, var(--m3) 55%, #f4f4f5) !important;
+.mesh > i { position: absolute; border-radius: 50%; filter: blur(46px); will-change: transform; background: var(--m1); }
+.mesh > i:nth-child(1) { width: 46%; aspect-ratio: 1; right: 4%; top: -14%; opacity: .58; animation: mesh-a 9s ease-in-out infinite alternate; }
+.mesh > i:nth-child(2) { width: 34%; aspect-ratio: 1; right: 34%; bottom: -14%; opacity: .2; animation: mesh-b 12s ease-in-out infinite alternate; }
+.mesh > i:nth-child(3) { display: none; }
+@keyframes mesh-a { to { transform: translate(-22%, 18%) scale(1.16); } }
+@keyframes mesh-b { to { transform: translate(38%, -14%) scale(1.25); } }
+.glow-curva {
+  position: absolute; right: 0; bottom: 0; width: 52%; height: 52%; overflow: visible; pointer-events: none; opacity: .9;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 45%); mask-image: linear-gradient(90deg, transparent, #000 45%);
 }
-.hero-card::before, .bento > .metric:first-child::before { display: none; }
-.hero-card .text-white, .grid > .finance-stat-widget:first-child p { color: var(--ink) !important; }
-.bento > .metric:first-child .metric-value { color: var(--ink); }
-.bento > .metric:first-child .metric-label, .bento > .metric:first-child .metric-foot { color: rgb(23 24 27 / .78); }
+
+/* Las demás protagonistas: la misma luz sobre negro */
+.hero-card::before, .bento > .metric:first-child::before {
+  background: radial-gradient(closest-side, var(--m1), transparent); animation: halo 7s ease-in-out infinite alternate;
+}
 .side-promo { border-radius: 24px; }
-.side-promo-go { background: rgb(255 255 255 / .55); transition: transform .3s var(--spring); }
+.side-promo-go { transition: transform .3s var(--spring); }
 .side-promo:hover .side-promo-go { transform: translate(2px, -2px); }
-
-.tile[data-current='true'] {
-  color: var(--ink); box-shadow: none !important;
-  background: radial-gradient(90% 120% at 95% 0%, var(--m1), transparent 70%), color-mix(in srgb, var(--m2) 45%, #f6f6f7) !important;
-}
-.tile[data-current='true'] .text-ink-3 { color: rgb(23 24 27 / .78); }
-.tile[data-current='true'] .now-dot, .now-dot { background: var(--lima); box-shadow: 0 0 0 4px rgb(23 24 27 / .85); }
+.tile[data-current='true'] { background: radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--m1) 60%, transparent), transparent 70%), #0d0e12 !important; }
+.now-dot { animation: latido 2s ease-out infinite; }
+@keyframes latido { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--m1) 70%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
 
 /* Líneas de negocio: la mancha crece al acercarse */
 .line-card { overflow: hidden; isolation: isolate; }
@@ -94,8 +78,11 @@ html, body, .app { background: var(--bg) !important; }
   .line-card:hover .line-card-go { transform: translate(3px, -3px); }
 }
 .dash > .d-color {
-  background: radial-gradient(85% 120% at 100% 100%, color-mix(in srgb, var(--c) 62%, transparent), transparent 72%), var(--widget) !important;
+  background: radial-gradient(var(--resp) calc(var(--resp) * 1.4) at 100% 100%, color-mix(in srgb, var(--c) 36%, transparent), transparent 76%), color-mix(in srgb, var(--c) 7%, #fff) !important;
+  animation: respira 6s ease-in-out infinite alternate;
 }
+@property --resp { syntax: '<percentage>'; inherits: false; initial-value: 78%; }
+@keyframes respira { to { --resp: 118%; } }
 
 /* ── Cifras ──────────────────────────────────────────────────────────────── */
 .num { font-family: var(--font-display); }
@@ -103,19 +90,18 @@ html, body, .app { background: var(--bg) !important; }
 .metric-value { font-weight: 400; font-size: clamp(27px, 3vw, 36px); letter-spacing: -0.045em; }
 
 /* ── Gráficos ────────────────────────────────────────────────────────────── */
-.sbar { border-radius: 0; }
-.sbar-cob { background: radial-gradient(circle, var(--ink) 2.3px, transparent 2.9px) 0 0 / 9px 9px round; }
-.sbar-pend { background: radial-gradient(circle, color-mix(in srgb, var(--m1) 78%, #6b6b70) 2.3px, transparent 2.9px) 0 0 / 9px 9px round; }
-.sbar[data-current='true'] { border-radius: 14px; background: linear-gradient(180deg, var(--m1), var(--m2)); }
-.sbar[data-current='true'] .sbar-cob { background: none; }
-.sbar[data-current='true'] .sbar-pend { background: rgb(255 255 255 / .5); }
+/* Barras rayadas; en el mes elegido las rayas corren */
+.sbar[data-current='true'] .sbar-cob { background: repeating-linear-gradient(90deg, rgb(255 255 255 / .22) 0 2px, transparent 2px 8px) 0 0 / 200% 100%, var(--m1); animation: rayas 14s linear infinite; }
+@keyframes rayas { to { background-position: 160px 0, 0 0; } }
+.sbar { transition: filter .2s ease; }
+@media (hover: hover) { .sbar-col:hover .sbar { filter: brightness(1.12); } }
 .sbar-tag { background: var(--lima); color: var(--ink); box-shadow: none; }
 .chart-tip { border-radius: 16px; }
 .dot { background: rgb(23 24 27 / .08); }
 .dot[data-level='1'] { background: color-mix(in srgb, var(--m2) 60%, #fff); }
 .dot[data-level='2'] { background: var(--m1); }
 .dot[data-level='3'] { background: var(--ink); }
-.gauge line { stroke-width: 2.6px; }
+.gauge line { stroke-width: 3.6px; }
 
 .ruler { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); height: 54px; }
 .ruler button {
@@ -132,7 +118,7 @@ html, body, .app { background: var(--bg) !important; }
 /* ── Controles ───────────────────────────────────────────────────────────── */
 .btn-primary, .finance-page button.bg-gold-500, .finance-page a.bg-gold-500 { background: var(--ink) !important; color: #fff !important; box-shadow: none !important; }
 .btn-primary:hover:not(:disabled) { background: #000 !important; filter: none; }
-.btn-secondary { background: var(--widget); }
+.btn { transition: transform .2s var(--spring), background-color .15s ease; }
 .segmented { background: rgb(23 24 27 / .07); }
 .chip[aria-checked='true'] { background: var(--ink); color: #fff; }
 .input-form { border-radius: 16px !important; }
@@ -141,33 +127,35 @@ html, body, .app { background: var(--bg) !important; }
 .date-glyph > span { background: var(--ink); color: #fff; }
 
 @media (max-width: 560px) {
-  .glow-card { padding: 20px; min-height: 220px; border-radius: 28px; }
-  .sbar[data-current='true'] { border-radius: 7px; }
-  .sbar-cob, .sbar-pend { background-size: 6px 6px; }
+  .glow-card { padding: 20px; min-height: 230px; border-radius: 28px; }
+  .glow-curva { opacity: .32; }
 }
-@media (prefers-reduced-motion: reduce) { .mesh > i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .mesh > i, .now-dot, .sbar-cob, .dash > .d-color, .hero-card::before, .metric::before { animation: none !important; } }
 
 /* ── Entrada y código ────────────────────────────────────────────────────── */
 .acceso { background: var(--bg); overflow-x: hidden; }
 .acceso > .mesh { position: fixed; inset: -10%; }
-.acceso > .mesh > i { filter: blur(80px); opacity: .7; }
+.acceso > .mesh > i { filter: blur(90px); }
 .acceso-caja .bg-white.shadow-card { background: rgb(255 255 255 / .62); -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%); border-color: rgb(255 255 255 / .8); border-radius: 32px; box-shadow: none; }
 .acceso h1 { font-weight: 400; font-size: 34px; letter-spacing: -0.045em; color: var(--ink); }
 .acceso p, .acceso label, .acceso button.underline { color: var(--ink-2); }
 .acceso input { border-radius: 18px; border-color: transparent; background: #fff; }
 .finance-auth { background: var(--bg) !important; }
-.finance-auth-intro { position: relative; overflow: hidden; isolation: isolate; color: var(--ink) !important; background: color-mix(in srgb, var(--m2) 40%, #f2f2f3) !important; }
-.finance-auth-intro > *:not(.mesh) { position: relative; z-index: 1; color: var(--ink) !important; }
-.finance-auth-intro * { color: var(--ink) !important; }
+.finance-auth-intro { isolation: isolate; background: #0d0e12 !important; color: #fff; }
+.finance-auth-intro > *:not(.mesh) { position: relative; z-index: 1; }
 .finance-auth-intro > .mesh > i { filter: blur(70px); }
 .finance-auth-orbit { display: none !important; }
+.finance-auth > div > div:last-of-type { padding: 28px !important; border-radius: 32px; }
+.finance-auth button[type='submit'] { background: var(--ink) !important; color: #fff; border-radius: 99px; }
+.finance-auth h1, .finance-auth h2 { font-weight: 500; color: var(--ink); }
 
 /* ── Títulos antiguos y ajustes de móvil ─────────────────────────────────── */
 .app h1.text-2xl { font-size: clamp(30px, 4.4vw, 46px); font-weight: 400; letter-spacing: -0.045em; line-height: 1; color: var(--ink); }
 .app-main .text-ink-4, .app-main .tile .text-ink-3 { color: var(--ink-3); }
-.tile[data-current='true'] :is(.text-ink-3, .text-ink-4) { color: rgb(23 24 27 / .8) !important; }
+.tile[data-current='true'] :is(.text-ink-3, .text-ink-4) { color: rgb(255 255 255 / .72) !important; }
 @media (max-width: 719.98px) {
   .segbar { background: none; gap: 6px; padding: 2px; }
+  .seg { background: #fff; }
   .seg, .segbar .seg-pill { border-radius: 99px; }
   .segmented { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .segmented::-webkit-scrollbar { display: none; }

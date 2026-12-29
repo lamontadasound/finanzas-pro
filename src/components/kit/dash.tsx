@@ -1,13 +1,32 @@
-import { useState, type PointerEvent, type ReactNode } from 'react';
+import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { motion, useReducedMotion, useSpring } from 'framer-motion';
+import { area, curveMonotoneX, line } from 'd3-shape';
 import { fmtShort } from '../../utils/helpers';
 
 const spring = { type: 'spring' as const, bounce: 0, duration: 0.8 };
 const MESES = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const MESES_LARGOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
-/** Tarjeta protagonista: manchas de color del espacio que respiran y siguen al puntero. */
-export const GlowCard = ({ children, className = '', delay = 0, label }: { children: ReactNode; className?: string; delay?: number; label?: string }) => {
+/** Curva del año dentro de la tarjeta: se dibuja al entrar. Es un adorno, las cifras están en las barras. */
+const Curva = ({ serie }: { serie: number[] }) => {
+  const id = useId();
+  if (!serie.some((v) => v !== 0)) return null;
+  const min = Math.min(0, ...serie), max = Math.max(0, ...serie), alto = (v: number) => 92 - ((v - min) / (max - min)) * 84;
+  const x = (i: number) => (i / (serie.length - 1)) * 300;
+  const trazo = line<number>().x((_, i) => x(i)).y(alto).curve(curveMonotoneX)(serie) ?? '';
+  const relleno = area<number>().x((_, i) => x(i)).y0(100).y1(alto).curve(curveMonotoneX)(serie) ?? '';
+  return (
+    <svg className="glow-curva" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden>
+      <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--m1)" stopOpacity=".5" /><stop offset="1" stopColor="var(--m1)" stopOpacity="0" /></linearGradient></defs>
+      <motion.path d={relleno} fill={`url(#${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.9, duration: 0.8 }} />
+      <motion.path key={trazo} d={trazo} fill="none" stroke="var(--m1)" strokeWidth={2.5} strokeLinecap="round" vectorEffect="non-scaling-stroke"
+        initial={{ clipPath: 'inset(-10% 100% -10% 0)' }} animate={{ clipPath: 'inset(-10% 0% -10% 0)' }} transition={{ duration: 1.5, ease: [0.22, 1, 0.36, 1], delay: 0.25 }} />
+    </svg>
+  );
+};
+
+/** Tarjeta protagonista: negra, con la luz del color del espacio, que respira y sigue al puntero. */
+export const GlowCard = ({ children, className = '', delay = 0, label, serie }: { children: ReactNode; className?: string; delay?: number; label?: string; serie?: number[] }) => {
   const reduce = useReducedMotion();
   const x = useSpring(0, { stiffness: 60, damping: 18 });
   const y = useSpring(0, { stiffness: 60, damping: 18 });
@@ -27,7 +46,8 @@ export const GlowCard = ({ children, className = '', delay = 0, label }: { child
       onPointerMove={mover}
       onPointerLeave={() => { x.set(0); y.set(0); }}
     >
-      <motion.span className="mesh" aria-hidden style={{ x, y }}><i /><i /><i /></motion.span>
+      <motion.span className="mesh" aria-hidden style={{ x, y }}><i /><i /></motion.span>
+      {serie && <Curva serie={serie} />}
       <div className="relative h-full flex flex-col">{children}</div>
     </motion.section>
   );
