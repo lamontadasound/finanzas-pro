@@ -1,5 +1,6 @@
 import type { Ingreso, PaymentMethod } from '../../types';
 import { CuentaSelect } from './CuentaSelect';
+import type { SublineaId } from '../../lib/sublineas';
 import { Field } from '../kit';
 import { reservasDe, tasaCobro, totalReservasDe } from '../../lib/contabilidad';
 import { DesgloseIva } from './DesgloseIva';
@@ -11,7 +12,7 @@ const LABELS = { transferencia: 'Transferencia', tarjeta: 'Tarjeta', efectivo: '
 const EMPTY_SECOND: Partial<Ingreso> = { reserva2: 0, fechaCobroReserva2: undefined, metodoPagoReserva2: undefined, reserva2IncluyeIva: undefined };
 
 /** Una línea por reserva; sus campos solo se despliegan al editarla. */
-export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; onChange: (patch: Partial<Ingreso>) => void }) {
+export function ReservaFields({ value, onChange, sublinea }: { sublinea?: SublineaId; value: Partial<Ingreso>; onChange: (patch: Partial<Ingreso>) => void }) {
   const confirm = useConfirmStore((s) => s.show);
   const count = value.tieneReserva ? value.numeroReservas ?? 1 : 0;
   const changeCount = (next: number) => {
@@ -71,7 +72,7 @@ export function ReservaFields({ value, onChange }: { value: Partial<Ingreso>; on
             </select>
           </Field>
           <DesgloseIva className="sm:col-span-2" d={desglose} />
-          <CuentaSelect labelClassName="field" label={`${label}: cuenta`} value={value[cuentaKey]} onChange={(id) => onChange({ [cuentaKey]: id })} />
+          <CuentaSelect sublinea={sublinea} labelClassName="field" label={`${label}: cuenta`} value={value[cuentaKey]} onChange={(id) => onChange({ [cuentaKey]: id })} />
         </div>
       </details>;
     })}

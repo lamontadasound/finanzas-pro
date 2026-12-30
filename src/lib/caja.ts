@@ -4,14 +4,17 @@
 // Desde que se activa la caja calculada (ajustes_linea.caja_calculada_desde), el saldo de
 // cada cuenta = último saldo real apuntado + cobros − pagos posteriores (ver cajaCalculada).
 import type { Movimiento } from './movimientos';
-export interface CuentaCaja { id: string; nombre: string; tipo: 'banco' | 'efectivo'; iban?: string; activa: boolean; orden: number; /** Métodos de pago que van a esta cuenta si el movimiento no dice cuenta. */ metodos: string[] }
+import type { SublineaId } from './sublineas';
+export interface CuentaCaja { id: string; nombre: string; tipo: 'banco' | 'efectivo'; iban?: string; activa: boolean; orden: number; /** Métodos de pago que van a esta cuenta si el movimiento no dice cuenta. */ metodos: string[]; /** Apartado al que pertenece el dinero. */ sublinea?: SublineaId }
+/** Sin apartado indicado, el dinero es de Audiovisual. */
+export const sublineaDeCuenta = (c: Pick<CuentaCaja, 'sublinea'>): SublineaId => c.sublinea ?? 'principal';
 export interface SaldoCaja { id: string; cuentaId: string; fecha: string; importe: number; nota?: string; createdBy?: string; createdAt: string }
 
-export type RawCuenta = { id: string; nombre: string; tipo: string; iban: string | null; activa: boolean; orden: number; metodos?: string[] | null };
+export type RawCuenta = { id: string; nombre: string; tipo: string; iban: string | null; activa: boolean; orden: number; metodos?: string[] | null; sublinea?: string | null };
 export type RawSaldo = { id: string; cuenta_id: string; fecha: string; importe: number | string; nota: string | null; created_by: string | null; created_at: string };
 
 const r2 = (x: number | string | null | undefined) => Math.round((Number(x) || 0) * 100) / 100 || 0;
-export const mapCuenta = (r: RawCuenta): CuentaCaja => ({ id: r.id, nombre: r.nombre, tipo: r.tipo === 'efectivo' ? 'efectivo' : 'banco', iban: r.iban ?? undefined, activa: r.activa, orden: r.orden, metodos: Array.isArray(r.metodos) ? r.metodos : [] });
+export const mapCuenta = (r: RawCuenta): CuentaCaja => ({ id: r.id, nombre: r.nombre, tipo: r.tipo === 'efectivo' ? 'efectivo' : 'banco', iban: r.iban ?? undefined, activa: r.activa, orden: r.orden, metodos: Array.isArray(r.metodos) ? r.metodos : [], sublinea: (r.sublinea ?? undefined) as SublineaId | undefined });
 export const mapSaldo = (r: RawSaldo): SaldoCaja => ({ id: r.id, cuentaId: r.cuenta_id, fecha: r.fecha, importe: r2(r.importe), nota: r.nota ?? undefined, createdBy: r.created_by ?? undefined, createdAt: r.created_at });
 
 /** Días que separan dos fechas AAAA-MM-DD (b − a), sin líos de horario. */
@@ -56,9 +59,9 @@ export const CLAVE_CAJA_DESDE = 'caja_calculada_desde';
 export const DIFERENCIA_AVISO = 50;
 export const leerFecha = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 
-/** Cuenta de un movimiento: la suya si la tiene; si no, la que tenga asignado su método de pago. */
-export const cuentaDeMovimiento = (m: Pick<Movimiento, 'cuentaId' | 'metodo'>, cuentas: CuentaCaja[]): string | undefined =>
-  (m.cuentaId && cuentas.some((c) => c.id === m.cuentaId) ? m.cuentaId : m.metodo ? cuentas.find((c) => c.activa && c.metodos.includes(m.metodo!))?.id : undefined);
+/** Cuenta de un movimiento: la suya si la tiene; si no, la de su apartado que tenga asignado su método de pago. */
+export const cuentaDeMovimiento = (m: Pick<Movimiento, 'cuentaId' | 'metodo' | 'sublinea'>, cuentas: CuentaCaja[]): string | undefined =>
+  (m.cuentaId && cuentas.some((c) => c.id === m.cuentaId) ? m.cuentaId : m.metodo ? cuentas.find((c) => c.activa && c.metodos.includes(m.metodo!) && sublineaDeCuenta(c) === (m.sublinea ?? 'principal'))?.id : undefined);
 
 const efecto = (m: Movimiento) => (m.tipo === 'Entrada' ? m.total : -m.total);
 const suma = (ms: Movimiento[]) => r2(ms.reduce((a, m) => a + efecto(m), 0));
@@ -108,6 +111,16 @@ export function cajaCalculada(cuentas: CuentaCaja[], saldos: SaldoCaja[], movs: 
   };
 }
 export type EstadoCaja = ReturnType<typeof cajaCalculada>;
+
+/** La caja de un solo apartado (o la de toda la empresa con «todas»). */
+export function cajaDeSublinea(est: EstadoCaja, sub: SublineaId | 'todas') {
+  const filas = sub === 'todas' ? est.filas : est.filas.filter((f) => sublineaDeCuenta(f.cuenta) === sub);
+  const nombres = new Set(filas.map((f) => f.cuenta.nombre));
+  return {
+    filas, total: r2(filas.reduce((a, f) => a + (f.calculado ?? 0), 0)), ultimoApunte: filas.flatMap((f) => (f.ultimo ? [f.ultimo.fecha] : [])).sort().pop(),
+    descuadres: est.descuadres.filter((n) => nombres.has(n)), sinCuenta: sub === 'todas' ? est.sinCuenta : est.sinCuenta.filter((m) => (m.sublinea ?? 'principal') === sub),
+  };
+}
 
 /** Al apuntar un saldo real: lo que dice la app ese día y los movimientos desde el último apunte. */
 export function comprobarApunte(f: FilaCaja, fecha: string) {

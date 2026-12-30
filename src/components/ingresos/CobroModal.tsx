@@ -5,6 +5,7 @@ import { cobradoDe, desgloseCobro, ivaPorCobros, pendienteDe, tasaCobro, totales
 import { DesgloseIva } from '../forms/DesgloseIva';
 import { fmt } from '../../utils/helpers';
 import { CuentaSelect } from '../forms/CuentaSelect';
+import { sublineaDeIngreso } from '../../lib/sublineas';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -79,7 +80,7 @@ export function CobroModal({ ingreso, onClose, onGuardar, onEditar }: {
             </label>
             <DesgloseIva className="col-span-2" d={desgloseCobro(ingreso, Number(importe) || 0, conIva)} />
             <p className="col-span-2 text-xs text-ink-3">Escribe la base. «Con IVA» le suma el IVA y ese total es lo cobrado; «Sin IVA» es que se cobró tal cual.{porPartes && ' Este evento va al 0 %: el IVA de lo que cobres con IVA se suma al total del evento.'}</p>
-            <CuentaSelect className="col-span-2" value={cuenta} onChange={setCuenta} />
+            <CuentaSelect label="Se cobra en" sublinea={sublineaDeIngreso(ingreso)} className="col-span-2" value={cuenta} onChange={setCuenta} />
             {pago === 'resto' && (ingreso.pagosRecibidos ?? 0) > 0 && <p className="col-span-2 text-xs text-ink-3">Se sumará a los {fmt(ingreso.pagosRecibidos)} del pago anterior, y los dos quedarán con la fecha, el método y la cuenta de este cobro.</p>}
           </div>
         )}

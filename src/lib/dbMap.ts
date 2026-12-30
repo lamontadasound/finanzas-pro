@@ -1,5 +1,6 @@
 // Conversión entre filas de Supabase y objetos de la app. Sin dependencias del
 // navegador: se usa en la app (db.ts) y en el servidor MCP (/api).
+import { aplicarDiaDeCobro } from './pagoGasto';
 import type {
   Evento, Ingreso, Gasto, Suplido, Factura, Equipo,
   GastoEvento, PagoEvento, Documento, Usuario, Socio, MovimientoSocio, Impuesto,
@@ -50,6 +51,7 @@ export type RawGasto = {
   proxima_fecha_pago: string | null; renovacion_automatica: boolean | null;
   recurrencia_id: string | null;
   socio_id?: string | null; cuenta_id?: string | null;
+  tipo_proveedor?: string | null; porcentaje_retencion?: number | string | null;
 };
 
 export type RawSocio = {
@@ -143,7 +145,7 @@ export type RawEquipo = {
   evento_relacionado_id: string | null; valor_residual: number | null;
   documento_id: string | null;
   cantidad: number | null;
-  cuenta_id?: string | null; en_caja?: boolean | null; iva_303?: boolean | null;
+  cuenta_id?: string | null; en_caja?: boolean | null; iva_303?: boolean | null; sublinea?: string | null;
 };
 
 export type RawGastoEvento = {
@@ -156,6 +158,7 @@ export type RawGastoEvento = {
   estado_pago: string | null; proveedor: string | null; tipo: string | null;
   pagado_por: string | null; metodo_pago: string | null;
   socio_id?: string | null; cuenta_id?: string | null; sin_iva?: boolean | null;
+  fecha_pago?: string | null; tipo_proveedor?: string | null; porcentaje_retencion?: number | string | null;
 };
 
 export type RawPagoEvento = {
@@ -228,7 +231,7 @@ export const mapIngreso = (r: RawIngreso): Ingreso => ({
   djRelacionado: r.dj_relacionado ?? undefined,
 });
 
-export const mapGasto = (r: RawGasto): Gasto => ({
+export const mapGasto = (r: RawGasto): Gasto => aplicarDiaDeCobro({
   id: r.id, area: r.area as Gasto['area'], fecha: r.fecha, concepto: r.concepto,
   categoria: r.categoria as Gasto['categoria'], tipo: r.tipo as Gasto['tipo'],
   proveedor: r.proveedor ?? undefined,
@@ -250,6 +253,7 @@ export const mapGasto = (r: RawGasto): Gasto => ({
   renovacionAutomatica: r.renovacion_automatica ?? undefined,
   recurrenciaId: r.recurrencia_id ?? undefined,
   socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined,
+  tipoProveedor: (r.tipo_proveedor ?? undefined) as Gasto['tipoProveedor'], porcentajeRetencion: r.porcentaje_retencion == null ? undefined : Number(r.porcentaje_retencion),
 });
 
 export const mapSocio = (r: RawSocio): Socio => ({
@@ -378,9 +382,10 @@ export const mapEquipo = (r: RawEquipo): Equipo => ({
   documentoId: r.documento_id ?? undefined,
   cantidad: r.cantidad ?? undefined,
   cuentaId: r.cuenta_id ?? undefined, enCaja: r.en_caja ?? false, iva303: r.iva_303 ?? false,
+  sublinea: (r.sublinea ?? undefined) as Equipo['sublinea'],
 });
 
-export const mapGastoEvento = (r: RawGastoEvento): GastoEvento => ({
+export const mapGastoEvento = (r: RawGastoEvento): GastoEvento => aplicarDiaDeCobro({
   id: r.id, ingresoId: r.ingreso_id, area: r.area as GastoEvento['area'],
   fecha: r.fecha, concepto: r.concepto,
   categoria: r.categoria as GastoEvento['categoria'],
@@ -394,6 +399,7 @@ export const mapGastoEvento = (r: RawGastoEvento): GastoEvento => ({
   pagadoPor: (r.pagado_por ?? undefined) as GastoEvento['pagadoPor'],
   metodoPago: (r.metodo_pago ?? undefined) as GastoEvento['metodoPago'],
   socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined, sinIva: r.sin_iva ?? false,
+  fechaPago: r.fecha_pago ?? undefined, tipoProveedor: (r.tipo_proveedor ?? undefined) as Gasto['tipoProveedor'], porcentajeRetencion: r.porcentaje_retencion == null ? undefined : Number(r.porcentaje_retencion),
 });
 
 export const mapPagoEvento = (r: RawPagoEvento): PagoEvento => ({
@@ -484,6 +490,7 @@ export const toDbGasto   = (g: Gasto): RawGasto => ({
   renovacion_automatica: g.renovacionAutomatica ?? false,
   recurrencia_id: g.recurrenciaId ?? null,
   socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null,
+  tipo_proveedor: g.tipoProveedor ?? null, porcentaje_retencion: g.porcentajeRetencion ?? null,
 });
 
 export const toDbSocio = (s: Socio): RawSocio => ({
@@ -587,6 +594,7 @@ export const toDbEquipo  = (e: Equipo): RawEquipo => ({
   valor_residual: e.valorResidual ?? null, documento_id: e.documentoId ?? null,
   cantidad: e.cantidad ?? 1,
   cuenta_id: e.cuentaId ?? null, en_caja: e.enCaja ?? false, iva_303: e.iva303 ?? false,
+  sublinea: e.sublinea ?? null,
 });
 
 export const toDbGastoEvento = (g: GastoEvento): RawGastoEvento => ({
@@ -599,6 +607,7 @@ export const toDbGastoEvento = (g: GastoEvento): RawGastoEvento => ({
   estado_pago: g.estadoPago ?? null, proveedor: g.proveedor ?? null,
   tipo: g.tipo ?? null, pagado_por: g.pagadoPor ?? null, metodo_pago: g.metodoPago ?? null,
   socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null, sin_iva: g.sinIva ?? false,
+  fecha_pago: g.fechaPago || null, tipo_proveedor: g.tipoProveedor ?? null, porcentaje_retencion: g.porcentajeRetencion ?? null,
 });
 
 export const toDbPagoEvento  = (p: PagoEvento): RawPagoEvento => ({

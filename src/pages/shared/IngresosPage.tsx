@@ -4,7 +4,9 @@ import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import { faltasParaCerrar, faltasDetalladas, pendientesDeCompletar, estaCerrado, clasificarCierre, type Falta } from '../../lib/cierreEvento';
 import { sociosMontada } from '../../lib/sociosTrabajo';
-import { useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
+import { guardarEnlacesFactura, useFacturasPorEvento } from '../../hooks/useFacturasPorEvento';
+import { EnlazarFactura } from '../../components/ingresos/EnlazarFactura';
+import { datosDeFactura } from '../../lib/facturaEventos';
 import { sinCapital } from '../../lib/aportaciones';
 import {lineaDeFactura,lineaDeIngreso} from '../../lib/contabilidad';
 import { ClienteEvento } from '../../components/ingresos/ClienteEvento';
@@ -37,7 +39,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useConfirmStore } from '../../store/useConfirmStore';
-import type { Area, Cliente, Ingreso, PaymentMethod, PaymentStatus, GastoEvento, GastoEventoCategoria, PagadoPor, Suplido } from '../../types';
+import type { Area, Cliente, Factura, Ingreso, PaymentMethod, PaymentStatus, GastoEvento, GastoEventoCategoria, PagadoPor, Suplido } from '../../types';
 import type { LineaId } from '../../config/businessLines';
 import { resolveLinea } from '../../config/resolveLinea';
 
@@ -140,7 +142,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [showSuplidoFormModal, setShowSuplidoFormModal] = useState(false);
   const [editingSuplidoForm, setEditingSuplidoForm] = useState<Suplido | null>(null);
   const [suplidoFormData, setSuplidoFormData] = useState<Partial<Suplido>>({});
-  const [gastoForm, setGastoForm] = useState<{ socioId?: string; cuentaId?: string; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
+  const [gastoForm, setGastoForm] = useState<{ socioId?: string; cuentaId?: string; fechaPago?: string; tipoProveedor?: GastoEvento['tipoProveedor']; porcentajeRetencion?: number; sinIva?: boolean; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
   const showConfirm = useConfirmStore((s) => s.show);
 
   // ── Suplidos por cobrar (solo DJs) ────────────────────────────────────────
@@ -268,7 +270,12 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [fichas, setFichas] = useState<Cliente[] | null>(null);
   const [sinFicha, setSinFicha] = useState(false);
   const [errorFicha, setErrorFicha] = useState('');
+  const [facturaEnlace, setFacturaEnlace] = useState<Factura | undefined>();
   const guardando = useRef(false);
+  const facturasEvento = useFacturasPorEvento();
+  const allFacturas = useStore((s) => s.facturas);
+  const emitidasMontada = useMemo(() => (allFacturas ?? []).filter((f) => f.tipo === 'emitida' && f.estado !== 'borrador' && f.estado !== 'anulada' && lineaDeFactura(f) === 'montada_sound'), [allFacturas]);
+  const enlazadas = editing ? facturasEvento.emitidas(editing.id) : [];
   const pideFichas = showModal && permLinea === 'montada_sound';
   useEffect(() => {
     if (!pideFichas) return;
@@ -299,7 +306,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setMostrarSuplidosForm(allSuplidos.some((s) => s.ingresoId === i.id));
     setShowModal(true);
   };
-  const closeModal = () => { setShowModal(false); setEditing(null); setSinFicha(false); setErrorFicha(''); };
+  const closeModal = () => { setShowModal(false); setEditing(null); setSinFicha(false); setErrorFicha(''); setFacturaEnlace(undefined); };
 
   // ── Suplidos del ingreso actual (solo DJs) ────────────────────────────────
   const suplidosDelIngreso = useMemo(
@@ -364,12 +371,27 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     });
   };
 
+  /** Guarda el enlace de la factura elegida, sin tocar los otros eventos que ya tenga. */
+  const enlazarFactura = async (ingresoId: string) => {
+    if (!facturaEnlace) return true;
+    const f = facturaEnlace, ya = facturasEvento.enlaces.filter((e) => e.factura_id === f.id).map((e) => e.ingreso_id);
+    try { await guardarEnlacesFactura(f.id, [...new Set([...ya, ...(f.ingresoId ? [f.ingresoId] : []), ingresoId])]); return true; }
+    catch { useStore.setState({ _saveError: `El evento está guardado, pero no se ha podido enlazar la factura ${f.numero}. Vuelve a pulsar Guardar.` }); return false; }
+  };
+  const elegirFactura = (f: Factura | undefined) => {
+    setFacturaEnlace(f);
+    if (!f) return;
+    if (!(Number(form.baseImponible) > 0)) { setField('porcentajeIVA', f.porcentajeIVA); setField('baseImponible', f.baseImponible); }
+    setForm((x) => ({ ...x, ...datosDeFactura(f, x, fichas, enlazadas), ...(!editing && f.fechaEvento && { fechaEvento: f.fechaEvento.slice(0, 10) }) }));
+  };
+
   const save = async () => {
     if (!form.concepto || !form.cliente || guardando.current) return;
     guardando.current = true;
     try {
     if (editing) {
       if (!await updateIngreso(editing.id, form)) return;
+      if (!await enlazarFactura(editing.id)) return;
     } else {
       let clienteId = form.clienteId;
       // Evento nuevo de La Montada: siempre con ficha. Sin fichas cargadas no se crea nada, para no duplicar.
@@ -381,7 +403,10 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
         }
         setForm((f) => ({ ...f, clienteId }));
       }
-      if (!await addIngreso({ ...EMPTY(area, filterLinea), ...form, clienteId, id: uid(), createdAt: new Date().toISOString() } as Ingreso)) return;
+      const nuevo = { ...EMPTY(area, filterLinea), ...form, clienteId, id: uid(), createdAt: new Date().toISOString() } as Ingreso;
+      if (!await addIngreso(nuevo)) return;
+      // Si falla el enlace, el evento ya existe: se sigue editando ese, sin crear otro.
+      if (!await enlazarFactura(nuevo.id)) { setEditing(nuevo); setForm({ ...nuevo }); return; }
     }
     closeModal();
     } finally { guardando.current = false; }
@@ -413,6 +438,10 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
       porcentajeIVA: gastoForm.porcentajeIVA,
       importeIVA: gastoForm.importeIVA,
       totalConIva: gastoForm.totalConIva,
+      sinIva: gastoForm.sinIva,
+      fechaPago: gastoForm.fechaPago,
+      tipoProveedor: gastoForm.tipoProveedor,
+      porcentajeRetencion: gastoForm.porcentajeRetencion,
       createdAt: new Date().toISOString(),
     } as GastoEvento)) return;
     closeGasto();
@@ -424,7 +453,6 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const canInvoice=useAuthStore(s=>s.canEmitirFacturas());
   const invoiceFromIncome=(i:Ingreso)=>navigate(BUSINESS_LINES[lineaDeIngreso(i)].routeBase+'/generar-facturas?ingreso='+encodeURIComponent(i.id));
   const esEventos = area === 'montada' && !filterLinea;
-  const facturasEvento = useFacturasPorEvento();
   const [cierreBloqueado, setCierreBloqueado] = useState<{ i: Ingreso; faltas: Falta[] } | null>(null);
   const [bloque, setBloque] = useState<ReturnType<typeof clasificarCierre> | null>(null);
   const [cerrandoBloque, setCerrandoBloque] = useState(false);
@@ -458,11 +486,11 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     const faltas = faltasDetalladas(i);
     if (faltas.length) { setCierreBloqueado({ i, faltas }); return; }
     const sinCompletar = pendientesDeCompletar(i, allGastosEvento, nFacturas(i.id)).map((f) => f.texto);
-    showConfirm(`¿Cerrar «${i.concepto}»? Está todo cobrado.${sinCompletar.length ? ` Queda sin completar: ${sinCompletar.join(' · ')}.` : ''} Podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); });
+    showConfirm(`¿Cerrar «${i.concepto}»? Está todo cobrado.${sinCompletar.length ? ` Queda sin completar: ${sinCompletar.join(' · ')}.` : ''} Podrás reabrirlo si hace falta.`, () => { void updateIngreso(i.id, { estadoCierre: 'cerrado', cerradoEn: new Date().toISOString() }); }, { title: 'Cerrar evento', confirmLabel: 'Cerrar evento' });
   };
   const actionsFor = (i: Ingreso) => [
     ...(cierreFor && canEdit() ? [estaCerrado(i)
-      ? { label: 'Reabrir evento', onClick: () => showConfirm(`¿Reabrir «${i.concepto}»?`, () => { void updateIngreso(i.id, { estadoCierre: 'abierto', cerradoEn: undefined }); }) }
+      ? { label: 'Reabrir evento', onClick: () => showConfirm(`¿Reabrir «${i.concepto}»?`, () => { void updateIngreso(i.id, { estadoCierre: 'abierto', cerradoEn: undefined }); }, { title: 'Reabrir evento', confirmLabel: 'Reabrir evento' }) }
       : { label: 'Cerrar evento', onClick: () => cerrarEvento(i) }] : []),
     ...(lineaDeIngreso(i)!=='montada_sound'&&canInvoice&&useAuthStore.getState().canCreateLinea(lineaDeIngreso(i))&&useAuthStore.getState().canViewSeccion(lineaDeIngreso(i),'facturas')?[{label:'Generar factura',onClick:()=>invoiceFromIncome(i)}]:[]),
     ...(canEdit() ? [{ label: 'Editar', icon: <Edit2 size={13} />, onClick: () => openEdit(i) }] : []),
@@ -653,7 +681,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Pendiente de cobro">
             <div className="readout">{fmt(form.estadoPago === 'pagado' ? 0 : Math.max(0, (form.total ?? 0) - (form.pagosRecibidos ?? 0) - totalReservasDe(form)))}</div>
           </Field>
-          {permLinea === 'montada_sound' ? <ReservaFields value={form} onChange={(patch) => setForm((previous) => {
+          {permLinea === 'montada_sound' ? <ReservaFields sublinea={sublineaDeIngreso(form as Ingreso)} value={form} onChange={(patch) => setForm((previous) => {
             const next = { ...previous, ...patch };
             if (ivaPorCobros(next)) Object.assign(next, totalesEvento(next));
             return { ...next, estadoPago: calcularEstado(next.total ?? 0, (next.pagosRecibidos ?? 0) + totalReservasDe(next)) };
@@ -698,7 +726,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               {(METODOS_FORM.includes(form.metodoPago as PaymentMethod) ? METODOS_FORM : [form.metodoPago as PaymentMethod, ...METODOS_FORM]).map((m) => <option key={m} value={m}>{METODO_LABEL[m] ?? m}</option>)}
             </select>
           </Field>
-          {permLinea === 'montada_sound' && <CuentaSelect labelClassName="field" label="Cuenta del pago restante" value={form.cuentaPago} onChange={(id) => setField('cuentaPago', id)} />}
+          {permLinea === 'montada_sound' && <CuentaSelect labelClassName="field" label="Cuenta del pago restante" sublinea={sublineaDeIngreso(form as Ingreso)} value={form.cuentaPago} onChange={(id) => setField('cuentaPago', id)} />}
           {(form.pagosRecibidos ?? 0) > 0 && (
             <p className="field-hint field-wide">Incluye {fmt(form.pagosRecibidos ?? 0)} cobrados del pago restante{permLinea === 'montada_sound' ? ' (con su IVA)' : ''}.</p>
           )}
@@ -746,6 +774,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
 
         </div>
         <div id="campo-factura"><FormGroup title="Factura">
+          {permLinea === 'montada_sound' && emitidasMontada.length > 0 && !form.sinFactura && <EnlazarFactura facturas={emitidasMontada} evento={form} enlazadas={enlazadas} value={facturaEnlace?.id ?? ''} onChange={elegirFactura} />}
           <div className="field field-wide">
             <Chips
               label="Factura"
@@ -800,12 +829,12 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               <input value={gastoForm.concepto} onChange={(e) => setGastoForm((f) => ({ ...f, concepto: e.target.value }))} className="input-form" />
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <EventExpensePaymentFields conCuenta={area === 'montada'} value={gastoForm} onChange={patch => setGastoForm(f => f ? {...f,...patch} : f)} />
+              <EventExpensePaymentFields conCuenta={area === 'montada'} sublinea={sublineaDeIngreso(gastoTarget)} value={gastoForm} onChange={patch => setGastoForm(f => f ? {...f,...patch} : f)} />
               <div>
                 <label className="label-form">Categoría</label>
                 <EventCategoryField value={gastoForm.categoria} onChange={categoria => setGastoForm({...gastoForm,categoria})} />
               </div>
-              <EventExpenseVatFields value={gastoForm} onChange={patch=>setGastoForm(f=>f?{...f,...patch}:f)}/>
+              <EventExpenseVatFields conRetencion={area === 'montada'} value={gastoForm} onChange={patch=>setGastoForm(f=>f?{...f,...patch}:f)}/>
 
               <div>
                 <label className="label-form">Fecha</label>

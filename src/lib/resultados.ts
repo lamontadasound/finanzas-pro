@@ -1,3 +1,4 @@
+import {aPagarGasto,aPagarGastoEvento} from './pagoGasto';
 import type {Ingreso,Gasto,GastoEvento,Factura,MovimientoSocio,Equipo} from '../types';
 import {sinCapital,ivaFacturasDeCapital} from './aportaciones';
 export type OpcionesCapital={movimientos?:MovimientoSocio[];facturas?:Factura[]};
@@ -16,7 +17,7 @@ export function soundResults(ingresos:Ingreso[],gastos:Gasto[],eventos:GastoEven
  const expenses=sum(general,g=>g.baseImponible)+sum(event,gastoEventoSinIVA),inputVat=sum(general,g=>g.importeIVA)+sum(event,g=>g.importeIVA??Math.max(0,gastoEventoConIVA(g)-gastoEventoSinIVA(g)));
  return {income:revenue,outputVat,expenses,inputVat,result:Math.round((revenue-expenses)*100)/100,vat:Math.round((outputVat-inputVat)*100)/100,
  incomeTotal:sum(income,i=>i.total),expenseTotal:sum(general,g=>g.total)+sum(event,gastoEventoConIVA),
- receivable:sum(income,pendienteDe),payable:sum(general.filter(g=>g.estadoPago!=='pagado'),g=>g.total)+sum(event.filter(g=>g.estadoPago!=='pagado'),gastoEventoConIVA),
+ receivable:sum(income,pendienteDe),payable:sum(general.filter(g=>g.estadoPago!=='pagado'),aPagarGasto)+sum(event.filter(g=>g.estadoPago!=='pagado'),aPagarGastoEvento),
  pending:event.filter(g=>g.baseImponible==null&&g.importeIVA==null).length};
 }
 

@@ -209,6 +209,9 @@ export interface Gasto {
   // Detalles
   metodoPago: PaymentMethod;
   estadoPago: 'pendiente' | 'pagado';
+  /** Factura de empresa o de autónomo; el autónomo lleva retención (porcentaje sobre la base). */
+  tipoProveedor?: 'empresa' | 'autonomo';
+  porcentajeRetencion?: number;
   facturaRecibida: boolean;
   deducible: boolean;
   eventoId?: string;
@@ -434,6 +437,10 @@ export interface GastoEvento {
   cuentaId?: string;
   /** «Sin IVA»: pagado sin factura (técnico, montador…). Cuenta como IVA indicado. */
   sinIva?: boolean;
+  /** Día en que se cobra: al llegar, el gasto cuenta como pagado. */
+  fechaPago?: string;
+  tipoProveedor?: 'empresa' | 'autonomo';
+  porcentajeRetencion?: number;
 }
 
 export interface PagoEvento {
@@ -485,6 +492,8 @@ export interface Equipo {
   enCaja?: boolean;
   /** Su IVA cuenta como soportado en el 303. */
   iva303?: boolean;
+  /** Apartado de La Montada al que pertenece; sin indicar, Audiovisual. */
+  sublinea?: 'principal' | 'casino' | 'instalaciones';
 }
 
 // ── Reparto socios (La Montada Sound) ────────────────

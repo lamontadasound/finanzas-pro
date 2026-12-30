@@ -16,11 +16,14 @@ import { cobradoDe, pendienteDe } from '../../lib/contabilidad';
 import { sinCapital } from '../../lib/aportaciones';
 import { labelSublinea, resultadosPorSublinea, sublineaDeIngreso, type FiltroSublinea } from '../../lib/sublineas';
 import { CLAVE_DEUDA, calcularReparto, leerDeuda, mapAsignacion, mapPorcentaje, trimestre, trimestreDe, type AsignacionReparto, type PorcentajeSublinea, type RawAsignacion, type RawPorcentaje } from '../../lib/repartoTrimestre';
-import { gastoEventoConIVA, gastoEventoSinIVA } from '../../lib/ingresoRentabilidad';
+import { gastoEventoSinIVA } from '../../lib/ingresoRentabilidad';
+import { aPagarGasto, aPagarGastoEvento } from '../../lib/pagoGasto';
+import { cajaDeSublinea } from '../../lib/caja';
 import { fmtShort, getAvailableYears } from '../../utils/helpers';
 
 const m = '/lineas/montada-sound';
 const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' } as Intl.NumberFormatOptions);
+const eur2 = (v: number) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' } as Intl.NumberFormatOptions);
 const hoyISO = () => new Date().toISOString().slice(0, 10);
 const enUnAnio = (iso: string) => `${Number(iso.slice(0, 4)) + 1}${iso.slice(4)}`;
 const fechaCorta = (iso: string) => { const [y, mo, d] = iso.split('-').map(Number); return new Date(y, mo - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }); };
@@ -29,11 +32,11 @@ const monthOf = (d?: string) => (d ? Number(d.slice(5, 7)) - 1 : -1);
 const suma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
 
 /** Tarjeta de color del panel: título, cifra grande, detalle y enlace. */
-function Tarjeta({ color, titulo, valor, a, enlace, delay, children }: { color: string; titulo: string; valor: number; a: string; enlace: string; delay: number; children?: ReactNode }) {
+function Tarjeta({ color, titulo, valor, a, enlace, delay, cents, children }: { cents?: boolean; color: string; titulo: string; valor: number; a: string; enlace: string; delay: number; children?: ReactNode }) {
   return (
     <Widget className="d-color flex flex-col" delay={delay} style={{ '--c': color } as CSSProperties}>
       <p className="flex items-center gap-2 text-[14px] font-semibold" style={{ color: `color-mix(in srgb, ${color} 75%, #000)` }}><Dot color={color} />{titulo}</p>
-      <p className="num text-[32px] font-semibold tracking-[-0.03em] mt-1"><Money value={valor} /></p>
+      <p className="num text-[32px] font-semibold tracking-[-0.03em] mt-1"><Money value={valor} cents={cents} /></p>
       <div className="mt-2 text-[13.5px] space-y-1">{children}</div>
       <Link to={a} className="mt-auto pt-3 text-[13px] text-ink-2 hover:underline">{enlace} →</Link>
     </Widget>
@@ -44,15 +47,15 @@ const Linea = ({ k, v, rojo }: { k: ReactNode; v: ReactNode; rojo?: boolean }) =
 );
 
 /**
- * Panel de La Montada: todo en una página. El filtro de arriba (todas, audiovisual, casino,
- * instalaciones) cambia todas las cifras salvo la caja y el reparto, que son de la empresa entera.
+ * Panel de La Montada: todo en una página. El filtro de arriba (audiovisual, casino,
+ * instalaciones) cambia todas las cifras, también la caja, salvo el reparto, que es de la empresa entera.
  * Beneficio = ingresos sin IVA − gastos generales − coste de eventos, como en Resultados.
  */
 export function MontadaPanel() {
   const store = useStore();
   const avisos = useAvisosMontada();
   const hoy = hoyISO();
-  const [sub, setSub] = useState<FiltroSublinea>('todas');
+  const [sub, setSub] = useState<FiltroSublinea>('principal');
   const cajaM = useCajaMontada();
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
   const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
@@ -92,12 +95,12 @@ export function MontadaPanel() {
     const pend = deSub.filter((i) => pendienteDe(i) > 0.01);
     const vencidos = pend.filter((i) => i.fechaEvento.slice(0, 10) < hoy), futuros = pend.filter((i) => i.fechaEvento.slice(0, 10) >= hoy);
     const pagarEventos = datos.gastosEvento.filter((g) => g.estadoPago === 'pendiente' && ids.has(g.ingresoId));
-    // Los gastos generales no son de ninguna sublínea: solo salen en «Todas».
-    const pagarGenerales = sub === 'todas' ? datos.generales.filter((g) => g.estadoPago === 'pendiente') : [];
+    // Los gastos generales se pagan con el dinero de Audiovisual.
+    const pagarGenerales = sub === 'principal' ? datos.generales.filter((g) => g.estadoPago === 'pendiente') : [];
     const cartera = deSub.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= enUnAnio(hoy));
     return {
       vencido: suma(vencidos, pendienteDe), nVencido: vencidos.length, futuro: suma(futuros, pendienteDe), nFuturo: futuros.length,
-      pagarEventos: suma(pagarEventos, gastoEventoConIVA), nPagarEventos: pagarEventos.length, pagarGenerales: suma(pagarGenerales, (g) => g.total), nPagarGenerales: pagarGenerales.length,
+      pagarEventos: suma(pagarEventos, aPagarGastoEvento), nPagarEventos: pagarEventos.length, pagarGenerales: suma(pagarGenerales, aPagarGasto), nPagarGenerales: pagarGenerales.length,
       cartera: suma(cartera, (i) => i.baseImponible), nCartera: cartera.length,
       proximos: dashListas(deSub, [], [], []).proximos,
       porCobrar: [...pend].sort((a, b) => a.fechaEvento.localeCompare(b.fechaEvento)).slice(0, 4),
@@ -141,17 +144,18 @@ export function MontadaPanel() {
     movimientos: store.movimientosSocios, saldoCaja: cajaM.saldoCaja, asignaciones,
   }), [t.year, t.q, datos, store.gastosEvento, store.socios, store.movimientosSocios, porcentajes, colchon, deuda, cajaM.saldoCaja, asignaciones]);
 
-  const caja = cajaM.est;
-  const empresa = sub === 'todas' ? '' : ' · toda La Montada';
+  const caja = cajaDeSublinea(cajaM.est, sub);
+  // Lo comprado para el casino (Inversiones con apartado Casino), con IVA.
+  const inversion = useMemo(() => (sub !== 'casino' ? null : store.equipo.filter((e) => e.area === 'montada' && e.sublinea === 'casino').map((e) => ({ id: e.id, nombre: e.nombre, total: e.total * (e.cantidad ?? 1) })).sort((x, y) => y.total - x.total)), [store.equipo, sub]);
 
   return (
     <div>
       <PageHeader title="Panel"><YearStepper year={year} years={years} onChange={setYear} /></PageHeader>
-      <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
+      <div className="mb-4"><FiltroSublineas sinTodas value={sub} onChange={setSub} /></div>
 
       <div className="dash-wrap"><div className="dash">
-        <Tarjeta color="#d99a00" titulo={`Caja${empresa}`} valor={caja.total} a={`${m}/caja`} enlace="Caja y movimientos" delay={0.02}>
-          {caja.filas.map((f) => <Linea key={f.cuenta.id} k={<>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días sin comprobar` : 'sin saldo'}</span>}</>} v={f.calculado !== null ? eur(f.calculado) : '—'} />)}
+        <Tarjeta color="#d99a00" titulo={`Caja · ${sub === 'todas' ? 'La Montada' : labelSublinea(sub)}`} cents valor={caja.total} a={`${m}/caja`} enlace="Caja y movimientos" delay={0.02}>
+          {caja.filas.map((f) => <Linea key={f.cuenta.id} k={<>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días sin comprobar` : 'sin saldo'}</span>}</>} v={f.calculado !== null ? eur2(f.calculado) : '—'} />)}
           {caja.ultimoApunte && <p className="text-[12.5px] text-ink-3">Último saldo real: {fechaCorta(caja.ultimoApunte)}</p>}
           {caja.descuadres.length > 0 && <p className="text-[12.5px] text-[#a15c00]">Descuadre de más de 50 € en {caja.descuadres.join(', ')}.</p>}
           {caja.sinCuenta.length > 0 && <p className="text-[12.5px] text-[#a15c00]">{caja.sinCuenta.length} movimientos sin cuenta.</p>}
@@ -162,12 +166,19 @@ export function MontadaPanel() {
         </Tarjeta>
         <Tarjeta color="#e0483d" titulo="Por pagar" valor={ahora.pagarEventos + ahora.pagarGenerales} a={`${m}/movimientos`} enlace="Pendientes" delay={0.06}>
           <Linea k={`De eventos · ${ahora.nPagarEventos}`} v={eur(ahora.pagarEventos)} />
-          {sub === 'todas' ? <Linea k={`Generales · ${ahora.nPagarGenerales}`} v={eur(ahora.pagarGenerales)} /> : <p className="text-[12.5px] text-ink-3">Los gastos generales salen en «Todas».</p>}
+          {sub === 'principal' && <Linea k={`Generales · ${ahora.nPagarGenerales}`} v={eur(ahora.pagarGenerales)} />}
         </Tarjeta>
         <Tarjeta color="#2f6fd0" titulo="Cartera · próximos 12 meses" valor={ahora.cartera} a={`${m}/eventos`} enlace="Eventos" delay={0.08}>
           <p>{ahora.nCartera} eventos vendidos, sin IVA</p>
         </Tarjeta>
 
+        {inversion && <Widget title="Inversión" delay={0.09} action={<Link to={`${m}/inversiones`} className="text-[13px] text-ink-3 hover:underline">Inversiones →</Link>}>
+          {inversion.length === 0 ? <p className="text-ink-3 text-[14px]">Todavía no hay compras del casino apuntadas.</p> : <>
+            <p className="num text-[30px] font-semibold tracking-[-0.03em] -mt-2 mb-2"><Money value={suma(inversion, (x) => x.total)} cents /></p>
+            <div className="space-y-1 text-[13.5px]">{inversion.slice(0, 5).map((x) => <Linea key={x.id} k={x.nombre} v={eur2(x.total)} />)}</div>
+            {inversion.length > 5 && <p className="text-[12.5px] text-ink-3 mt-1">y {inversion.length - 5} más, con IVA</p>}
+          </>}
+        </Widget>}
         <GlowCard className="d-6" delay={0.1} serie={a.meses.map((x) => x.cobrado + x.pendiente)}>
           <p className="text-[13px] opacity-70">Ingresos sin IVA · {year}{sub !== 'todas' && ` · ${labelSublinea(sub)}`}</p>
           <p className="hero-value mt-4"><Money value={a.sinIva} /></p>
@@ -200,7 +211,7 @@ export function MontadaPanel() {
         <Metric className="d-half" label="IVA recuperado" value={a.ivaRecuperado} delay={0.21} />
 
         <DesgloseSublineas className="d-6" filas={a.porSublinea} marcada={sub} delay={0.22} />
-        <Widget className="d-6 flex flex-col" title={`Reparto · ${tq.etiqueta}${empresa}`} delay={0.23}>
+        <Widget className="d-6 flex flex-col" title={`Reparto · ${tq.etiqueta} · toda La Montada`} delay={0.23}>
           {reparto.sinReparto ? <p className="text-[14px]">En {t.year} no hay reparto. El beneficio del trimestre, <b className="num">{eur(reparto.aDeuda)}</b>, va a la deuda.</p>
             : reparto.filas.length === 0 ? <p className="text-[13.5px] text-ink-3">Sin porcentajes configurados.</p>
               : <div className="space-y-1 text-[13.5px]">{reparto.filas.map((f) => <Linea key={f.socio.id} k={f.socio.nombre} v={eur(f.pendiente)} />)}

@@ -1,3 +1,4 @@
+import { aplicarDiaDeCobro } from '../lib/pagoGasto';
 import {normalizeEventCategory} from '../lib/eventCategories';
 import { create } from 'zustand';
 import type { AppState } from '../types';
@@ -116,6 +117,7 @@ export const useStore = create<AppState>()((set, get) => ({
     try {
       const sessionProfile = useAuthStore.getState().profile;
       
+      item=aplicarDiaDeCobro(item);
       await db.gastos.insert(item);
       if (useAuthStore.getState().profile !== sessionProfile) return false;
       set(state => ({ ...({ gastos: [...state.gastos, item] }), _saveError: null }));
@@ -125,7 +127,7 @@ export const useStore = create<AppState>()((set, get) => ({
   updateGasto: async (id, patch) => {
     try {
       const sessionProfile = useAuthStore.getState().profile;
-      const current=get().gastos.find(x=>x.id===id); if(!current) throw new Error('El registro ya no está disponible.'); const item={...current,...patch};
+      const current=get().gastos.find(x=>x.id===id); if(!current) throw new Error('El registro ya no está disponible.'); const item=aplicarDiaDeCobro({...current,...patch});
       await db.gastos.upsert(item);
       if (useAuthStore.getState().profile !== sessionProfile) return false;
       set(state => ({ ...({ gastos: state.gastos.map(x=>x.id===id ? item : x) }), _saveError: null }));
@@ -257,7 +259,7 @@ export const useStore = create<AppState>()((set, get) => ({
     try {
       const sessionProfile = useAuthStore.getState().profile;
       
-      item={...item,categoria:normalizeEventCategory(item.categoria)};
+      item=aplicarDiaDeCobro({...item,categoria:normalizeEventCategory(item.categoria)});
       await db.gastosEvento.insert(item);
       if (useAuthStore.getState().profile !== sessionProfile) return false;
       set(state => ({ ...({ gastosEvento: [...state.gastosEvento, item] }), _saveError: null }));
@@ -267,7 +269,7 @@ export const useStore = create<AppState>()((set, get) => ({
   updateGastoEvento: async (id, patch) => {
     try {
       const sessionProfile = useAuthStore.getState().profile;
-      const current=get().gastosEvento.find(x=>x.id===id); if(!current) throw new Error('El registro ya no está disponible.'); const item={...current,...patch};
+      const current=get().gastosEvento.find(x=>x.id===id); if(!current) throw new Error('El registro ya no está disponible.'); const item=aplicarDiaDeCobro({...current,...patch});
       item.categoria=normalizeEventCategory(item.categoria);
       await db.gastosEvento.upsert(item);
       if (useAuthStore.getState().profile !== sessionProfile) return false;

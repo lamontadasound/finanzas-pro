@@ -6,6 +6,7 @@ import { cobrosDeIngreso, desglosePendiente } from './cobros';
 import { gastoEventoConIVA, gastoEventoSinIVA } from './ingresoRentabilidad';
 import { sublineaDeIngreso, labelSublinea, type SublineaId } from './sublineas';
 import { pendienteDe } from './contabilidad';
+import { aPagarGasto, aPagarGastoEvento } from './pagoGasto';
 
 export type TipoMov = 'Entrada' | 'Salida';
 export type Origen = 'cobro' | 'gasto_evento' | 'gasto_general' | 'socio' | 'inversion';
@@ -13,12 +14,15 @@ export interface Movimiento {
   id: string; fecha: string; tipo: TipoMov; origen: Origen; origenId: string;
   concepto: string; evento?: string; eventoId?: string; contraparte?: string; categoria?: string;
   sublinea?: SublineaId; cuentaId?: string; metodo?: string; socioId?: string;
-  base: number; iva: number; total: number; saldo?: number;
+  /** Total = base + IVA − retención (la de las facturas de autónomos). */
+  base: number; iva: number; retencion?: number; total: number; saldo?: number;
   /** En cobros: qué pago del evento es (para guardarle la cuenta). */
   pago?: 'reserva' | 'reserva2' | 'resto';
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100 || 0;
+/** Lo que de verdad sale de la cuenta y, si la hay, la retención que se descuenta. */
+const neto = (total: number, aPagar: number) => (aPagar === total ? { total } : { total: aPagar, retencion: r2(total - aPagar) });
 const LABEL_SOCIO: Record<string, string> = {
   aportacion_personal: 'Aportación de capital', reintegro_aportacion: 'Retirada de capital', reparto_beneficio_cobrado: 'Reparto de beneficio',
   adelanto_socio: 'Adelanto del socio', devolucion_adelanto: 'Devolución de adelanto', beneficio_reinvertido: 'Beneficio reinvertido', ajuste: 'Ajuste',
@@ -39,11 +43,11 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
     if (g.estadoPago !== 'pagado') continue;
     const i = ev.get(g.ingresoId);
     const base = r2(gastoEventoSinIVA(g)), total = r2(gastoEventoConIVA(g));
-    out.push({ id: `gev:${g.id}`, fecha: g.fecha.slice(0, 10), tipo: 'Salida', origen: 'gasto_evento', origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : undefined, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base, iva: r2(total - base), total });
+    out.push({ id: `gev:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_evento', origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : undefined, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base, iva: r2(total - base), ...neto(total, aPagarGastoEvento(g)) });
   }
   for (const g of o.gastos) {
     if (g.estadoPago !== 'pagado') continue;
-    out.push({ id: `gas:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_general', origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base: r2(g.baseImponible), iva: r2(g.importeIVA), total: r2(g.total) });
+    out.push({ id: `gas:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_general', origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, metodo: g.metodoPago, socioId: g.socioId, base: r2(g.baseImponible), iva: r2(g.importeIVA), ...neto(r2(g.total), aPagarGasto(g)) });
   }
   const socios = new Map(o.socios.map((s) => [s.id, s.nombre]));
   const facturas = new Map((o.facturas ?? []).map((f) => [f.id, f]));
@@ -60,7 +64,7 @@ export function construirMovimientos(o: { ingresos: Ingreso[]; gastos: Gasto[]; 
   for (const e of o.equipo ?? []) {
     if (!e.enCaja) continue;
     const n = e.cantidad ?? 1, base = r2(e.baseImponible * n), total = r2(e.total * n);
-    out.push({ id: `inv:${e.id}`, fecha: e.fechaCompra.slice(0, 10), tipo: 'Salida', origen: 'inversion', origenId: e.id, concepto: n > 1 ? `${e.nombre} (×${n})` : e.nombre, contraparte: e.proveedor, categoria: 'Inversión', cuentaId: e.cuentaId, metodo: e.formaPago, base, iva: r2(total - base), total });
+    out.push({ id: `inv:${e.id}`, fecha: e.fechaCompra.slice(0, 10), tipo: 'Salida', origen: 'inversion', origenId: e.id, concepto: n > 1 ? `${e.nombre} (×${n})` : e.nombre, contraparte: e.proveedor, categoria: 'Inversión', sublinea: e.sublinea, cuentaId: e.cuentaId, metodo: e.formaPago, base, iva: r2(total - base), total });
   }
   return out;
 }
@@ -123,11 +127,11 @@ export function construirPendientes(o: { ingresos: Ingreso[]; gastos: Gasto[]; g
     if (g.estadoPago === 'pagado') continue;
     const i = ev.get(g.ingresoId);
     const base = r2(gastoEventoSinIVA(g)), total = r2(gastoEventoConIVA(g));
-    out.push({ id: `pg:${g.id}`, fecha: g.fecha.slice(0, 10), tipo: 'Salida', origen: 'gasto_evento', origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : undefined, cuentaId: g.cuentaId, socioId: g.socioId, base, iva: r2(total - base), total });
+    out.push({ id: `pg:${g.id}`, fecha: (g.fechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_evento', origenId: g.id, concepto: g.concepto, evento: i?.concepto, eventoId: i?.id, contraparte: g.proveedor, categoria: g.categoria, sublinea: i ? sublineaDeIngreso(i) : undefined, cuentaId: g.cuentaId, socioId: g.socioId, base, iva: r2(total - base), ...neto(total, aPagarGastoEvento(g)) });
   }
   for (const g of o.gastos) {
     if (g.estadoPago === 'pagado') continue;
-    out.push({ id: `pgg:${g.id}`, fecha: (g.proximaFechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_general', origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, socioId: g.socioId, base: r2(g.baseImponible), iva: r2(g.importeIVA), total: r2(g.total) });
+    out.push({ id: `pgg:${g.id}`, fecha: (g.fechaPago || g.proximaFechaPago || g.fecha).slice(0, 10), tipo: 'Salida', origen: 'gasto_general', origenId: g.id, concepto: g.concepto, contraparte: g.proveedor, categoria: g.categoria, cuentaId: g.cuentaId, socioId: g.socioId, base: r2(g.baseImponible), iva: r2(g.importeIVA), ...neto(r2(g.total), aPagarGasto(g)) });
   }
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
 }

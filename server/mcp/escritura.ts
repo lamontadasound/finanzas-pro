@@ -3,6 +3,7 @@
 // - «idempotency_key» evita duplicados si Claude repite la llamada;
 // - todo queda en el Historial (tabla mcp_auditoria) con el antes y el después;
 // - importes validados (≥ 0, 2 decimales) e IVA solo 0, 4, 10 o 21 %.
+import { aplicarDiaDeCobro, elegirProveedor } from '../../src/lib/pagoGasto';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Datos, escribir, ok, fallo, noDisponible, r2, importe, type Contexto, type Respuesta } from './datos';
@@ -94,18 +95,20 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
   // ── Gastos ─────────────────────────────────────────────────────────────────
   reg('create_expense', 'Apunta un gasto. Con evento_id es un gasto de ese evento; sin él, un gasto general. Importe SIN IVA y porcentaje de IVA, o sin_iva=true si se pagó sin factura (técnico, montador…). Si es un pago a un socio por trabajar, indica el socio.', {
     concepto: z.string().min(2).max(200), fecha: Fecha, base: Euros.describe('Importe sin IVA'), iva_pct: Iva.optional(), sin_iva: z.boolean().optional(), categoria: z.string().min(2).max(60),
-    evento_id: z.string().optional(), proveedor: z.string().max(120).optional(), pagado: z.boolean().optional().describe('true si ya está pagado'), metodo: Metodo.optional(), cuenta: z.string().optional(), socio: z.string().optional(), notas: z.string().max(1000).optional(),
+    evento_id: z.string().optional(), proveedor: z.string().max(120).optional(), pagado: z.boolean().optional().describe('true si ya está pagado'), fecha_cobro: Fecha.optional().describe('Día en que se cobra: si es futuro, queda pendiente y ese día sale solo de la cuenta'), a_quien: z.enum(['empresa', 'autonomo']).optional().describe('Quién emite la factura'), retencion_pct: z.number().min(0).max(50).optional().describe('Solo autónomos: % de retención sobre la base (7 si no se indica)'), metodo: Metodo.optional(), cuenta: z.string().optional(), socio: z.string().optional(), notas: z.string().max(1000).optional(),
   }, async (a, c, d) => {
     if (!a.sin_iva && a.iva_pct === undefined) throw new Error('Indica iva_pct (0, 4, 10, 21) o sin_iva=true.');
     const pct = a.sin_iva ? 0 : a.iva_pct, imp = desglose(a.base, pct), cuenta = await cuentaValida(d, a.cuenta), socio = await socioValido(d, a.socio), now = new Date().toISOString();
+    const extra = elegirProveedor(a.a_quien, a.retencion_pct);
+    const pago = aplicarDiaDeCobro({ estadoPago: a.pagado ? 'pagado' as const : 'pendiente' as const, fechaPago: a.fecha_cobro ?? (a.pagado ? a.fecha : undefined) }, c.hoy);
     if (a.evento_id) {
       const i = await evento(d, a.evento_id);
-      const g: GastoEvento = { id: uid(), ingresoId: i.id, area: 'montada', fecha: a.fecha, concepto: a.concepto.trim(), categoria: a.categoria.trim(), importe: imp.total, baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, totalConIva: imp.total,
-        sinIva: !!a.sin_iva, facturaRecibida: !a.sin_iva, estadoPago: a.pagado ? 'pagado' : 'pendiente', proveedor: a.proveedor, metodoPago: a.metodo, cuentaId: cuenta, socioId: socio, observaciones: a.notas, tipo: 'variable', createdAt: now };
+      const g: GastoEvento = { ...extra, id: uid(), ingresoId: i.id, area: 'montada', fecha: a.fecha, concepto: a.concepto.trim(), categoria: a.categoria.trim(), importe: imp.total, baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, totalConIva: imp.total,
+        sinIva: !!a.sin_iva, facturaRecibida: !a.sin_iva, estadoPago: pago.estadoPago, fechaPago: pago.fechaPago, proveedor: a.proveedor, metodoPago: a.metodo, cuentaId: cuenta, socioId: socio, observaciones: a.notas, tipo: 'variable', createdAt: now };
       return escribir(c, 'create_expense', a, { entidad: 'gasto_evento', entidadId: g.id, despues: gastoEventoOut(g) }, async () => { await guardar('gastos_evento', toDbGastoEvento(g)); return { creado: true, gasto: gastoEventoOut(g) }; });
     }
-    const g: Gasto = { id: uid(), area: 'montada', lineaNegocio: 'montada_sound', fecha: a.fecha, concepto: a.concepto.trim(), categoria: a.categoria.trim(), tipo: 'variable', proveedor: a.proveedor, baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, total: imp.total,
-      metodoPago: (a.metodo ?? 'transferencia') as PaymentMethod, estadoPago: a.pagado ? 'pagado' : 'pendiente', fechaPago: a.pagado ? a.fecha : undefined, facturaRecibida: !a.sin_iva, deducible: !a.sin_iva && pct > 0, observaciones: a.notas, cuentaId: cuenta, socioId: socio, createdAt: now };
+    const g: Gasto = { ...extra, id: uid(), area: 'montada', lineaNegocio: 'montada_sound', fecha: a.fecha, concepto: a.concepto.trim(), categoria: a.categoria.trim(), tipo: 'variable', proveedor: a.proveedor, baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, total: imp.total,
+      metodoPago: (a.metodo ?? 'transferencia') as PaymentMethod, estadoPago: pago.estadoPago, fechaPago: pago.fechaPago, facturaRecibida: !a.sin_iva, deducible: !a.sin_iva && pct > 0, observaciones: a.notas, cuentaId: cuenta, socioId: socio, createdAt: now };
     return escribir(c, 'create_expense', a, { entidad: 'gasto', entidadId: g.id, despues: gastoGeneralOut(g) }, async () => { await guardar('gastos', toDbGasto(g)); return { creado: true, gasto: gastoGeneralOut(g) }; });
   });
 
@@ -119,7 +122,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     if (x.g.estadoPago === 'pagado') return ok({ ya_pagado: true });
     if (x.tipo === 'general') { const n: Gasto = { ...x.g, estadoPago: 'pagado', fechaPago: a.fecha, metodoPago: (a.metodo ?? x.g.metodoPago) as PaymentMethod, cuentaId: cuenta ?? x.g.cuentaId };
       return escribir(c, 'mark_expense_paid', a, { entidad: 'gasto', entidadId: n.id, antes: { estado_pago: 'pendiente' }, despues: { estado_pago: 'pagado', fecha: a.fecha } }, async () => { await guardar('gastos', toDbGasto(n), n.id); return { pagado: true, gasto: gastoGeneralOut(n) }; }); }
-    const n: GastoEvento = { ...x.g, estadoPago: 'pagado', metodoPago: (a.metodo ?? x.g.metodoPago) as PaymentMethod | undefined, cuentaId: cuenta ?? x.g.cuentaId };
+    const n: GastoEvento = { ...x.g, estadoPago: 'pagado', fechaPago: a.fecha, metodoPago: (a.metodo ?? x.g.metodoPago) as PaymentMethod | undefined, cuentaId: cuenta ?? x.g.cuentaId };
     return escribir(c, 'mark_expense_paid', a, { entidad: 'gasto_evento', entidadId: n.id, antes: { estado_pago: 'pendiente' }, despues: { estado_pago: 'pagado', fecha: a.fecha } }, async () => { await guardar('gastos_evento', toDbGastoEvento(n), n.id); return { pagado: true, gasto: gastoEventoOut(n) }; });
   });
 
@@ -263,7 +266,7 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
     escribir(c, 'create_client', a, { entidad: 'cliente', despues: { nombre: a.nombre } }, async () => { const id = await c.acceso.crearCliente(a.nombre); return { creado: true, id, aviso: 'Completa sus datos en Base de datos.' }; }));
 
   // ── Caja y socios ──────────────────────────────────────────────────────────
-  reg('add_cash_balance', 'Apunta el saldo real de una cuenta (CaixaBank, Efectivo…) en una fecha. Es una foto del saldo, no un movimiento.', { cuenta: z.string(), fecha: Fecha, importe: z.number().finite().min(-1_000_000).max(10_000_000), nota: z.string().max(300).optional() }, async (a, c, d) => {
+  reg('add_cash_balance', 'Apunta el saldo real de una cuenta (Revolut, Papel, Revolut Casino, CaixaBank…) en una fecha. Es una foto del saldo, no un movimiento.', { cuenta: z.string(), fecha: Fecha, importe: z.number().finite().min(-1_000_000).max(10_000_000), nota: z.string().max(300).optional() }, async (a, c, d) => {
     const cuentas = await d.cuentas(), id = await cuentaValida(d, a.cuenta) as string, e = { cuentaId: id, fecha: a.fecha, importe: a.importe, nota: a.nota ?? '' };
     const err = validarSaldo(e, cuentas, c.hoy); if (err) throw new Error(err);
     return escribir(c, 'add_cash_balance', a, { entidad: 'saldo_caja', despues: { cuenta: cuentas.find((x) => x.id === id)?.nombre, fecha: a.fecha, importe: r2(a.importe) } }, async () => {

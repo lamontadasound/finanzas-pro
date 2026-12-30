@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useConfirmStore } from '../../store/useConfirmStore';
 
 export const ConfirmDialog = () => {
-  const { open, message, confirm, cancel, title, confirmLabel } = useConfirmStore();
+  const { open, message, confirm, cancel, title, confirmLabel, peligro } = useConfirmStore();
   return (
     <AnimatePresence>
       {open && (
@@ -22,8 +22,8 @@ export const ConfirmDialog = () => {
             className="relative bg-white border border-gray-200 rounded-card shadow-popover p-6 max-w-sm w-full"
           >
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0">
-                <AlertTriangle size={20} className="text-red-500" />
+              <div className={`w-10 h-10 rounded-full ${peligro ? 'bg-red-100' : 'bg-gray-100'} flex items-center justify-center flex-shrink-0`}>
+                <AlertTriangle size={20} className={peligro ? 'text-red-500' : 'text-gray-700'} />
               </div>
               <h3 className="text-base font-semibold text-gray-900">{title}</h3>
             </div>
@@ -37,7 +37,7 @@ export const ConfirmDialog = () => {
               </button>
               <button
                 onClick={confirm}
-                className="px-4 py-2 bg-red-500 text-white text-sm font-semibold rounded-lg hover:bg-red-600 transition-colors"
+                className={`px-4 py-2 text-white text-sm font-semibold rounded-lg transition-colors ${peligro ? 'bg-red-500 hover:bg-red-600' : 'bg-gray-900 hover:bg-black'}`}
               >
                 {confirmLabel}
               </button>

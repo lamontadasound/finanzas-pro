@@ -1,3 +1,4 @@
+import { sublineaDeIngreso } from '../../lib/sublineas';
 import {useSearchParams} from 'react-router-dom';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {ingresoRentabilidad,gastoEventoSinIVA,gastoEventoConIVA} from '../../lib/ingresoRentabilidad';
@@ -98,6 +99,8 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<GastoEvento | null>(null);
   const [form, setForm] = useState<Partial<GastoEvento>>({});
+  const eventoForm = form.ingresoId ? ingresoDe(form.ingresoId) : undefined;
+  const sublineaForm = eventoForm ? sublineaDeIngreso(eventoForm) : undefined;
   const [filterCategoria] = useState<GastoEventoCategoria | ''>('');
 
   const gastosFiltrados = useMemo(
@@ -480,12 +483,12 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
               <label className="label-form">Fecha</label>
               <input type="date" value={form.fecha ?? ''} onChange={(e) => setForm((f) => ({ ...f, fecha: e.target.value }))} className="input-form" />
             </div>
-            <EventExpensePaymentFields conCuenta={area === 'montada'} value={form} onChange={patch => setForm(f => f ? {...f,...patch} : f)} />
+            <EventExpensePaymentFields conCuenta={area === 'montada'} sublinea={sublineaForm} value={form} onChange={patch => setForm(f => f ? {...f,...patch} : f)} />
               <div>
               <label className="label-form">Categoría</label>
               <EventCategoryField value={form.categoria} onChange={categoria => setForm(f => ({...f,categoria}))} />
             </div>
-            <EventExpenseVatFields value={form} onChange={patch=>setForm(f=>({...f,...patch}))}/>
+            <EventExpenseVatFields conRetencion={area === 'montada'} value={form} onChange={patch=>setForm(f=>({...f,...patch}))}/>
 
             <div>
               <label className="label-form">Pagado por</label>

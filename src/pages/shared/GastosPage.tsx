@@ -1,6 +1,8 @@
 import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
 import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
+import { DiaCobroField, ProveedorRetencionFields } from '../../components/forms/PagoGastoFields';
+import { aPagarGasto, elegirEstado, metodoDeCuenta } from '../../lib/pagoGasto';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {useExpenseCategories,categoryColor} from '../../lib/expenseCategoryConfig';
 import { resolveLinea } from '../../config/resolveLinea';
@@ -31,7 +33,7 @@ const MESES_FULL = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Juli
 const TIPOS_GASTO: GastoTipo[] = ['fijo', 'variable'];
 const PAGADORES: PagadoPor[] = ['La Montada', 'Julia', 'Rodrigo', 'Julia y Rodrigo', 'Marco'];
 const METODOS: PaymentMethod[] = ['efectivo', 'transferencia', 'tarjeta', 'cheque', 'bizum', 'otro'];
-const PCTS_IVA = [0, 10, 21];
+const PCTS_IVA = [0, 4, 10, 21];
 const PERIODICIDADES = ['Ocasional', 'Mensual', 'Trimestral', 'Anual'] as const;
 type Periodicidad = typeof PERIODICIDADES[number];
 
@@ -176,7 +178,8 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
       const fechaBase = new Date(base.fecha);
       for (let i = 1; i <= n; i++) {
         const fecha = sumarPeriodo(fechaBase, periodicidad, i).toISOString().slice(0, 10);
-        const candidato: Gasto = { ...base, id: uid(), fecha, createdAt: new Date().toISOString() };
+        const fechaPago = base.fechaPago && sumarPeriodo(new Date(base.fechaPago), periodicidad, i).toISOString().slice(0, 10);
+        const candidato: Gasto = { ...base, id: uid(), fecha, fechaPago, createdAt: new Date().toISOString() };
         if (!yaExiste(candidato)) if (!await addGasto(candidato)) return;
       }
     }
@@ -191,7 +194,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
   const delAnio = gastos.filter((g) => new Date(g.fecha).getFullYear() === selectedYear);
   const resumenMeses = Array.from({ length: 12 }, (_, m) => {
     const del = delAnio.filter((g) => new Date(g.fecha).getMonth() === m);
-    return { count: del.length, total: del.reduce((a, g) => a + g.baseImponible, 0), pendiente: del.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + g.total, 0) };
+    return { count: del.length, total: del.reduce((a, g) => a + g.baseImponible, 0), pendiente: del.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + aPagarGasto(g), 0) };
   });
   // Categorías del año, para el reparto visual
   const porCategoria = Object.entries(delAnio.reduce<Record<string, number>>((acc, g) => { acc[g.categoria] = (acc[g.categoria] ?? 0) + g.baseImponible; return acc; }, {}))
@@ -252,7 +255,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
             <Metric label="Sin IVA" value={totalMes} />
             <Metric label="Con IVA" value={enElMes.reduce((a, g) => a + g.total, 0)} delay={0.03} />
             <Metric label="Gastos" value={enElMes.length} kind="count" delay={0.06} />
-            <Metric label="Sin pagar" value={enElMes.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + g.total, 0)} delay={0.09} tone="warning" />
+            <Metric label="Sin pagar" value={enElMes.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + aPagarGasto(g), 0)} delay={0.09} tone="warning" />
           </div>
           {filtered.length === 0 ? <EmptyState icon={<Folder size={22} />} title="Sin gastos este mes" /> : (
             <div className="widget overflow-hidden" style={{ padding: 0 }}>
@@ -319,7 +322,8 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
                 {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
-            {area === 'montada' && <CuentaSelect label="Cuenta" value={form.cuentaId} onChange={(id) => setField('cuentaId', id)} />}
+            {area === 'montada' && <CuentaSelect label="Se cobra en" value={form.cuentaId} onChange={(id, c) => setForm((f) => ({ ...f, cuentaId: id, ...metodoDeCuenta(c, f.metodoPago) }))} />}
+            {area === 'montada' && <DiaCobroField value={form} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />}
             {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setField('socioId', v)} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             {area === 'dj' && (
               <div>
@@ -331,6 +335,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
                 <p className="text-[11px] text-gray-400 mt-1">Se usa para separar la rentabilidad de las inversiones de Real Madrid.</p>
               </div>
             )}
+            {area === 'montada' && <ProveedorRetencionFields value={form} base={form.baseImponible ?? 0} total={form.total ?? 0} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />}
             <div>
               <label className="label-form">Total sin IVA (€)</label>
               <input type="number" step="0.01" value={form.baseImponible ?? 0} onChange={(e) => setField('baseImponible', parseFloat(e.target.value) || 0)} className="input-form" />
@@ -347,7 +352,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
             </div>
             <div>
               <label className="label-form">Estado pago</label>
-              <select value={form.estadoPago} onChange={(e) => setField('estadoPago', e.target.value)} className="input-form">
+              <select value={form.estadoPago} onChange={(e) => setForm((f) => ({ ...f, ...elegirEstado(e.target.value as Gasto['estadoPago'], f.fechaPago) }))} className="input-form">
                 <option value="pendiente">Pendiente</option>
                 <option value="pagado">Pagado</option>
               </select>

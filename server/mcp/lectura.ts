@@ -1,4 +1,5 @@
 // Herramientas de lectura del conector MCP de La Montada.
+import { aPagarGasto, aPagarGastoEvento } from '../../src/lib/pagoGasto';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Datos, ok, noDisponible, paginar, enRango, contiene, importe, r2, type Contexto } from './datos';
@@ -45,11 +46,13 @@ export const gastoEventoOut = (g: GastoEvento) => ({
   id: g.id, tipo: 'evento', evento_id: g.ingresoId, fecha: g.fecha, concepto: g.concepto, categoria: g.categoria, proveedor: g.proveedor ?? null,
   ...importe(gastoEventoSinIVA(g), gastoEventoConIVA(g) - gastoEventoSinIVA(g), gastoEventoConIVA(g)),
   iva_pct: g.sinIva ? 'sin IVA' : g.porcentajeIVA ?? null, sin_desglose_iva: g.baseImponible == null && g.importeIVA == null && !g.sinIva,
+  fecha_pago: g.fechaPago ?? null, a_quien: g.tipoProveedor ?? null, retencion_pct: g.porcentajeRetencion ?? null, a_pagar: aPagarGastoEvento(g),
   estado_pago: g.estadoPago ?? null, metodo: g.metodoPago ?? null, socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null, pagado_por: g.pagadoPor ?? null,
 });
 export const gastoGeneralOut = (g: Gasto) => ({
   id: g.id, tipo: 'general', fecha: g.fecha, fecha_pago: g.fechaPago ?? null, concepto: g.concepto, categoria: g.categoria, proveedor: g.proveedor ?? null,
   ...importe(g.baseImponible, g.importeIVA, g.total), iva_pct: g.porcentajeIVA, deducible: g.deducible,
+  a_quien: g.tipoProveedor ?? null, retencion_pct: g.porcentajeRetencion ?? null, a_pagar: aPagarGasto(g),
   estado_pago: g.estadoPago, metodo: g.metodoPago, socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null, pagado_por: g.pagadoPor ?? null,
 });
 
@@ -62,7 +65,7 @@ export async function panel(ctx: Contexto, d: Datos) {
   const caja = cajaD.est;
   let vencido = 0, futuro = 0;
   for (const i of ingresos) { const p = pendienteDe(i); if (p > 0.01) { if (i.fechaEvento.slice(0, 10) < hoy) vencido += p; else futuro += p; } }
-  const porPagar = generales.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + g.total, 0) + gastosEvento.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + gastoEventoConIVA(g), 0);
+  const porPagar = generales.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + aPagarGasto(g), 0) + gastosEvento.filter((g) => g.estadoPago === 'pendiente').reduce((a, g) => a + aPagarGastoEvento(g), 0);
   const t = trimestreDe(hoy), tq = trimestre(t.year, t.q);
   const benef = (a: string, b: string) => { const ing = ingresos.filter((i) => enRango(i.fechaEvento, a, b)); const s = new Set(ing.map((i) => i.id)); return resultadosPorSublinea(ing, generales.filter((g) => enRango(g.fecha, a, b)), gastosEvento.filter((g) => s.has(g.ingresoId))); };
   const bt = benef(tq.inicio, tq.fin), ba = benef(`${t.year}-01-01`, `${t.year}-12-31`);
@@ -110,7 +113,7 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
 
   reg('list_movements', 'Libro de movimientos: cada entrada (cobros de eventos, aportaciones de socios) y salida (gastos pagados, repartos y retiradas) con base, IVA, total y saldo acumulado desde el primer saldo apuntado en Caja. Orden: más reciente primero.', {
     desde: Fecha.optional().describe('Desde (AAAA-MM-DD)'), hasta: Fecha.optional().describe('Hasta (AAAA-MM-DD)'), tipo: z.enum(['Entrada', 'Salida']).optional(),
-    cuenta: z.string().optional().describe('Nombre o id de la cuenta (CaixaBank, Efectivo…)'), categoria: z.string().optional(), sublinea: Sub.optional(), socio: z.string().optional().describe('Nombre o id del socio'), texto: z.string().optional(), ...Pag,
+    cuenta: z.string().optional().describe('Nombre o id de la cuenta (Revolut, Papel, Revolut Casino, CaixaBank…)'), categoria: z.string().optional(), sublinea: Sub.optional(), socio: z.string().optional().describe('Nombre o id del socio'), texto: z.string().optional(), ...Pag,
   }, async (a, _c, d) => {
     const [ingresos, gastos, gEv, movs, socios, cuentas, saldos, facturas] = await Promise.all([d.ingresos(), d.gastos(), d.gastosEvento(), d.movimientos(), d.socios(), d.cuentas(), d.saldos(), d.facturas()]);
     const cap = ingresosDeCapital(movs);

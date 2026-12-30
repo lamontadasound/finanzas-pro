@@ -18,6 +18,7 @@ import { StatCard } from '../../components/ui/StatCard';
 import { useConfirmStore } from '../../store/useConfirmStore';
 import { subirDocumento, obtenerUrlFirmada, eliminarArchivoStorage } from '../../lib/storage';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
+import { SUBLINEAS } from '../../lib/sublineas';
 import type { InversionArea, Equipo, PaymentMethod, Ingreso, Gasto, GastoEvento } from '../../types';
 import type { LineaId } from '../../config/businessLines';
 
@@ -371,7 +372,10 @@ export const InversionesPage = ({ area }: Props) => {
                 {METODOS.map((m) => <option key={m} value={m}>{m === 'efectivo' ? 'papel' : m}</option>)}
               </select>
             </div>
-            {(form.area ?? 'montada') === 'montada' && <div><CuentaSelect value={form.cuentaId} onChange={(v) => setField('cuentaId', v)} label="Cuenta (Caja)" /><p className="text-xs text-gray-500 mt-1">{editing && !editing.enCaja ? 'Compra anterior a la caja calculada: no sale de Caja.' : 'Sale de Caja y Movimientos; si no eliges cuenta, va a la del método de pago.'}</p></div>}
+            {(form.area ?? 'montada') === 'montada' && <label className="label-form">Apartado
+              <select className="input-form mt-1" value={form.sublinea ?? 'principal'} onChange={(e) => setField('sublinea', e.target.value)}>{SUBLINEAS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
+            </label>}
+            {(form.area ?? 'montada') === 'montada' && <div><CuentaSelect sublinea={form.sublinea ?? 'principal'} value={form.cuentaId} onChange={(v) => setField('cuentaId', v)} label="Cuenta (Caja)" /><p className="text-xs text-gray-500 mt-1">{editing && !editing.enCaja ? 'Compra anterior a la caja calculada: no sale de Caja.' : 'Sale de Caja y Movimientos; si no eliges cuenta, va a la del método de pago.'}</p></div>}
             <div>
               <label className="label-form">Quién lo ha comprado</label>
               <input value={form.comprador ?? ''} onChange={(e) => setField('comprador', e.target.value)} className="input-form" />

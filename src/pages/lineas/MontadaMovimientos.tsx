@@ -89,7 +89,7 @@ export function MontadaMovimientos() {
   const filasExport = () => filtrados.map((x) => ({
     Fecha: x.fecha, Tipo: x.tipo, Concepto: x.concepto, Evento: x.evento ?? '', 'Cliente o proveedor': x.contraparte ?? '', Categoría: x.categoria ?? '',
     Sublínea: etiquetaSublinea(x.sublinea), Cuenta: nombreCuenta(x.cuentaId), Método: x.metodo ? METODOS[x.metodo] ?? x.metodo : '',
-    'Base sin IVA': x.tipo === 'Salida' ? -x.base : x.base, IVA: x.tipo === 'Salida' ? -x.iva : x.iva, Total: x.tipo === 'Salida' ? -x.total : x.total,
+    'Base sin IVA': x.tipo === 'Salida' ? -x.base : x.base, IVA: x.tipo === 'Salida' ? -x.iva : x.iva, Retención: x.retencion ?? 0, Total: x.tipo === 'Salida' ? -x.total : x.total,
     ...(pestana === 'movimientos' ? { 'Saldo acumulado': x.saldo ?? '' } : {}),
   }));
   const nombreArchivo = `${pestana === 'movimientos' ? 'Movimientos' : 'Pendientes'} La Montada ${f.desde ?? 'inicio'} a ${f.hasta ?? hoy()}`;
@@ -119,6 +119,7 @@ export function MontadaMovimientos() {
     { k: 'metodo', label: 'Método', cel: (x) => (x.metodo ? METODOS[x.metodo] ?? x.metodo : '') },
     { k: 'base', label: 'Base sin IVA', r: true, cel: (x) => signo(x, x.base) },
     { k: 'iva', label: 'IVA', r: true, cel: (x) => signo(x, x.iva) },
+    ...(fuente.some((x) => x.retencion) ? [{ k: 'ret', label: 'Retención', r: true, cel: (x: Movimiento) => (x.retencion ? eur(-x.retencion) : '') }] : []),
     { k: 'total', label: 'Total', r: true, cel: (x) => <b>{signo(x, x.total)}</b>, fija: true },
     ...(pestana === 'movimientos' ? [{ k: 'saldo', label: 'Saldo acumulado', r: true, cel: (x: Movimiento) => (x.saldo === undefined ? '' : eur(x.saldo)) }] : []),
   ];

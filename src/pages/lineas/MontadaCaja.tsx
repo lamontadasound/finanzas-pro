@@ -10,8 +10,9 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useConfirmStore } from '../../store/useConfirmStore';
 import { useStore } from '../../store/useStore';
 import { useCajaMontada } from '../../hooks/useCajaMontada';
-import { CLAVE_CAJA_DESDE, DIAS_AVISO, DIFERENCIA_AVISO, comprobarApunte, mapSaldo, ordenarSaldos, toDbSaldo, validarSaldo, type EntradaSaldo, type RawSaldo, type SaldoCaja } from '../../lib/caja';
+import { CLAVE_CAJA_DESDE, sublineaDeCuenta, DIAS_AVISO, DIFERENCIA_AVISO, comprobarApunte, mapSaldo, ordenarSaldos, toDbSaldo, validarSaldo, type EntradaSaldo, type RawSaldo, type SaldoCaja } from '../../lib/caja';
 import type { Movimiento } from '../../lib/movimientos';
+import { labelSublinea } from '../../lib/sublineas';
 
 const hoy = () => new Date().toISOString().slice(0, 10);
 const fechaCorta = (iso: string) => {
@@ -116,14 +117,15 @@ export function MontadaCaja() {
     if (!metodos) return;
     setBusy(true); setError('');
     try {
-      // Un método solo puede ir a una cuenta: se quita de las demás.
-      for (const c of cuentas) {
+      // Dentro de cada apartado, un método solo puede ir a una cuenta: se quita de las demás.
+      const suya = cuentas.find((c) => c.id === metodos.cuentaId)!, hermanas = cuentas.filter((c) => sublineaDeCuenta(c) === sublineaDeCuenta(suya));
+      for (const c of hermanas) {
         const nuevos = c.id === metodos.cuentaId ? metodos.valores : c.metodos.filter((x) => !metodos.valores.includes(x));
         if (nuevos.join() === c.metodos.join()) continue;
         const { error: e } = await supabase.from('cuentas_caja').update({ metodos: nuevos }).eq('id', c.id);
         if (e) throw e;
       }
-      setCuentas((old) => old.map((c) => ({ ...c, metodos: c.id === metodos.cuentaId ? metodos.valores : c.metodos.filter((x) => !metodos.valores.includes(x)) })));
+      setCuentas((old) => old.map((c) => (!hermanas.some((x) => x.id === c.id) ? c : { ...c, metodos: c.id === metodos.cuentaId ? metodos.valores : c.metodos.filter((x) => !metodos.valores.includes(x)) })));
       setMetodos(null);
     } catch (e) { setError(errorTexto(e)); } finally { setBusy(false); }
   };
@@ -172,7 +174,7 @@ export function MontadaCaja() {
               {est.filas.map((f) => (
                 <div key={f.cuenta.id}>
                   <div className="list-row flex-wrap gap-y-1">
-                    <span className="list-main"><b>{f.cuenta.nombre}</b>
+                    <span className="list-main"><b>{f.cuenta.nombre}</b> <span className="text-[12px] text-ink-3">{labelSublinea(sublineaDeCuenta(f.cuenta))}</span>
                       <small>{f.ultimo ? `Saldo real ${eur(f.ultimo.importe)} el ${fechaCorta(f.ultimo.fecha)} (${haceDias(f.dias)})` : 'Sin saldo real'}{est.activa && f.ultimo ? ` · ${f.movimientos.length} movimientos después` : ''}</small>
                       {est.activa && <small>Métodos: {f.cuenta.metodos.length ? f.cuenta.metodos.map(metodoTexto).join(', ') : 'ninguno'}{canEdit && <> · <button type="button" className="underline" onClick={() => { setError(''); setMetodos({ cuentaId: f.cuenta.id, valores: [...f.cuenta.metodos] }); }}>cambiar</button></>}</small>}
                     </span>
@@ -262,7 +264,7 @@ export function MontadaCaja() {
       <Modal isOpen={!!metodos} onClose={() => !busy && setMetodos(null)} title={metodos ? `Métodos de ${nombreCuenta(metodos.cuentaId)}` : ''} size="sm">
         {metodos && <form onSubmit={(ev) => { ev.preventDefault(); void guardarMetodos(); }}>
           {error && <div role="alert" className="banner banner-danger mb-3">{error}</div>}
-          <p className="text-[13px] text-ink-3 mb-2">Los cobros y pagos con estos métodos que no digan cuenta van a esta. Cada método solo puede ir a una cuenta.</p>
+          <p className="text-[13px] text-ink-3 mb-2">Los cobros y pagos con estos métodos que no digan cuenta van a esta. Cada método solo puede ir a una cuenta del mismo apartado.</p>
           <div className="space-y-2">{METODOS.map(([k, label]) => <label key={k} className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={metodos.valores.includes(k)} onChange={(e) => setMetodos({ ...metodos, valores: e.target.checked ? [...metodos.valores, k] : metodos.valores.filter((x) => x !== k) })} />{label}</label>)}</div>
           <div className="sheet-actions">
             <Btn type="button" size="lg" disabled={busy} onClick={() => setMetodos(null)}>Cancelar</Btn>
