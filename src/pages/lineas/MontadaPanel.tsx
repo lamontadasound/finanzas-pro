@@ -47,7 +47,7 @@ const Linea = ({ k, v, rojo }: { k: ReactNode; v: ReactNode; rojo?: boolean }) =
 );
 
 /**
- * Panel de La Montada: todo en una página. El filtro de arriba (audiovisual, casino,
+ * Panel de La Montada: todo en una página. El filtro de arriba (todas, audiovisual, casino,
  * instalaciones) cambia todas las cifras, también la caja, salvo el reparto, que es de la empresa entera.
  * Beneficio = ingresos sin IVA − gastos generales − coste de eventos, como en Resultados.
  */
@@ -55,7 +55,7 @@ export function MontadaPanel() {
   const store = useStore();
   const avisos = useAvisosMontada();
   const hoy = hoyISO();
-  const [sub, setSub] = useState<FiltroSublinea>('principal');
+  const [sub, setSub] = useState<FiltroSublinea>('todas');
   const cajaM = useCajaMontada();
   const [porcentajes, setPorcentajes] = useState<PorcentajeSublinea[]>([]);
   const [asignaciones, setAsignaciones] = useState<AsignacionReparto[]>([]);
@@ -96,7 +96,7 @@ export function MontadaPanel() {
     const vencidos = pend.filter((i) => i.fechaEvento.slice(0, 10) < hoy), futuros = pend.filter((i) => i.fechaEvento.slice(0, 10) >= hoy);
     const pagarEventos = datos.gastosEvento.filter((g) => g.estadoPago === 'pendiente' && ids.has(g.ingresoId));
     // Los gastos generales se pagan con el dinero de Audiovisual.
-    const pagarGenerales = sub === 'principal' ? datos.generales.filter((g) => g.estadoPago === 'pendiente') : [];
+    const pagarGenerales = sub === 'todas' || sub === 'principal' ? datos.generales.filter((g) => g.estadoPago === 'pendiente') : [];
     const cartera = deSub.filter((i) => i.fechaEvento.slice(0, 10) > hoy && i.fechaEvento.slice(0, 10) <= enUnAnio(hoy));
     return {
       vencido: suma(vencidos, pendienteDe), nVencido: vencidos.length, futuro: suma(futuros, pendienteDe), nFuturo: futuros.length,
@@ -151,10 +151,10 @@ export function MontadaPanel() {
   return (
     <div>
       <PageHeader title="Panel"><YearStepper year={year} years={years} onChange={setYear} /></PageHeader>
-      <div className="mb-4"><FiltroSublineas sinTodas value={sub} onChange={setSub} /></div>
+      <div className="mb-4"><FiltroSublineas value={sub} onChange={setSub} /></div>
 
       <div className="dash-wrap"><div className="dash">
-        <Tarjeta color="#d99a00" titulo={`Caja · ${sub === 'todas' ? 'La Montada' : labelSublinea(sub)}`} cents valor={caja.total} a={`${m}/caja`} enlace="Caja y movimientos" delay={0.02}>
+        <Tarjeta color="#d99a00" titulo={sub === 'todas' ? 'Caja' : `Caja · ${labelSublinea(sub)}`} cents valor={caja.total} a={`${m}/caja`} enlace="Caja y movimientos" delay={0.02}>
           {caja.filas.map((f) => <Linea key={f.cuenta.id} k={<>{f.cuenta.nombre}{f.desactualizada && <span className="text-[#a15c00]"> · {f.ultimo ? `${f.dias} días sin comprobar` : 'sin saldo'}</span>}</>} v={f.calculado !== null ? eur2(f.calculado) : '—'} />)}
           {caja.ultimoApunte && <p className="text-[12.5px] text-ink-3">Último saldo real: {fechaCorta(caja.ultimoApunte)}</p>}
           {caja.descuadres.length > 0 && <p className="text-[12.5px] text-[#a15c00]">Descuadre de más de 50 € en {caja.descuadres.join(', ')}.</p>}
@@ -166,7 +166,7 @@ export function MontadaPanel() {
         </Tarjeta>
         <Tarjeta color="#e0483d" titulo="Por pagar" valor={ahora.pagarEventos + ahora.pagarGenerales} a={`${m}/movimientos`} enlace="Pendientes" delay={0.06}>
           <Linea k={`De eventos · ${ahora.nPagarEventos}`} v={eur(ahora.pagarEventos)} />
-          {sub === 'principal' && <Linea k={`Generales · ${ahora.nPagarGenerales}`} v={eur(ahora.pagarGenerales)} />}
+          {(sub === 'todas' || sub === 'principal') && <Linea k={`Generales · ${ahora.nPagarGenerales}`} v={eur(ahora.pagarGenerales)} />}
         </Tarjeta>
         <Tarjeta color="#2f6fd0" titulo="Cartera · próximos 12 meses" valor={ahora.cartera} a={`${m}/eventos`} enlace="Eventos" delay={0.08}>
           <p>{ahora.nCartera} eventos vendidos, sin IVA</p>

@@ -6,8 +6,8 @@ const eur = (v: number) => v.toLocaleString('es-ES', { style: 'currency', curren
 export const OPCIONES_SUBLINEA = [{ value: 'todas' as FiltroSublinea, label: 'Todas' }, ...SUBLINEAS.map((s) => ({ value: s.id as FiltroSublinea, label: s.label }))];
 
 /** Selector Todas / Principal / Casino / Instalaciones. */
-export const FiltroSublineas = ({ value, onChange, sinTodas }: { sinTodas?: boolean; value: FiltroSublinea; onChange: (v: FiltroSublinea) => void }) => (
-  <Segmented id="filtro-sublinea" value={value} onChange={onChange} options={sinTodas ? OPCIONES_SUBLINEA.slice(1) : OPCIONES_SUBLINEA} />
+export const FiltroSublineas = ({ value, onChange }: { value: FiltroSublinea; onChange: (v: FiltroSublinea) => void }) => (
+  <Segmented id="filtro-sublinea" value={value} onChange={onChange} options={OPCIONES_SUBLINEA} />
 );
 
 /** Tabla de ingresos, gastos y beneficio de cada sublínea. */
