@@ -141,9 +141,9 @@ export function horaDeSalida(escribio: string | null | undefined, ahora: Date): 
 /** ¿Tiene La Montada libre el día que pide? Si no se puede mirar, no se afirma nada. */
 export async function diaLibre(db: SupabaseClient, l: Pick<Lead, 'fecha_evento'>, hoy: string): Promise<boolean | undefined> {
   if (!l.fecha_evento) return undefined;
-  const { data, error } = await db.from('ingresos').select('*').eq('fecha_evento', l.fecha_evento);
+  const { data, error } = await db.from('ingresos').select('*').lte('fecha_evento', l.fecha_evento).or(`fecha_evento.eq.${l.fecha_evento},fecha_fin.gte.${l.fecha_evento}`);
   if (error || !data) return undefined;
-  return fechaLibre(l.fecha_evento, data.map(mapIngreso).filter((i) => lineaDeIngreso(i) === 'montada_sound').map((i) => ({ fecha: i.fechaEvento ?? '', estado: i.estadoPago })), hoy);
+  return fechaLibre(l.fecha_evento, data.map(mapIngreso).filter((i) => lineaDeIngreso(i) === 'montada_sound').map((i) => ({ fecha: i.fechaEvento ?? '', fin: i.fechaFin, estado: i.estadoPago })), hoy);
 }
 export function mensajeOK(l: Lead, secreto: string, ahoraMs: number, libre?: boolean): Mensaje {
   const texto = respuestaPreparada(l, casoDe(l), libre), n = nombreLead(l), wa = telWhatsApp(l.telefono), ok = boton(secreto, l, 'enviar', ahoraMs);

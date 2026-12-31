@@ -37,7 +37,7 @@ export function cobrosDe(i: Ingreso) {
   }));
 }
 export const eventoResumen = (i: Ingreso) => ({
-  id: i.id, fecha: i.fechaEvento?.slice(0, 10), concepto: i.concepto, cliente: i.cliente, tipo: i.tipoEvento,
+  id: i.id, fecha: i.fechaEvento?.slice(0, 10), ...(i.fechaFin && { fecha_fin: i.fechaFin }), ...(i.ubicacion && { ubicacion: i.ubicacion }), concepto: i.concepto, cliente: i.cliente, tipo: i.tipoEvento,
   sublinea: labelSublinea(sublineaDeIngreso(i)), iva_pct: i.porcentajeIVA, ...importe(i.baseImponible, i.importeIVA, i.total),
   cobrado: r2(cobradoDe(i)), pendiente: r2(pendienteDe(i)), estado_pago: i.estadoPago, estado_cierre: i.estadoCierre ?? 'abierto',
   responsable_socio_id: i.responsableSocioId ?? null,

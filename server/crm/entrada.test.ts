@@ -336,10 +336,12 @@ describe('Carpeta «Ventas»', () => {
     expect(mensajeOK({ ...lead, primer_contacto: null }, 's', 0).correo?.html).toContain('Enhorabuena');
   });
   it('Disponibilidad: mira los eventos de La Montada de ese día; si falla la consulta, no afirma nada', async () => {
-    const con = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: async () => ({ data, error }) }) }) }) as any, l = { fecha_evento: '2027-06-12' };
+    const con = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ lte: () => ({ or: async () => ({ data, error }) }) }) }) }) as any, l = { fecha_evento: '2027-06-12' };
     const ev = (linea_negocio: string) => ({ id: 'x', area: 'sound', tipo_evento: 'boda', fecha_evento: '2027-06-12', estado_pago: 'pendiente', linea_negocio });
     const ver = (db: any, x: any = l) => diaLibre(db, x, '2026-12-29');
     expect([await ver(con([])), await ver(con([ev('montada_sound')])), await ver(con([ev('dj')])), await ver(con(null, { message: 'x' })), await ver(con([]), { fecha_evento: null })]).toEqual([true, false, true, undefined, undefined]);
+    // Un evento de varios días ocupa también los de en medio.
+    expect(await ver(con([{ ...ev('montada_sound'), fecha_evento: '2027-06-11', fecha_fin: '2027-06-13' }]))).toBe(false);
   });
   it('Tras el OK: a los 15 minutos de escribir y siempre en horario', () => {
     const h = (e: string, a: string) => horaDeSalida(e, new Date(a)).toISOString().slice(0, 16);

@@ -21,7 +21,7 @@ export type RawIngreso = {
   reserva_2_incluye_iva?: boolean | null;
   cuenta_reserva?: string | null; cuenta_reserva_2?: string | null; cuenta_pago?: string | null;
   estado_cierre?: string | null; cerrado_en?: string | null; motivo_sin_factura?: string | null;
-  responsable_socio_id?: string | null; cliente_id?: string | null;
+  responsable_socio_id?: string | null; cliente_id?: string | null; fecha_fin?: string | null; ubicacion?: string | null;
   id: string; area: string; concepto: string; cliente: string;
   empresa: boolean | null;
   tipo_evento: string; evento_id: string | null; fecha_evento: string;
@@ -219,7 +219,7 @@ export const mapIngreso = (r: RawIngreso): Ingreso => ({
   metodoPagoReserva2: (r.metodo_pago_reserva_2 ?? undefined) as Ingreso['metodoPagoReserva'],
   reserva2IncluyeIva: r.reserva_2_incluye_iva ?? undefined,
   cuentaReserva: r.cuenta_reserva ?? undefined, cuentaReserva2: r.cuenta_reserva_2 ?? undefined, cuentaPago: r.cuenta_pago ?? undefined,
-  estadoCierre: r.estado_cierre === 'cerrado' ? 'cerrado' : 'abierto', cerradoEn: r.cerrado_en ?? undefined, motivoSinFactura: r.motivo_sin_factura ?? undefined, responsableSocioId: r.responsable_socio_id ?? undefined, clienteId: r.cliente_id ?? undefined,
+  estadoCierre: r.estado_cierre === 'cerrado' ? 'cerrado' : 'abierto', cerradoEn: r.cerrado_en ?? undefined, motivoSinFactura: r.motivo_sin_factura ?? undefined, responsableSocioId: r.responsable_socio_id ?? undefined, clienteId: r.cliente_id ?? undefined, fechaFin: r.fecha_fin ?? undefined, ubicacion: r.ubicacion ?? undefined,
   reserva: r.reserva == null ? undefined : Number(r.reserva),
   sinFactura: r.sin_factura ?? undefined,
   lineaNegocio: (r.linea_negocio ?? undefined) as Ingreso['lineaNegocio'],
@@ -462,6 +462,7 @@ export const toDbIngreso = (i: Ingreso): RawIngreso => ({
   reserva_2_incluye_iva: i.reserva2IncluyeIva ?? null,
   cuenta_reserva: i.cuentaReserva ?? null, cuenta_reserva_2: i.cuentaReserva2 ?? null, cuenta_pago: i.cuentaPago ?? null,
   estado_cierre: i.estadoCierre ?? 'abierto', cerrado_en: i.cerradoEn ?? null, motivo_sin_factura: i.motivoSinFactura ?? null, responsable_socio_id: i.responsableSocioId ?? null, cliente_id: i.clienteId ?? null,
+  fecha_fin: i.fechaFin && i.fechaFin > (i.fechaEvento ?? '').slice(0, 10) ? i.fechaFin : null, ubicacion: i.ubicacion?.trim().slice(0, 300) || null,
   reserva: i.reserva ?? null, sin_factura: i.sinFactura ?? null,
   linea_negocio: i.lineaNegocio ?? null,
   tiene_reserva: i.tieneReserva ?? null,

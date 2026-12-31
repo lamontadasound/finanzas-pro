@@ -1,3 +1,4 @@
+import { textoVariosDias } from '../../lib/fechasEvento';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, ChevronRight } from 'lucide-react';
@@ -32,7 +33,7 @@ export function IngresoRentabilidad({ ingreso, gastos, onClose, onAddExpense, on
   return (
     <Modal isOpen onClose={onClose} title={ingreso.concepto} size="lg">
       <div className="flex items-center gap-2 flex-wrap -mt-1 mb-5 text-[14px] text-ink-3">
-        <span>{ingreso.cliente}</span><span>·</span><span>{ingreso.fechaEvento}</span><span>·</span><span>{ingreso.tipoEvento}</span>
+        <span>{ingreso.cliente}</span><span>·</span><span>{textoVariosDias(ingreso) || ingreso.fechaEvento}</span>{ingreso.ubicacion && <><span>·</span><span>{ingreso.ubicacion}</span></>}<span>·</span><span>{ingreso.tipoEvento}</span>
         <span className="ml-auto flex gap-2">
           <Pill tone={ESTADO_TONE[ingreso.estadoPago]}>{ESTADO_LABEL[ingreso.estadoPago] ?? ingreso.estadoPago}</Pill>
           {ingreso.numeroFactura && <Pill tone="info">{ingreso.numeroFactura}</Pill>}

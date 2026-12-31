@@ -15,6 +15,7 @@ import { hoyISO } from '../mcp/datos';
 import { diasSinEscribir, planDiario, tocaEscribir } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
 import { correo, push, vacio, type Paquete } from './mensajes';
+import * as fichajes from './fichajes';
 import { URL_APP, claves, destinatarios, enviarCorreo, enviarPush, hayCorreo, ok } from './envios';
 
 const RUTA = '/lineas/montada-sound/crm?vista=volver';
@@ -169,8 +170,20 @@ export default async function handler(req: Peticion, res: ServerResponse) {
       const s = await procesar(repoSimulado(db, cfg), { messageId: `prueba-${n}`, de: 'solicitudes@bodas.net', deNombre: 'Bodas.net', para: '', asunto: ej.asunto, texto: ej.texto, html: '', cabeceras: {}, adjuntos: [], recibido: new Date().toISOString() }, null, { carpeta: true });
       return json(res, 200, s);
     }
+    if (ruta === 'fichajes_preparar' || ruta === 'fichajes_enviar') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Usa POST.' });
+      const u = await usuario(auth);
+      if (!u) return json(res, 401, { error: 'Inicia sesión.' });
+      // Datos del personal: solo administración.
+      const { data: admin } = await db.rpc('is_admin', { p_user_id: u.user.id });
+      if (admin !== true) return json(res, 403, { error: 'Solo la administración puede hacer esto.' });
+      const b = await cuerpo(req) as { trimestre?: string; id?: string; repetir?: boolean };
+      try { return json(res, 200, ruta === 'fichajes_preparar' ? await fichajes.preparar(db, String(b.trimestre ?? ''), hoyISO()) : await fichajes.enviar(db, String(b.id ?? ''), u.user.id, b.repetir === true)); }
+      catch (e) { console.error('fichajes', (e as Error).message); return json(res, 400, { error: (e as Error).message }); }
+    }
     const secreto = process.env.CRON_SECRET;
     if (secreto && auth !== `Bearer ${secreto}`) return json(res, 401, { error: 'No autorizado.' });
+    await fichajes.prepararAutomatico(db, hoyISO()).catch((e: Error) => console.error('fichajes', e.message)); // no frena el CRM
     const r = await ejecutar(db, hoyISO());
     // Sin secreto, quien llame desde fuera no ve nada de los leads.
     return json(res, 200, secreto ? r : { ok: true });

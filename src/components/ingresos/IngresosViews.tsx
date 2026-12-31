@@ -1,3 +1,4 @@
+import { textoVariosDias } from '../../lib/fechasEvento';
 import { motion } from 'framer-motion';
 import { Check, ChevronRight, Plus } from 'lucide-react';
 import type { GastoEvento, Ingreso } from '../../types';
@@ -152,7 +153,7 @@ export const IngresoRows = ({
           <DateGlyph date={i.fechaEvento} />
           <span className="ing-concepto">
             <b>{i.concepto}</b>
-            <small>{i.cliente}</small>
+            <small>{i.cliente}{i.fechaFin ? ` · ${textoVariosDias(i)}` : ''}</small>
             {cierreFor && (() => { const c = cierreFor(i); return c.cerrado
               ? <small className="text-[#1f7a4d]">✓ Cerrado</small>
               : <small className={c.faltas.length ? 'text-[#a15c00]' : 'text-[#1f7a4d]'} title={c.faltas.join('\n')}>{c.faltas.length ? `Abierto · falta: ${c.faltas.join(' · ')}` : 'Abierto · listo para cerrar'}</small>; })()}

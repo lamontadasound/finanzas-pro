@@ -149,6 +149,10 @@ export interface Ingreso {
   eventoId?: string;
   // Fechas
   fechaEvento: string;
+  /** Último día, si dura varios. */
+  fechaFin?: string;
+  /** Dónde es, si no es la ubicación de la ficha. */
+  ubicacion?: string;
   fechaFactura?: string;
   fechaCobroPrevista?: string;
   fechaPago?: string;

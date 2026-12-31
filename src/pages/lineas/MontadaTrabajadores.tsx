@@ -5,6 +5,7 @@ import { Modal } from '../../components/ui/Modal';
 import { PagosTrabajador } from '../../components/empresa/PagosTrabajador';
 import { impuestosDe, pagosDeTrabajador, resumenPagos } from '../../lib/trabajadores';
 import { fmt } from '../../utils/helpers';
+import { FichajesTrimestre } from '../../components/empresa/FichajesTrimestre';
 import { Documentos } from '../../components/empresa/Documentos';
 import { ContratoTrabajadorForm } from '../../components/empresa/ContratoTrabajadorForm';
 import { CATEGORIAS_TRABAJADOR } from '../../lib/empresaDocs';
@@ -85,6 +86,7 @@ export function MontadaTrabajadores() {
         <span className="flex flex-wrap gap-2 mt-3"><Pill tone={deBaja ? 'neutral' : 'positive'}>{deBaja ? `Baja ${fecha(t.baja!)}` : RELACIONES[t.relacion]}</Pill><Pill tone={n ? 'info' : 'warning'}>{n ? `${n} ${n === 1 ? 'contrato' : 'contratos'}` : 'Sin contrato'}</Pill></span>
         {(r.pagado > 0 || r.pendiente > 0) && <span className="block text-[13.5px] mt-3">Pagado <b className="num">{fmt(r.pagado)}</b>{r.pendiente > 0 && <> · pendiente <b className="num">{fmt(r.pendiente)}</b></>}</span>}
       </button>; })}</div>}
+    {!!lista?.length && <FichajesTrimestre trabajadores={lista} onFicha={abrir} />}
 
     <Modal isOpen={!!ficha && !con} onClose={() => !busy && setFicha(null)} title={ficha?.id ? ficha.nombre : 'Nuevo trabajador'} size="xl">{ficha && <div>
       {ficha.id && <div className="mb-4"><Segmented id="trabajador-vista" value={vista} onChange={(x) => { setErrorForm(''); setVista(x); }} options={[{ value: 'datos' as const, label: 'Datos' }, { value: 'contratos' as const, label: 'Contratos' }, { value: 'documentos' as const, label: 'Documentos' }, { value: 'pagos' as const, label: 'Pagos' }]} /></div>}

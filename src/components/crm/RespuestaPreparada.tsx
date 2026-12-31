@@ -14,7 +14,7 @@ export function RespuestaPreparada({ lead }: { lead: Lead }) {
   const enviar = async () => { setEnviando(true); try { setHecho(await llamarCRM<{ ok: boolean; texto: string }>('enviar_primera', { lead: lead.id, texto })); } catch (e) { setHecho({ ok: false, texto: (e as Error).message }); } finally { setEnviando(false); } };
   // El enlace abre el chat; a la vez se apunta en el CRM (y se anula el correo si estaba esperando su hora).
   const porWhatsApp = () => { if (lead.primer_contacto || hecho?.ok) return; void llamarCRM<{ ok: boolean; texto: string }>('enviar_primera', { lead: lead.id, texto, por: 'whatsapp' }).then(setHecho, (e: Error) => setHecho({ ok: false, texto: e.message })); };
-  const ingresos = useStore((s) => s.ingresos), eventos = ingresos.filter((i) => lineaDeIngreso(i) === 'montada_sound').map((i) => ({ fecha: i.fechaEvento ?? '', estado: i.estadoPago }));
+  const ingresos = useStore((s) => s.ingresos), eventos = ingresos.filter((i) => lineaDeIngreso(i) === 'montada_sound').map((i) => ({ fecha: i.fechaEvento ?? '', fin: i.fechaFin, estado: i.estadoPago }));
   // Quien no puede ver los eventos no los tiene cargados: entonces no se afirma que el día esté libre.
   const libre = fechaLibre(lead.fecha_evento, eventos.length ? eventos : null, new Date().toLocaleDateString('en-CA'));
   const c = caso ?? casoDe(lead), texto = editado ?? respuestaPreparada(lead, c, libre);

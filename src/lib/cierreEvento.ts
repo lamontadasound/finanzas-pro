@@ -1,5 +1,6 @@
 // Cierre de eventos: un evento se puede cerrar cuando el cliente lo ha pagado todo.
 // Lo demás que falte (factura, método de un cobro, gastos a medias) se avisa, pero no lo impide.
+import { ultimoDia } from './fechasEvento';
 import type { GastoEvento, Ingreso } from '../types';
 import { cobradoDe } from './contabilidad';
 import { cobrosDeIngreso } from './cobros';
@@ -53,7 +54,7 @@ export function recordatoriosCierre(o: { ingresos: Ingreso[]; hoy: string; socio
   const out: Recordatorio[] = [];
   for (const i of o.ingresos) {
     if (estaCerrado(i) || !i.fechaEvento || i.estadoPago === 'cancelado' || i.estadoPago === 'presupuesto') continue;
-    const dias = o.dias(i.fechaEvento.slice(0, 10), o.hoy);
+    const dias = o.dias(ultimoDia(i), o.hoy);
     if (dias < DIAS_RECORDATORIO) continue;
     const mio = !!o.socioUsuario && i.responsableSocioId === o.socioUsuario;
     const motivo = mio ? 'responsable' : o.esJulia && !i.responsableSocioId ? 'sin_responsable' : o.esJulia && dias >= DIAS_AVISO_JULIA ? 'julia' : null;

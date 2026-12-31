@@ -1,4 +1,5 @@
 // Avisos de La Montada para la campana y el Resumen.
+import { ultimoDia } from './fechasEvento';
 import type { Factura, Gasto, GastoEvento, Ingreso } from '../types';
 import { diferenciaFacturado } from './facturaEventos';
 import { pendienteDe } from './contabilidad';
@@ -30,7 +31,7 @@ export function calcularAvisos(o: { ingresos: Ingreso[]; gastos: Gasto[]; gastos
   const out: Aviso[] = [];
   const ev = o.ingresos.filter(activo);
   for (const i of ev) {
-    const f = i.fechaEvento?.slice(0, 10);
+    const f = ultimoDia(i);
     const nombre = `${i.concepto}${i.cliente ? ` · ${i.cliente}` : ''}`;
     const pend = pendienteDe(i);
     if (f && f < o.hoy && pend > 0.01) {

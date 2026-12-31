@@ -27,7 +27,7 @@ export const ConfirmDialog = () => {
               </div>
               <h3 className="text-base font-semibold text-gray-900">{title}</h3>
             </div>
-            <p className="text-sm text-gray-600 mb-6">{message}</p>
+            <p className="text-sm text-gray-600 mb-6 whitespace-pre-line break-words max-h-[55vh] overflow-y-auto">{message}</p>
             <div className="flex justify-end gap-3">
               <button
                 onClick={cancel}

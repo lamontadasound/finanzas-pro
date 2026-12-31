@@ -19,9 +19,9 @@ const fechaLarga = (f: string) => { const [y, m, d] = f.split('-').map(Number); 
 const nombrePila = (n: string) => { const x = n.trim().split(/\s+/)[0]; return x === x.toLowerCase() || (x.length > 2 && x === x.toUpperCase()) ? x.charAt(0).toUpperCase() + x.slice(1).toLowerCase() : x; };
 
 /** ¿Está libre ese día? Sin fecha, con fecha pasada o sin poder ver los eventos, no se sabe. */
-export function fechaLibre(fecha: string | null | undefined, eventos: { fecha: string; estado?: string }[] | null, hoy: string): boolean | undefined {
+export function fechaLibre(fecha: string | null | undefined, eventos: { fecha: string; fin?: string; estado?: string }[] | null, hoy: string): boolean | undefined {
   if (!fecha || fecha < hoy || !eventos) return undefined;
-  return !eventos.some((e) => e.fecha.slice(0, 10) === fecha.slice(0, 10) && e.estado !== 'cancelado' && e.estado !== 'presupuesto');
+  return !eventos.some((e) => e.fecha.slice(0, 10) <= fecha.slice(0, 10) && (e.fin || e.fecha.slice(0, 10)) >= fecha.slice(0, 10) && e.estado !== 'cancelado' && e.estado !== 'presupuesto');
 }
 
 export function respuestaPreparada(l: Datos, caso: Caso = casoDe(l), libre?: boolean): string {

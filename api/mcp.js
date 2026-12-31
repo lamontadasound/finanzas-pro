@@ -67053,6 +67053,8 @@ var mapIngreso = (r) => ({
   motivoSinFactura: r.motivo_sin_factura ?? void 0,
   responsableSocioId: r.responsable_socio_id ?? void 0,
   clienteId: r.cliente_id ?? void 0,
+  fechaFin: r.fecha_fin ?? void 0,
+  ubicacion: r.ubicacion ?? void 0,
   reserva: r.reserva == null ? void 0 : Number(r.reserva),
   sinFactura: r.sin_factura ?? void 0,
   lineaNegocio: r.linea_negocio ?? void 0,
@@ -67314,6 +67316,8 @@ var toDbIngreso = (i) => ({
   motivo_sin_factura: i.motivoSinFactura ?? null,
   responsable_socio_id: i.responsableSocioId ?? null,
   cliente_id: i.clienteId ?? null,
+  fecha_fin: i.fechaFin && i.fechaFin > (i.fechaEvento ?? "").slice(0, 10) ? i.fechaFin : null,
+  ubicacion: i.ubicacion?.trim().slice(0, 300) || null,
   reserva: i.reserva ?? null,
   sin_factura: i.sinFactura ?? null,
   linea_negocio: i.lineaNegocio ?? null,
@@ -67988,6 +67992,12 @@ async function escribir(ctx, herramienta, o, plan, aplicar) {
   return ok(resultado);
 }
 
+// src/lib/fechasEvento.ts
+var ultimoDia = (e) => {
+  const a = (e.fechaEvento ?? "").slice(0, 10);
+  return e.fechaFin && e.fechaFin > a ? e.fechaFin : a;
+};
+
 // src/lib/cierreEvento.ts
 var eur = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "EUR", useGrouping: "always" });
 var gastoCompleto = (g) => !!g.fecha && (g.importe > 0 || (g.totalConIva ?? 0) > 0) && !!g.estadoPago && (g.porcentajeIVA != null || !!g.sinIva);
@@ -68185,7 +68195,7 @@ function calcularAvisos(o) {
   const out = [];
   const ev = o.ingresos.filter(activo);
   for (const i of ev) {
-    const f = i.fechaEvento?.slice(0, 10);
+    const f = ultimoDia(i);
     const nombre = `${i.concepto}${i.cliente ? ` \xB7 ${i.cliente}` : ""}`;
     const pend = pendienteDe(i);
     if (f && f < o.hoy && pend > 0.01) {
@@ -68330,6 +68340,8 @@ function cobrosDe(i) {
 var eventoResumen = (i) => ({
   id: i.id,
   fecha: i.fechaEvento?.slice(0, 10),
+  ...i.fechaFin && { fecha_fin: i.fechaFin },
+  ...i.ubicacion && { ubicacion: i.ubicacion },
   concepto: i.concepto,
   cliente: i.cliente,
   tipo: i.tipoEvento,
@@ -68811,6 +68823,11 @@ var desglose = (base, pct) => {
   const iva = r27(base * pct / 100);
   return { base: r27(base), iva, total: r27(base + iva) };
 };
+var finValido = (ini, fin) => {
+  if (!fin) return {};
+  if (fin < ini) throw new Error("El \xFAltimo d\xEDa no puede ser anterior al primero.");
+  return { fechaFin: fin > ini ? fin : void 0 };
+};
 function registrarEscritura(server, ctx) {
   const reg = (name, description, inputSchema, fn) => server.registerTool(name, { description, inputSchema: { ...inputSchema, ...Comunes }, annotations: { readOnlyHint: false, destructiveHint: false } }, async (a) => {
     const c = ctx();
@@ -68846,7 +68863,9 @@ function registrarEscritura(server, ctx) {
   reg("create_event", "Crea un evento de La Montada. El importe se da SIN IVA (base) y se calcula el IVA. La subl\xEDnea sale del tipo: Casino \u2192 Casino, Instalaci\xF3n \u2192 Instalaciones, el resto \u2192 Audiovisual.", {
     concepto: external_exports.string().min(2).max(200),
     cliente: external_exports.string().min(1).max(200),
-    fecha: Fecha2.describe("Fecha del evento"),
+    fecha: Fecha2.describe("Fecha del evento (primer d\xEDa)"),
+    fecha_fin: Fecha2.optional().describe("\xDAltimo d\xEDa, solo si dura varios"),
+    ubicacion: external_exports.string().max(300).optional().describe("D\xF3nde es ese d\xEDa"),
     tipo: external_exports.string().min(2).max(60).describe("Boda, Evento, Casino, Instalaci\xF3n, Alquiler\u2026"),
     base: Euros.describe("Importe sin IVA"),
     iva_pct: Iva.default(21),
@@ -68864,6 +68883,8 @@ function registrarEscritura(server, ctx) {
       empresa: !!a.empresa,
       tipoEvento: a.tipo.trim(),
       fechaEvento: a.fecha,
+      ...finValido(a.fecha, a.fecha_fin),
+      ubicacion: a.ubicacion?.trim() || void 0,
       baseImponible: imp.base,
       porcentajeIVA: a.iva_pct,
       importeIVA: imp.iva,
@@ -68887,6 +68908,8 @@ function registrarEscritura(server, ctx) {
     concepto: external_exports.string().min(2).max(200).optional(),
     cliente: external_exports.string().min(1).max(200).optional(),
     fecha: Fecha2.optional(),
+    fecha_fin: Fecha2.optional().describe("\xDAltimo d\xEDa, si dura varios; la misma fecha del evento = un solo d\xEDa"),
+    ubicacion: external_exports.string().max(300).optional(),
     tipo: external_exports.string().min(2).max(60).optional(),
     base: Euros.optional(),
     iva_pct: Iva.optional(),
@@ -68901,6 +68924,8 @@ function registrarEscritura(server, ctx) {
       ...a.concepto && { concepto: a.concepto.trim() },
       ...a.cliente && { cliente: a.cliente.trim() },
       ...a.fecha && { fechaEvento: a.fecha },
+      ...a.fecha_fin && finValido(a.fecha ?? i.fechaEvento.slice(0, 10), a.fecha_fin),
+      ...a.ubicacion !== void 0 && { ubicacion: a.ubicacion.trim() || void 0 },
       ...a.tipo && { tipoEvento: a.tipo.trim() },
       ...a.notas !== void 0 && { notas: a.notas },
       ...imp && { baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, total: imp.total },

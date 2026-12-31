@@ -30,6 +30,7 @@ const Comunes = {
 };
 const desglose = (base: number, pct: number) => { const iva = r2(base * pct / 100); return { base: r2(base), iva, total: r2(base + iva) }; };
 
+const finValido = (ini: string, fin?: string) => { if (!fin) return {}; if (fin < ini) throw new Error('El último día no puede ser anterior al primero.'); return { fechaFin: fin > ini ? fin : undefined }; };
 export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
   const reg = (name: string, description: string, inputSchema: Record<string, z.ZodTypeAny>, fn: (a: any, c: Contexto, d: Datos) => Promise<Respuesta>) =>
     server.registerTool(name, { description, inputSchema: { ...inputSchema, ...Comunes }, annotations: { readOnlyHint: false, destructiveHint: false } }, async (a: any) => {
@@ -45,24 +46,24 @@ export function registrarEscritura(server: McpServer, ctx: () => Contexto) {
 
   // ── Eventos ────────────────────────────────────────────────────────────────
   reg('create_event', 'Crea un evento de La Montada. El importe se da SIN IVA (base) y se calcula el IVA. La sublínea sale del tipo: Casino → Casino, Instalación → Instalaciones, el resto → Audiovisual.', {
-    concepto: z.string().min(2).max(200), cliente: z.string().min(1).max(200), fecha: Fecha.describe('Fecha del evento'), tipo: z.string().min(2).max(60).describe('Boda, Evento, Casino, Instalación, Alquiler…'),
+    concepto: z.string().min(2).max(200), cliente: z.string().min(1).max(200), fecha: Fecha.describe('Fecha del evento (primer día)'), fecha_fin: Fecha.optional().describe('Último día, solo si dura varios'), ubicacion: z.string().max(300).optional().describe('Dónde es ese día'), tipo: z.string().min(2).max(60).describe('Boda, Evento, Casino, Instalación, Alquiler…'),
     base: Euros.describe('Importe sin IVA'), iva_pct: Iva.default(21), empresa: z.boolean().optional().describe('true si el cliente es empresa'), notas: z.string().max(2000).optional(), responsable: z.string().optional().describe('Socio que lleva el evento'),
   }, async (a, c, d) => {
     const imp = desglose(a.base, a.iva_pct);
-    const i: Ingreso = { id: uid(), area: 'montada', lineaNegocio: 'montada_sound', concepto: a.concepto.trim(), cliente: a.cliente.trim(), empresa: !!a.empresa, tipoEvento: a.tipo.trim(), fechaEvento: a.fecha,
+    const i: Ingreso = { id: uid(), area: 'montada', lineaNegocio: 'montada_sound', concepto: a.concepto.trim(), cliente: a.cliente.trim(), empresa: !!a.empresa, tipoEvento: a.tipo.trim(), fechaEvento: a.fecha, ...finValido(a.fecha, a.fecha_fin), ubicacion: a.ubicacion?.trim() || undefined,
       baseImponible: imp.base, porcentajeIVA: a.iva_pct, importeIVA: imp.iva, total: imp.total, metodoPago: 'transferencia', estadoPago: 'pendiente', pagosRecibidos: 0, facturaEmitida: false, notas: a.notas, createdAt: new Date().toISOString(),
       estadoCierre: 'abierto', responsableSocioId: await socioValido(d, a.responsable) };
     return escribir(c, 'create_event', a, { entidad: 'evento', entidadId: i.id, despues: eventoResumen(i) }, async () => { await guardar('ingresos', toDbIngreso(i)); return { creado: true, evento: eventoResumen(i) }; });
   });
 
   reg('update_event', 'Cambia datos de un evento (concepto, cliente, fecha, tipo, importe sin IVA, IVA, notas, responsable). No toca los cobros.', {
-    id: z.string(), concepto: z.string().min(2).max(200).optional(), cliente: z.string().min(1).max(200).optional(), fecha: Fecha.optional(), tipo: z.string().min(2).max(60).optional(),
+    id: z.string(), concepto: z.string().min(2).max(200).optional(), cliente: z.string().min(1).max(200).optional(), fecha: Fecha.optional(), fecha_fin: Fecha.optional().describe('Último día, si dura varios; la misma fecha del evento = un solo día'), ubicacion: z.string().max(300).optional(), tipo: z.string().min(2).max(60).optional(),
     base: Euros.optional(), iva_pct: Iva.optional(), notas: z.string().max(2000).optional(), responsable: z.string().optional(),
   }, async (a, c, d) => {
     const i = await evento(d, a.id);
     if (i.estadoCierre === 'cerrado') throw new Error('El evento está cerrado: reábrelo en la app antes de cambiarlo.');
     const pct = a.iva_pct ?? i.porcentajeIVA, imp = a.base !== undefined || a.iva_pct !== undefined ? desglose(a.base ?? i.baseImponible, pct) : null;
-    const n: Ingreso = { ...i, ...(a.concepto && { concepto: a.concepto.trim() }), ...(a.cliente && { cliente: a.cliente.trim() }), ...(a.fecha && { fechaEvento: a.fecha }), ...(a.tipo && { tipoEvento: a.tipo.trim() }),
+    const n: Ingreso = { ...i, ...(a.concepto && { concepto: a.concepto.trim() }), ...(a.cliente && { cliente: a.cliente.trim() }), ...(a.fecha && { fechaEvento: a.fecha }), ...(a.fecha_fin && finValido(a.fecha ?? i.fechaEvento.slice(0, 10), a.fecha_fin)), ...(a.ubicacion !== undefined && { ubicacion: a.ubicacion.trim() || undefined }), ...(a.tipo && { tipoEvento: a.tipo.trim() }),
       ...(a.notas !== undefined && { notas: a.notas }), ...(imp && { baseImponible: imp.base, porcentajeIVA: pct, importeIVA: imp.iva, total: imp.total }), ...(a.responsable !== undefined && { responsableSocioId: await socioValido(d, a.responsable) }) };
     if (imp && ivaPorCobros(n)) Object.assign(n, totalesEvento(n));
     if (imp) n.estadoPago = estadoPagoDesdeCobrado(n.total, cobradoDe({ ...n, estadoPago: i.estadoPago === 'pagado' ? 'parcial' : i.estadoPago, pagosRecibidos: i.estadoPago === 'pagado' && !i.tieneReserva ? i.total : i.pagosRecibidos }));

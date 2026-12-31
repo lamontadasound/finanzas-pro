@@ -1,3 +1,4 @@
+import { diasEvento } from '../../lib/fechasEvento';
 import {BUSINESS_LINES} from '../../config/businessLines';
 import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
@@ -12,7 +13,7 @@ import { datosDeFactura } from '../../lib/facturaEventos';
 import { sinCapital } from '../../lib/aportaciones';
 import {lineaDeFactura,lineaDeIngreso} from '../../lib/contabilidad';
 import { ClienteEvento } from '../../components/ingresos/ClienteEvento';
-import { cargarCRM } from '../../lib/crmSound';
+import { cargarCRM, type FichaCRM } from '../../lib/crmSound';
 import { crearFicha } from '../../lib/fichas';
 import { fichaPorNombre } from '../../lib/eventoCliente';
 import {useNavigate} from 'react-router-dom';
@@ -264,6 +265,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   };
   // Fichas de la Base de datos, para enlazar el evento con su cliente (solo La Montada).
   const [fichas, setFichas] = useState<Cliente[] | null>(null);
+  const [ubicaciones, setUbicaciones] = useState<FichaCRM[]>([]);
+  const [variosDias, setVariosDias] = useState(false), [finMal, setFinMal] = useState(false);
   const [sinFicha, setSinFicha] = useState(false);
   const [errorFicha, setErrorFicha] = useState('');
   const [facturaEnlace, setFacturaEnlace] = useState<Factura | undefined>();
@@ -276,7 +279,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   useEffect(() => {
     if (!pideFichas) return;
     let activo = true;
-    cargarCRM().then((f) => { if (activo) setFichas(f.map((x) => x.cliente).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))); }).catch(() => { /* sin fichas el evento se guarda igual, solo con el nombre */ });
+    cargarCRM().then((f) => { if (!activo) return; setUbicaciones(f); setFichas(f.map((x) => x.cliente).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))); }).catch(() => { /* sin fichas el evento se guarda igual, solo con el nombre */ });
     return () => { activo = false; };
   }, [pideFichas]);
   const [abrirParams, setAbrirParams] = useSearchParams();
@@ -297,12 +300,12 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     setAbrirParams((p) => { for (const k of ['nuevo', 'cliente', 'concepto', 'fecha', 'tipo']) p.delete(k); return p; }, { replace: true });
   }, [abrirParams, area, filterLinea, setAbrirParams]);
   const openEdit = (i: Ingreso) => {
-    setEditing(i);
+    setEditing(i); setVariosDias(!!i.fechaFin); setFinMal(false);
     setForm({ ...i });
     setMostrarSuplidosForm(allSuplidos.some((s) => s.ingresoId === i.id));
     setShowModal(true);
   };
-  const closeModal = () => { setShowModal(false); setEditing(null); setSinFicha(false); setErrorFicha(''); setFacturaEnlace(undefined); };
+  const closeModal = () => { setShowModal(false); setEditing(null); setVariosDias(false); setFinMal(false); setSinFicha(false); setErrorFicha(''); setFacturaEnlace(undefined); };
 
   // ── Suplidos del ingreso actual (solo DJs) ────────────────────────────────
   const suplidosDelIngreso = useMemo(
@@ -351,7 +354,11 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
     closeSuplidoFormModal();
   };
 
+  // Ubicación de la ficha elegida, solo si la ficha es de estos días: es la que se usa si no se escribe otra.
+  const ubicacionFicha = (() => { const f = ubicaciones.find((x) => x.cliente_id === form.clienteId); return f?.ubicacion_evento && f.fecha_evento && diasEvento({ fechaEvento: form.fechaEvento ?? '', fechaFin: form.fechaFin }).includes(f.fecha_evento) ? f.ubicacion_evento : undefined; })();
+
   const setField = (k: keyof Ingreso, v: unknown) => {
+    if (k === 'fechaFin' || k === 'fechaEvento') setFinMal(false);
     setForm((f) => {
       const next = { ...f, [k]: v };
       if (k === 'baseImponible' || k === 'porcentajeIVA') {
@@ -383,6 +390,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
 
   const save = async () => {
     if (!form.concepto || !form.cliente || guardando.current) return;
+    if (variosDias && (!form.fechaFin || form.fechaFin <= (form.fechaEvento ?? '').slice(0, 10))) { setFinMal(true); return; }
     guardando.current = true;
     try {
     if (editing) {
@@ -617,9 +625,19 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label={permLinea === 'montada_sound' ? 'Nombre del cliente en el evento' : 'Cliente'}>
             <input value={form.cliente ?? ''} onChange={(e) => setField('cliente', e.target.value)} className="input-form" />
           </Field>
-          <Field label="Fecha del evento">
+          {permLinea === 'montada_sound' && <div className="field field-wide">
+            <Chips label="Duración" value={variosDias ? 'varios' : 'uno'} onChange={(x) => { setVariosDias(x === 'varios'); if (x === 'uno') setField('fechaFin', undefined); }} options={[{ value: 'uno', label: 'Un día' }, { value: 'varios', label: 'Varios días' }]} />
+          </div>}
+          <Field label={variosDias ? 'Primer día' : 'Fecha del evento'}>
             <input type="date" value={form.fechaEvento ?? ''} onChange={(e) => setField('fechaEvento', e.target.value)} className="input-form" />
           </Field>
+          {variosDias && <Field label="Último día">
+            <input type="date" min={form.fechaEvento} value={form.fechaFin ?? ''} onChange={(e) => setField('fechaFin', e.target.value || undefined)} className="input-form" aria-invalid={finMal} />
+            {finMal && <p role="alert" className="text-[13px] text-[#d70015] mt-1">Tiene que ser después del primer día.</p>}
+          </Field>}
+          {permLinea === 'montada_sound' && <Field label="Ubicación" hint="La de ese día. También sale en la app de stock">
+            <input value={form.ubicacion ?? ''} maxLength={300} onChange={(e) => setField('ubicacion', e.target.value)} className="input-form" placeholder={ubicacionFicha ?? 'Sin ubicación'} />
+          </Field>}
           {permLinea === 'montada_sound' && <Field label="Responsable" hint="Socio que lo lleva: recibe los recordatorios para cerrarlo">
             <select className="input-form" value={form.responsableSocioId ?? ''} onChange={(e) => setField('responsableSocioId', e.target.value || undefined)}>
               <option value="">Sin asignar</option>
