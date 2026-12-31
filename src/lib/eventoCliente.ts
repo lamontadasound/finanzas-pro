@@ -1,5 +1,5 @@
 import type { Cliente, Factura, Ingreso } from '../types';
-import { clienteCoincide, normalizarCliente } from './crmSound';
+import { clienteCoincide, normalizarCliente } from './clienteNombre';
 
 /** ¿Es de este cliente? Manda el enlace guardado; sin enlace, se compara el nombre. */
 export const eventoEsDe = (i: Pick<Ingreso, 'cliente' | 'clienteId'>, cliente: Cliente, clientes: Cliente[]) =>

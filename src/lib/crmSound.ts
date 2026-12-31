@@ -12,8 +12,7 @@ export const CATEGORIAS = {informacion:'Información y listados',contrato:'Contr
 export type CategoriaCRM = keyof typeof CATEGORIAS;
 export interface FichaCRM {fecha_evento?:string|null;ubicacion_evento?:string|null;cliente_id:string;etapa:keyof typeof ETAPAS;proxima_accion:string;fecha_seguimiento:string|null;notas:string;cliente:Cliente;origen:string;contacto_nombre:string;tipo_servicio:keyof typeof SERVICIOS_CRM;motivo_perdida:string;fecha_cierre:string|null}
 export interface ArchivoCRM {id:string;cliente_id:string;categoria:CategoriaCRM;nombre:string;storage_path:string;created_at:string}
-export const normalizarCliente=(nombre:string)=>nombre.trim().toLocaleLowerCase('es');
-export function clienteCoincide(nombre:string,cliente:Cliente,clientes:Cliente[]){const key=normalizarCliente(nombre);return key!==''&&key===normalizarCliente(cliente.nombre)&&clientes.filter(c=>normalizarCliente(c.nombre)===key).length===1;}
+export { normalizarCliente, clienteCoincide } from './clienteNombre';
 export async function cargarCRM():Promise<FichaCRM[]> {
  const {data,error}=await supabase.from('crm_sound_clientes').select('*,cliente:clientes(*)').is('eliminado_en',null).eq('carpeta_cliente',true).order('created_at',{ascending:false});
  if(error)throw new Error('No se pudieron cargar los clientes. Reintenta.');
