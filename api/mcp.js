@@ -67094,6 +67094,7 @@ var mapGasto = (r) => aplicarDiaDeCobro({
   renovacionAutomatica: r.renovacion_automatica ?? void 0,
   recurrenciaId: r.recurrencia_id ?? void 0,
   socioId: r.socio_id ?? void 0,
+  trabajadorId: r.trabajador_id ?? void 0,
   cuentaId: r.cuenta_id ?? void 0,
   tipoProveedor: r.tipo_proveedor ?? void 0,
   porcentajeRetencion: r.porcentaje_retencion == null ? void 0 : Number(r.porcentaje_retencion)
@@ -67270,6 +67271,7 @@ var mapGastoEvento = (r) => aplicarDiaDeCobro({
   pagadoPor: r.pagado_por ?? void 0,
   metodoPago: r.metodo_pago ?? void 0,
   socioId: r.socio_id ?? void 0,
+  trabajadorId: r.trabajador_id ?? void 0,
   cuentaId: r.cuenta_id ?? void 0,
   sinIva: r.sin_iva ?? false,
   fechaPago: r.fecha_pago ?? void 0,
@@ -67353,6 +67355,7 @@ var toDbGasto = (g) => ({
   renovacion_automatica: g.renovacionAutomatica ?? false,
   recurrencia_id: g.recurrenciaId ?? null,
   socio_id: g.socioId ?? null,
+  trabajador_id: g.trabajadorId ?? null,
   cuenta_id: g.cuentaId ?? null,
   tipo_proveedor: g.tipoProveedor ?? null,
   porcentaje_retencion: g.porcentajeRetencion ?? null
@@ -67485,6 +67488,7 @@ var toDbGastoEvento = (g) => ({
   pagado_por: g.pagadoPor ?? null,
   metodo_pago: g.metodoPago ?? null,
   socio_id: g.socioId ?? null,
+  trabajador_id: g.trabajadorId ?? null,
   cuenta_id: g.cuentaId ?? null,
   sin_iva: g.sinIva ?? false,
   fecha_pago: g.fechaPago || null,

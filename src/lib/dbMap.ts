@@ -50,7 +50,7 @@ export type RawGasto = {
   fecha_inicio_recurrencia: string | null; fecha_fin_recurrencia: string | null;
   proxima_fecha_pago: string | null; renovacion_automatica: boolean | null;
   recurrencia_id: string | null;
-  socio_id?: string | null; cuenta_id?: string | null;
+  socio_id?: string | null; trabajador_id?: string | null; cuenta_id?: string | null;
   tipo_proveedor?: string | null; porcentaje_retencion?: number | string | null;
 };
 
@@ -157,7 +157,7 @@ export type RawGastoEvento = {
   factura_recibida: boolean | null; numero_factura: string | null;
   estado_pago: string | null; proveedor: string | null; tipo: string | null;
   pagado_por: string | null; metodo_pago: string | null;
-  socio_id?: string | null; cuenta_id?: string | null; sin_iva?: boolean | null;
+  socio_id?: string | null; trabajador_id?: string | null; cuenta_id?: string | null; sin_iva?: boolean | null;
   fecha_pago?: string | null; tipo_proveedor?: string | null; porcentaje_retencion?: number | string | null;
 };
 
@@ -252,7 +252,7 @@ export const mapGasto = (r: RawGasto): Gasto => aplicarDiaDeCobro({
   proximaFechaPago: r.proxima_fecha_pago ?? undefined,
   renovacionAutomatica: r.renovacion_automatica ?? undefined,
   recurrenciaId: r.recurrencia_id ?? undefined,
-  socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined,
+  socioId: r.socio_id ?? undefined, trabajadorId: r.trabajador_id ?? undefined, cuentaId: r.cuenta_id ?? undefined,
   tipoProveedor: (r.tipo_proveedor ?? undefined) as Gasto['tipoProveedor'], porcentajeRetencion: r.porcentaje_retencion == null ? undefined : Number(r.porcentaje_retencion),
 });
 
@@ -398,7 +398,7 @@ export const mapGastoEvento = (r: RawGastoEvento): GastoEvento => aplicarDiaDeCo
   proveedor: r.proveedor ?? undefined, tipo: (r.tipo ?? undefined) as GastoEvento['tipo'],
   pagadoPor: (r.pagado_por ?? undefined) as GastoEvento['pagadoPor'],
   metodoPago: (r.metodo_pago ?? undefined) as GastoEvento['metodoPago'],
-  socioId: r.socio_id ?? undefined, cuentaId: r.cuenta_id ?? undefined, sinIva: r.sin_iva ?? false,
+  socioId: r.socio_id ?? undefined, trabajadorId: r.trabajador_id ?? undefined, cuentaId: r.cuenta_id ?? undefined, sinIva: r.sin_iva ?? false,
   fechaPago: r.fecha_pago ?? undefined, tipoProveedor: (r.tipo_proveedor ?? undefined) as Gasto['tipoProveedor'], porcentajeRetencion: r.porcentaje_retencion == null ? undefined : Number(r.porcentaje_retencion),
 });
 
@@ -489,7 +489,7 @@ export const toDbGasto   = (g: Gasto): RawGasto => ({
   proxima_fecha_pago: g.proximaFechaPago ?? null,
   renovacion_automatica: g.renovacionAutomatica ?? false,
   recurrencia_id: g.recurrenciaId ?? null,
-  socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null,
+  socio_id: g.socioId ?? null, trabajador_id: g.trabajadorId ?? null, cuenta_id: g.cuentaId ?? null,
   tipo_proveedor: g.tipoProveedor ?? null, porcentaje_retencion: g.porcentajeRetencion ?? null,
 });
 
@@ -606,7 +606,7 @@ export const toDbGastoEvento = (g: GastoEvento): RawGastoEvento => ({
   factura_recibida: g.facturaRecibida ?? false, numero_factura: g.numeroFactura ?? null,
   estado_pago: g.estadoPago ?? null, proveedor: g.proveedor ?? null,
   tipo: g.tipo ?? null, pagado_por: g.pagadoPor ?? null, metodo_pago: g.metodoPago ?? null,
-  socio_id: g.socioId ?? null, cuenta_id: g.cuentaId ?? null, sin_iva: g.sinIva ?? false,
+  socio_id: g.socioId ?? null, trabajador_id: g.trabajadorId ?? null, cuenta_id: g.cuentaId ?? null, sin_iva: g.sinIva ?? false,
   fecha_pago: g.fechaPago || null, tipo_proveedor: g.tipoProveedor ?? null, porcentaje_retencion: g.porcentajeRetencion ?? null,
 });
 

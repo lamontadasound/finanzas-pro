@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
 import { DiaCobroField, ProveedorRetencionFields } from '../../components/forms/PagoGastoFields';
 import { aPagarGasto, elegirEstado, metodoDeCuenta } from '../../lib/pagoGasto';
+import { TrabajadorField } from '../../components/forms/TrabajadorField';
+import { datosDeTrabajador } from '../../lib/trabajadores';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {useExpenseCategories,categoryColor} from '../../lib/expenseCategoryConfig';
 import { resolveLinea } from '../../config/resolveLinea';
@@ -324,6 +326,7 @@ export const GastosPage = ({ area, filterLinea }: Props) => {
             </div>
             {area === 'montada' && <CuentaSelect label="Se cobra en" value={form.cuentaId} onChange={(id, c) => setForm((f) => ({ ...f, cuentaId: id, ...metodoDeCuenta(c, f.metodoPago) }))} />}
             {area === 'montada' && <DiaCobroField value={form} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />}
+            {area === 'montada' && <TrabajadorField value={form.trabajadorId} onChange={(t) => setForm((f) => ({ ...f, ...datosDeTrabajador(t, f.baseImponible ?? 0) }))} />}
             {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setField('socioId', v)} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             {area === 'dj' && (
               <div>

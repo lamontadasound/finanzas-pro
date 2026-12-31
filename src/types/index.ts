@@ -230,6 +230,8 @@ export interface Gasto {
   recurrenciaId?: string;
   /** Socio al que se le paga por su trabajo (socios.id). */
   socioId?: string;
+  /** Trabajador al que se le paga (trabajadores.id). */
+  trabajadorId?: string;
   /** Cuenta de caja desde la que se pagó (cuentas_caja.id). */
   cuentaId?: string;
   // Línea de negocio del gasto general — para separar la rentabilidad de
@@ -433,6 +435,8 @@ export interface GastoEvento {
   pagadoPor?: PagadoPor;
   /** Socio al que se le paga por su trabajo (socios.id). */
   socioId?: string;
+  /** Trabajador al que se le paga (trabajadores.id). */
+  trabajadorId?: string;
   /** Cuenta de caja desde la que se pagó (cuentas_caja.id). */
   cuentaId?: string;
   /** «Sin IVA»: pagado sin factura (técnico, montador…). Cuenta como IVA indicado. */

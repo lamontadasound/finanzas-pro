@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { clausulasTrabajador, contratoTrabajadorPdf, nuevoContratoTrabajador, nuevoTrabajador, validarContratoTrabajador } from './contratoTrabajador';
-const t = { ...nuevoTrabajador(), nombre: 'Persona Prueba', puesto: 'Técnico de sonido' };
+const t = { ...nuevoTrabajador(), relacion: 'laboral' as const, nombre: 'Persona Prueba', puesto: 'Técnico de sonido' };
 const texto = (c: Parameters<typeof clausulasTrabajador>[0]) => clausulasTrabajador(c).flatMap((x) => [x.titulo, ...x.parrafos]).join('\n');
 describe('Contrato de trabajador', () => {
   it('Temporal: exige la causa y la escribe', () => {
-    const c = { ...nuevoContratoTrabajador(t), tipo: 'temporal' as const };
+    const c = { ...nuevoContratoTrabajador(t), tipo: 'temporal' as const, causa: '' };
     expect(validarContratoTrabajador(c)).toContain('temporal');
     const ok = { ...c, causa: 'Campaña de Navidad' };
     expect(validarContratoTrabajador(ok)).toBeNull(); expect(texto(ok)).toContain('Campaña de Navidad');

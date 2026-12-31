@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Download, Plus, Trash2 } from 'lucide-react';
 import { Btn, Chips, Field, FormGroup, PageHeader, Pill, Segmented } from '../../components/kit';
 import { Modal } from '../../components/ui/Modal';
+import { PagosTrabajador } from '../../components/empresa/PagosTrabajador';
+import { impuestosDe, pagosDeTrabajador, resumenPagos } from '../../lib/trabajadores';
+import { fmt } from '../../utils/helpers';
 import { Documentos } from '../../components/empresa/Documentos';
 import { ContratoTrabajadorForm } from '../../components/empresa/ContratoTrabajadorForm';
 import { CATEGORIAS_TRABAJADOR } from '../../lib/empresaDocs';
@@ -22,8 +25,9 @@ export function MontadaTrabajadores() {
   const emisores = useStore((s) => s.emisores), mapa = useStore((s) => s.proyectoEmisorMap), emisor = resolverEmisorParaLinea(emisores, mapa, 'montada_sound');
   const [lista, setLista] = useState<Trabajador[] | null>(null), [contratos, setContratos] = useState<FilaContrato[]>([]);
   const [error, setError] = useState(''), [errorForm, setErrorForm] = useState(''), [busy, setBusy] = useState(false);
-  const [ficha, setFicha] = useState<Ficha | null>(null), [vista, setVista] = useState<'datos' | 'contratos' | 'documentos'>('datos');
+  const [ficha, setFicha] = useState<Ficha | null>(null), [vista, setVista] = useState<'datos' | 'contratos' | 'documentos' | 'pagos'>('datos');
   const [con, setCon] = useState<{ id?: string; data: ContratoTrabajador } | null>(null);
+  const gastos = useStore((s) => s.gastos), gastosEvento = useStore((s) => s.gastosEvento), ingresos = useStore((s) => s.ingresos);
   const hoy = new Date().toLocaleDateString('en-CA');
   const cargar = useCallback(async () => {
     const [t, c] = await Promise.all([supabase.from('trabajadores').select('*').order('nombre'), supabase.from('trabajador_contratos').select('*').order('created_at', { ascending: false })]);
@@ -38,8 +42,8 @@ export function MontadaTrabajadores() {
     if (!ficha.nombre.trim()) { setErrorForm('Escribe el nombre.'); return; }
     if (ficha.alta && ficha.baja && ficha.baja < ficha.alta) { setErrorForm('La baja es anterior al alta.'); return; }
     setBusy(true); setErrorForm('');
-    const { id, nombre, relacion, puesto, dni, nacimiento, nacionalidad, direccion, email, telefono, num_ss, iban, alta, baja, notas } = ficha;
-    const datos = { nombre: nombre.trim(), relacion, puesto, dni, nacimiento: nacimiento || null, nacionalidad, direccion, email, telefono, num_ss, iban, alta: alta || null, baja: baja || null, notas };
+    const { id, nombre, relacion, puesto, dni, nacimiento, nacionalidad, direccion, email, telefono, num_ss, iban, alta, baja, notas, iva, retencion } = ficha;
+    const datos = { nombre: nombre.trim(), relacion, puesto, dni, nacimiento: nacimiento || null, nacionalidad, direccion, email, telefono, num_ss, iban, alta: alta || null, baja: baja || null, notas, iva: relacion === 'autonomo' || relacion === 'sl' ? iva ?? 21 : null, retencion: relacion === 'autonomo' ? impuestosDe({ relacion, iva, retencion }).retencion : null };
     const r = id ? await supabase.from('trabajadores').update(datos).eq('id', id).select('*').single() : await supabase.from('trabajadores').insert(datos).select('*').single();
     setBusy(false);
     if (r.error) { setErrorForm(mal); return; }
@@ -48,7 +52,7 @@ export function MontadaTrabajadores() {
   };
   const borrar = () => ficha?.id && confirm(`¿Borrar a ${ficha.nombre}? No se puede recuperar. Si ya no trabaja, es mejor ponerle fecha de baja.`, async () => {
     const r = await supabase.from('trabajadores').delete().eq('id', ficha.id!);
-    if (r.error) setErrorForm(r.error.code === '23503' ? 'Tiene contratos o documentos guardados. Ponle fecha de baja, o borra antes esos papeles.' : 'No se ha podido borrar.');
+    if (r.error) setErrorForm(r.error.code === '23503' ? 'Tiene contratos, documentos o pagos guardados. Ponle fecha de baja, o borra antes esos papeles.' : 'No se ha podido borrar.');
     else { setFicha(null); await cargar(); }
   });
   const pdf = (c: ContratoTrabajador) => contratoTrabajadorPdf(c, { razonSocial: emisor?.razonSocial ?? '', nif: emisor?.nifCif ?? '', direccion: emisor?.direccionFiscal ?? '' }).save(`Contrato ${c.nombre.trim()}.pdf`);
@@ -66,6 +70,8 @@ export function MontadaTrabajadores() {
   const borrarContrato = (c: FilaContrato) => confirm(`¿Borrar el contrato «${c.titulo}»? No se puede recuperar.`, async () => { const r = await supabase.from('trabajador_contratos').delete().eq('id', c.id); if (r.error) setErrorForm('No se ha podido borrar.'); await cargar(); });
   const input = (k: 'nombre' | 'puesto' | 'dni' | 'nacionalidad' | 'direccion' | 'email' | 'telefono' | 'num_ss' | 'iban', label: string, wide = false) => <Field label={label} wide={wide}><input className="input-form" autoComplete="off" value={ficha?.[k] ?? ''} onChange={(e) => set(k, e.target.value)} /></Field>;
   const dia = (k: 'nacimiento' | 'alta' | 'baja', label: string) => <Field label={label}><input type="date" className="input-form" value={ficha?.[k] ?? ''} onChange={(e) => set(k, e.target.value || null)} /></Field>;
+  const pct = (k: 'iva' | 'retencion', label: string, normal: number, max: number) => <Field label={label}><input type="number" inputMode="decimal" min="0" max={max} step="0.5" className="input-form num" placeholder={String(normal)} value={ficha?.[k] ?? ''} onChange={(e) => set(k, e.target.value === '' ? null : Math.min(max, Math.max(0, Number(e.target.value))))} /></Field>;
+  const relacion = ficha && <div className="field field-wide"><Chips<Relacion> label="Relación" value={ficha.relacion} onChange={(x) => set('relacion', x)} options={(Object.keys(RELACIONES) as Relacion[]).map((x) => ({ value: x, label: RELACIONES[x] }))} /></div>;
   const suyos = contratos.filter((c) => c.trabajador_id === ficha?.id), alerta = errorForm && <div role="alert" className="banner banner-danger mb-3">{errorForm}</div>;
   const nuevoContrato = () => { if (!ficha) return; setErrorForm(''); setCon({ data: nuevoContratoTrabajador({ ...ficha }, contratos[0]?.contenido.firmante ?? '') }); };
 
@@ -74,17 +80,19 @@ export function MontadaTrabajadores() {
     <p className="text-[13px] text-ink-3 -mt-2 mb-4">Solo lo ve la administración de la app.</p>
     {error && <div role="alert" className="banner banner-danger mb-4">{error}<button className="ml-auto underline" onClick={() => void cargar()}>Reintentar</button></div>}
     {!lista ? <p className="text-ink-3 text-[14px]">Cargando…</p> : !lista.length ? <p className="text-ink-3 text-[14px]">Añade a la primera persona del equipo. Después podrás hacerle el contrato y guardar sus papeles.</p>
-      : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{lista.map((t) => { const n = contratos.filter((c) => c.trabajador_id === t.id).length, deBaja = !!t.baja && t.baja < hoy; return <button key={t.id} type="button" className="widget tile p-5 text-left" onClick={() => abrir(t)}>
+      : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{lista.map((t) => { const n = contratos.filter((c) => c.trabajador_id === t.id).length, r = resumenPagos(pagosDeTrabajador(t.id, { gastos, gastosEvento, ingresos })), deBaja = !!t.baja && t.baja < hoy; return <button key={t.id} type="button" className="widget tile p-5 text-left" onClick={() => abrir(t)}>
         <b className="block text-[16px]">{t.nombre}</b><span className="block text-[13.5px] text-ink-3">{t.puesto || 'Sin puesto'}</span>
         <span className="flex flex-wrap gap-2 mt-3"><Pill tone={deBaja ? 'neutral' : 'positive'}>{deBaja ? `Baja ${fecha(t.baja!)}` : RELACIONES[t.relacion]}</Pill><Pill tone={n ? 'info' : 'warning'}>{n ? `${n} ${n === 1 ? 'contrato' : 'contratos'}` : 'Sin contrato'}</Pill></span>
+        {(r.pagado > 0 || r.pendiente > 0) && <span className="block text-[13.5px] mt-3">Pagado <b className="num">{fmt(r.pagado)}</b>{r.pendiente > 0 && <> · pendiente <b className="num">{fmt(r.pendiente)}</b></>}</span>}
       </button>; })}</div>}
 
     <Modal isOpen={!!ficha && !con} onClose={() => !busy && setFicha(null)} title={ficha?.id ? ficha.nombre : 'Nuevo trabajador'} size="xl">{ficha && <div>
-      {ficha.id && <div className="mb-4"><Segmented id="trabajador-vista" value={vista} onChange={(x) => { setErrorForm(''); setVista(x); }} options={[{ value: 'datos' as const, label: 'Datos' }, { value: 'contratos' as const, label: 'Contratos' }, { value: 'documentos' as const, label: 'Documentos' }]} /></div>}
+      {ficha.id && <div className="mb-4"><Segmented id="trabajador-vista" value={vista} onChange={(x) => { setErrorForm(''); setVista(x); }} options={[{ value: 'datos' as const, label: 'Datos' }, { value: 'contratos' as const, label: 'Contratos' }, { value: 'documentos' as const, label: 'Documentos' }, { value: 'pagos' as const, label: 'Pagos' }]} /></div>}
       {alerta}
       {vista === 'datos' && <form onSubmit={(e) => { e.preventDefault(); void guardar(); }}>
-        <FormGroup title="Persona">{input('nombre', 'Nombre completo', true)}{input('puesto', 'Puesto')}{input('dni', 'DNI / NIE')}{dia('nacimiento', 'Fecha de nacimiento')}{input('nacionalidad', 'Nacionalidad')}{input('telefono', 'Teléfono')}{input('email', 'Email')}{input('direccion', 'Domicilio', true)}</FormGroup>
-        <FormGroup title="Relación con La Montada"><div className="field field-wide"><Chips<Relacion> label="Relación" value={ficha.relacion} onChange={(x) => set('relacion', x)} options={(Object.keys(RELACIONES) as Relacion[]).map((x) => ({ value: x, label: RELACIONES[x] }))} /></div>{dia('alta', 'Alta')}{dia('baja', 'Baja')}{input('num_ss', 'Nº Seguridad Social')}{input('iban', 'Cuenta (IBAN)')}
+        <FormGroup title="Persona">{relacion}{input('nombre', ficha.relacion === 'sl' ? 'Razón social' : 'Nombre completo', true)}{input('puesto', 'Puesto')}{input('dni', ficha.relacion === 'sl' ? 'CIF' : 'DNI / NIE')}{ficha.relacion !== 'sl' && <>{dia('nacimiento', 'Fecha de nacimiento')}{input('nacionalidad', 'Nacionalidad')}</>}{input('telefono', 'Teléfono')}{input('email', 'Email')}{input('direccion', 'Domicilio', true)}</FormGroup>
+        <FormGroup title="Datos de pago y fechas">{(ficha.relacion === 'autonomo' || ficha.relacion === 'sl') && pct('iva', 'IVA (%)', 21, 21)}{ficha.relacion === 'autonomo' && pct('retencion', 'IRPF (%)', 7, 50)}
+          {dia('alta', 'Empieza')}{dia('baja', 'Termina')}{ficha.relacion !== 'sl' && input('num_ss', 'Nº Seguridad Social')}{input('iban', 'Cuenta (IBAN)')}
           <Field label="Notas" wide><textarea className="input-form" rows={2} maxLength={4000} value={ficha.notas} onChange={(e) => set('notas', e.target.value)} /></Field></FormGroup>
         <div className="sheet-actions">{ficha.id && <Btn type="button" variant="danger" size="lg" disabled={busy} onClick={borrar}>Borrar</Btn>}<Btn type="submit" variant="primary" size="lg" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</Btn></div>
       </form>}
@@ -96,6 +104,7 @@ export function MontadaTrabajadores() {
         </div>)}</div>}
         <p className="text-[12.5px] text-ink-3">Cuando esté firmado, súbelo en «Documentos» → Contrato firmado.</p>
       </div>}
+      {vista === 'pagos' && ficha.id && <PagosTrabajador t={{ id: ficha.id, nombre: ficha.nombre, relacion: ficha.relacion, iva: ficha.iva, retencion: ficha.retencion }} />}
       {vista === 'documentos' && ficha.id && <Documentos trabajadorId={ficha.id} categorias={CATEGORIAS_TRABAJADOR} puedeSubir puedeBorrar />}
     </div>}</Modal>
 

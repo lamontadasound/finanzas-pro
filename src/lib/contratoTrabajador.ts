@@ -3,11 +3,13 @@
 import { BLANCO, BROWN, euros, fechaLarga, nuevoDocContrato, parteMontada, v, type EmisorContrato } from './contratoPdfKit';
 
 export type TipoContratoT = 'indefinido' | 'temporal' | 'fijo_discontinuo' | 'servicios';
-export const TIPOS_CONTRATO_T: Record<TipoContratoT, string> = { indefinido: 'Indefinido', temporal: 'Temporal', fijo_discontinuo: 'Fijo discontinuo', servicios: 'Autónomo' };
-export type Relacion = 'laboral' | 'autonomo' | 'socio';
-export const RELACIONES: Record<Relacion, string> = { laboral: 'En nómina', autonomo: 'Autónomo', socio: 'Socio' };
-export interface Trabajador { id: string; nombre: string; relacion: Relacion; puesto: string; dni: string; nacimiento: string | null; nacionalidad: string; direccion: string; email: string; telefono: string; num_ss: string; iban: string; alta: string | null; baja: string | null; notas: string }
-export const nuevoTrabajador = (): Omit<Trabajador, 'id'> => ({ nombre: '', relacion: 'laboral', puesto: '', dni: '', nacimiento: null, nacionalidad: 'Española', direccion: '', email: '', telefono: '', num_ss: '', iban: '', alta: null, baja: null, notas: '' });
+export const TIPOS_CONTRATO_T: Record<TipoContratoT, string> = { indefinido: 'Indefinido', temporal: 'Temporal', fijo_discontinuo: 'Fijo discontinuo', servicios: 'Autónomo o SL' };
+export type Relacion = 'autonomo' | 'sl' | 'laboral' | 'socio';
+export const RELACIONES: Record<Relacion, string> = { autonomo: 'Autónomo', sl: 'SL', laboral: 'Alta', socio: 'Socio' };
+export interface Trabajador { id: string; nombre: string; relacion: Relacion; puesto: string; dni: string; nacimiento: string | null; nacionalidad: string; direccion: string; email: string; telefono: string; num_ss: string; iban: string; alta: string | null; baja: string | null; notas: string;
+  /** IVA e IRPF de sus facturas (%). Vacío = lo habitual: 21 y, si es autónomo, 7. */
+  iva: number | null; retencion: number | null }
+export const nuevoTrabajador = (): Omit<Trabajador, 'id'> => ({ nombre: '', relacion: 'autonomo', puesto: '', dni: '', nacimiento: null, nacionalidad: 'Española', direccion: '', email: '', telefono: '', num_ss: '', iban: '', alta: null, baja: null, notas: '', iva: null, retencion: null });
 
 export interface ContratoTrabajador {
   tipo: TipoContratoT; firmante: string;
@@ -18,12 +20,17 @@ export interface ContratoTrabajador {
   salario?: number; periodo: 'anual' | 'mensual' | 'servicio'; pagas: number;
   prueba: string; vacaciones: number; preaviso: number;
   otros: string; lugarFirma: string; fechaFirma: string;
+  /** Un solo contrato para todos los eventos; el precio se acuerda en cada uno. */
+  todos?: boolean;
+  /** La otra parte es una sociedad: `nombre` es su razón social y `dni` su CIF. */
+  sociedad?: boolean; representante?: string;
 }
+const CAUSA_EVENTOS = 'montaje, atención técnica y desmontaje de los eventos que La Montada contrate, en las fechas de cada evento';
 export const nuevoContratoTrabajador = (t: Pick<Trabajador, 'nombre' | 'dni' | 'direccion' | 'num_ss' | 'iban' | 'puesto' | 'alta' | 'relacion'>, firmante = ''): ContratoTrabajador => ({
-  tipo: t.relacion === 'autonomo' ? 'servicios' : 'indefinido', firmante,
+  tipo: t.relacion === 'autonomo' || t.relacion === 'sl' ? 'servicios' : 'fijo_discontinuo', firmante, todos: true, sociedad: t.relacion === 'sl', representante: '',
   nombre: t.nombre, dni: t.dni, domicilio: t.direccion, numSS: t.num_ss, iban: t.iban,
-  puesto: t.puesto, funciones: '', grupo: '', convenio: '', centro: '', inicio: t.alta ?? '', fin: '', causa: '', llamamiento: '',
-  jornada: 'completa', horas: 40, horario: '', salario: undefined, periodo: t.relacion === 'autonomo' ? 'servicio' : 'anual', pagas: 14,
+  puesto: t.puesto, funciones: '', grupo: '', convenio: '', centro: '', inicio: t.alta ?? '', fin: '', causa: t.relacion === 'autonomo' || t.relacion === 'sl' ? '' : CAUSA_EVENTOS, llamamiento: t.relacion === 'autonomo' || t.relacion === 'sl' ? '' : 'por correo electrónico o WhatsApp',
+  jornada: 'completa', horas: 40, horario: '', salario: undefined, periodo: t.relacion === 'autonomo' || t.relacion === 'sl' ? 'servicio' : 'anual', pagas: 14,
   prueba: '', vacaciones: 30, preaviso: 15, otros: '', lugarFirma: 'Pozuelo de Alarcón', fechaFirma: '',
 });
 export function validarContratoTrabajador(c: ContratoTrabajador): string | null {
@@ -38,11 +45,13 @@ const PERIODO = { anual: 'brutos al año', mensual: 'brutos al mes', servicio: '
 const fecha = (f: string) => (f ? fechaLarga(f) : BLANCO), importe = (n?: number) => (n ? euros(n) : BLANCO);
 
 export function clausulasTrabajador(c: ContratoTrabajador): { titulo: string; parrafos: string[] }[] {
+  const el = c.sociedad ? 'La Empresa colaboradora' : 'El Profesional', marco = c.tipo === 'servicios' && !!c.todos;
   const lista: [string, string[]][] = c.tipo === 'servicios' ? [
-    ['OBJETO', [`El Profesional prestará a La Montada servicios de ${v(c.puesto)}${c.funciones.trim() ? `: ${c.funciones.trim()}` : ''}. Trabaja por cuenta propia, organiza su actividad con autonomía y puede prestar servicios a otros clientes. Este contrato no crea relación laboral.`]],
+    ['OBJETO', [`${el} prestará a La Montada servicios de ${v(c.puesto)}${c.funciones.trim() ? `: ${c.funciones.trim()}` : ''}. Trabaja por cuenta propia, organiza su actividad con autonomía y puede prestar servicios a otros clientes. Este contrato no crea relación laboral.`,
+      ...(marco ? ['Este contrato vale para todos los eventos que La Montada le encargue mientras esté vigente. Cada encargo se confirma por escrito (sirve correo electrónico o WhatsApp) con la fecha, el lugar, el horario, el trabajo y el precio. Ninguna de las partes está obligada a ofrecer ni a aceptar un número mínimo de eventos.'] : [])]],
     ['DURACIÓN', [`Empieza el ${fecha(c.inicio)}${c.fin ? ` y termina el ${fecha(c.fin)}` : ' y sigue vigente hasta que una de las partes lo dé por terminado'}. Cualquiera puede terminarlo avisando por escrito con ${c.preaviso} días de antelación, sin dejar sin atender los servicios ya confirmados.`]],
-    ['PRECIO Y PAGO', [`La Montada pagará ${importe(c.salario)} ${c.periodo === 'anual' ? 'al año' : c.periodo === 'mensual' ? 'al mes' : 'por servicio'}, impuestos indirectos aparte, contra factura correcta con la retención que corresponda. El pago se hará por transferencia a la cuenta ${v(c.iban)}.`]],
-    ['OBLIGACIONES DEL PROFESIONAL', ['El Profesional está dado de alta en Hacienda y en la Seguridad Social, al corriente de pago y con los seguros que exija su actividad, y lo acreditará cuando La Montada se lo pida. Responde de su propio material y cumple las normas de prevención del recinto.']],
+    ['PRECIO Y PAGO', [marco && !c.salario ? `La Montada pagará el precio acordado en cada evento, impuestos indirectos aparte, contra factura correcta${c.sociedad ? '' : ' con la retención que corresponda'}. El pago se hará por transferencia a la cuenta ${v(c.iban)}.` : `La Montada pagará ${importe(c.salario)} ${c.periodo === 'anual' ? 'al año' : c.periodo === 'mensual' ? 'al mes' : 'por servicio'}, impuestos indirectos aparte, contra factura correcta${c.sociedad ? '' : ' con la retención que corresponda'}. El pago se hará por transferencia a la cuenta ${v(c.iban)}.`]],
+    [c.sociedad ? 'OBLIGACIONES DE LA EMPRESA' : 'OBLIGACIONES DEL PROFESIONAL', [`${el} está dado de alta en Hacienda y en la Seguridad Social, al corriente de pago y con los seguros que exija su actividad, y lo acreditará cuando La Montada se lo pida. Responde de su propio material y cumple las normas de prevención del recinto.${c.sociedad ? ' Tiene a su personal de alta y con la formación de prevención al día.' : ''}`]],
   ] : [
     ['PUESTO', [`El Trabajador prestará servicios como ${v(c.puesto)}${c.grupo.trim() ? `, grupo profesional ${c.grupo.trim()}` : ''}${c.funciones.trim() ? `, con estas funciones: ${c.funciones.trim()}` : ''}. Centro de trabajo: ${v(c.centro)}, con desplazamiento a los lugares donde se celebren los eventos o montajes.`]],
     ['DURACIÓN', [
@@ -62,16 +71,16 @@ export function clausulasTrabajador(c: ContratoTrabajador): { titulo: string; pa
   return lista.map(([t, parrafos], i) => ({ titulo: `${i + 1}. ${t}`, parrafos }));
 }
 export function contratoTrabajadorPdf(c: ContratoTrabajador, emisor: EmisorContrato) {
-  const k = nuevoDocContrato(), servicios = c.tipo === 'servicios', parte = servicios ? 'El Profesional' : 'El Trabajador';
+  const k = nuevoDocContrato(), servicios = c.tipo === 'servicios', parte = servicios ? (c.sociedad ? 'La Empresa colaboradora' : 'El Profesional') : 'El Trabajador';
   k.text(servicios ? 'CONTRATO DE PRESTACIÓN DE SERVICIOS' : 'CONTRATO DE TRABAJO', { bold: true, size: 12.5, gap: 1.5 });
-  k.text(`${servicios ? 'Profesional autónomo' : TIPOS_CONTRATO_T[c.tipo]} · ${v(c.nombre)}`, { size: 8.5, color: BROWN, gap: 5 });
+  k.text(`${servicios ? (c.sociedad ? 'Empresa colaboradora' : 'Profesional autónomo') : TIPOS_CONTRATO_T[c.tipo]} · ${v(c.nombre)}`, { size: 8.5, color: BROWN, gap: 5 });
   k.text(parteMontada(emisor, c.firmante));
-  k.text(`De otra parte, ${v(c.nombre)}, con DNI/NIE ${v(c.dni)}, domicilio en ${v(c.domicilio)}${servicios ? '' : ` y número de la Seguridad Social ${v(c.numSS)}`} («${parte}»).`);
+  k.text(c.sociedad && servicios ? `De otra parte, ${v(c.nombre)}, con CIF ${v(c.dni)}, domicilio en ${v(c.domicilio)}, representada por ${v(c.representante ?? '')} («${parte}»).` : `De otra parte, ${v(c.nombre)}, con DNI/NIE ${v(c.dni)}, domicilio en ${v(c.domicilio)}${servicios ? '' : ` y número de la Seguridad Social ${v(c.numSS)}`} («${parte}»).`);
   k.text('Ambas partes se reconocen capacidad suficiente para contratar y acuerdan lo siguiente:', { gap: 4 });
   for (const cl of clausulasTrabajador(c)) { k.titulo(cl.titulo); cl.parrafos.forEach((p) => k.text(p)); }
   if (k.y > k.BOTTOM - 60) k.next(); else k.y += 6;
   k.text(`En prueba de conformidad, ambas partes firman este contrato por duplicado. Lugar: ${v(c.lugarFirma)}. Fecha de firma: ${fecha(c.fechaFirma)}.`, { gap: 0 });
-  k.firmas(['La Montada Sound, S.L.', v(c.firmante)], [parte, v(c.nombre)], 24);
+  k.firmas(['La Montada Sound, S.L.', v(c.firmante)], [parte, v(c.sociedad && servicios ? c.representante ?? '' : c.nombre)], 24);
   k.pie();
   return k.d;
 }

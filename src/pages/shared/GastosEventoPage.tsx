@@ -1,5 +1,7 @@
 import { sublineaDeIngreso } from '../../lib/sublineas';
 import {useSearchParams} from 'react-router-dom';
+import { TrabajadorField } from '../../components/forms/TrabajadorField';
+import { datosDeTrabajador } from '../../lib/trabajadores';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import {ingresoRentabilidad,gastoEventoSinIVA,gastoEventoConIVA} from '../../lib/ingresoRentabilidad';
 import {ExpenseStatus} from '../../components/ui/ExpenseStatus';
@@ -496,6 +498,7 @@ export const GastosEventoPage = ({ area, filterLinea, singularOverride }: Props)
                 {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
+            {area === 'montada' && <TrabajadorField value={form.trabajadorId} onChange={(t) => setForm((f) => { const { total, ...x } = { total: undefined, ...datosDeTrabajador(t, f.baseImponible ?? f.importe ?? 0) }; return { ...f, ...x, ...(t && { sinIva: false, categoria: 'Personal', importe: total ?? 0, totalConIva: total, concepto: f.concepto || t.nombre }) }; })} />}
             {area === 'montada' && <SocioTrabajoField value={form.socioId} onChange={(v) => setForm((f) => ({ ...f, socioId: v }))} texto={`${form.concepto ?? ''} ${form.proveedor ?? ''}`} />}
             <div>
               <label className="label-form">Nº de factura <span className="text-ink-4 font-normal">(si la hay)</span></label>

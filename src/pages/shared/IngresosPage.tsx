@@ -1,6 +1,8 @@
 import {BUSINESS_LINES} from '../../config/businessLines';
 import { useSearchParams } from 'react-router-dom';
 import { CuentaSelect } from '../../components/forms/CuentaSelect';
+import { TrabajadorField } from '../../components/forms/TrabajadorField';
+import { datosDeTrabajador } from '../../lib/trabajadores';
 import { SocioTrabajoField } from '../../components/forms/SocioTrabajoField';
 import { faltasParaCerrar, faltasDetalladas, pendientesDeCompletar, estaCerrado, clasificarCierre, type Falta } from '../../lib/cierreEvento';
 import { sociosMontada } from '../../lib/sociosTrabajo';
@@ -22,8 +24,8 @@ import { EventCategoryField } from '../../components/forms/EventCategoryField';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { Plus, Edit2, Trash2, Folder, ChevronRight } from 'lucide-react';
 import { uid } from '../../utils/helpers';
-import { ReservaFields } from '../../components/forms/ReservaFields';
-import { ivaPorCobros, pendienteDe, tasaCobro, totalesEvento, totalReservasDe } from '../../lib/contabilidad';
+import { CobrosEvento } from '../../components/ingresos/CobrosEvento';
+import { estadoPagoDesdeCobrado, ivaPorCobros, pendienteDe, tasaCobro, totalesEvento, totalReservasDe } from '../../lib/contabilidad';
 import { EventosSwitch } from '../../components/kit/EventosSwitch';
 import { PageHeader, Metric, Btn, FormGroup, Field, Chips, ToggleCard } from '../../components/kit';
 import { FiltroSublineas, DesgloseSublineas } from '../../components/kit/Sublineas';
@@ -86,12 +88,6 @@ const EMPTY = (area: Area, filterLinea?: LineaId): Partial<Ingreso> => ({
   ...(area === 'montada' ? { restanteIncluyeIva: true } : {}),
 });
 
-// Estado automático según importe cobrado: pendiente / parcial / pagado
-const calcularEstado = (total: number, cobrado: number): PaymentStatus => {
-  if (cobrado <= 0) return 'pendiente';
-  if (cobrado < total) return 'parcial';
-  return 'pagado';
-};
 
 export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const allIngresos  = useStore((s) => s.ingresos);
@@ -142,7 +138,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
   const [showSuplidoFormModal, setShowSuplidoFormModal] = useState(false);
   const [editingSuplidoForm, setEditingSuplidoForm] = useState<Suplido | null>(null);
   const [suplidoFormData, setSuplidoFormData] = useState<Partial<Suplido>>({});
-  const [gastoForm, setGastoForm] = useState<{ socioId?: string; cuentaId?: string; fechaPago?: string; tipoProveedor?: GastoEvento['tipoProveedor']; porcentajeRetencion?: number; sinIva?: boolean; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
+  const [gastoForm, setGastoForm] = useState<{ socioId?: string; trabajadorId?: string; proveedor?: string; cuentaId?: string; fechaPago?: string; tipoProveedor?: GastoEvento['tipoProveedor']; porcentajeRetencion?: number; sinIva?: boolean; concepto: string; categoria: GastoEventoCategoria; estadoPago?: GastoEvento['estadoPago']; metodoPago?: GastoEvento['metodoPago']; pagadoPor: PagadoPor; importe: number; fecha: string; numeroFactura?: string; baseImponible?: number; porcentajeIVA?: number; importeIVA?: number; totalConIva?: number }>({ concepto: '', categoria: 'DJ', estadoPago: 'pendiente', pagadoPor: 'La Montada', importe: 0, fecha: new Date().toISOString().slice(0, 10) });
   const showConfirm = useConfirmStore((s) => s.show);
 
   // ── Suplidos por cobrar (solo DJs) ────────────────────────────────────────
@@ -365,7 +361,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
       } else if (ivaPorCobros(next)) Object.assign(next, totalesEvento(next));
       if (k === 'baseImponible' || k === 'porcentajeIVA' || k === 'pagosRecibidos' || k === 'reserva' || k === 'tieneReserva' || k === 'reserva2' || k === 'numeroReservas' || (k === 'restanteIncluyeIva' && ivaPorCobros(next) && next.estadoPago !== 'pagado')) {
         const cobradoTotal = Number(next.pagosRecibidos ?? 0) + totalReservasDe(next);
-        next.estadoPago = calcularEstado(Number(next.total ?? 0), cobradoTotal);
+        next.estadoPago = estadoPagoDesdeCobrado(Number(next.total ?? 0), cobradoTotal);
       }
       return next;
     });
@@ -431,6 +427,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
       metodoPago: gastoForm.metodoPago,
       pagadoPor: gastoForm.pagadoPor,
       socioId: gastoForm.socioId,
+      trabajadorId: gastoForm.trabajadorId,
+      proveedor: gastoForm.proveedor,
       cuentaId: gastoForm.cuentaId,
       importe: gastoForm.importe,
       numeroFactura: gastoForm.numeroFactura,
@@ -638,15 +636,15 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                 options={[...TIPOS_EVENTO_FORM, ...(area === 'montada' ? ['Casino', 'Instalación'] : []), ...(form.tipoEvento && !TIPOS_EVENTO_FORM.includes(form.tipoEvento) && form.tipoEvento !== 'Instalación' && form.tipoEvento !== 'Casino' ? [form.tipoEvento] : [])].map((t) => ({ value: t, label: t }))} />
             )}
           </div>
-          <Field label="Línea de negocio">
-            {filterLinea || area === 'montada' ? (
+          {area !== 'montada' && <Field label="Línea de negocio">
+            {filterLinea ? (
               <div className="readout">{LINEA_LABEL[String(form.lineaNegocio ?? '')] ?? form.lineaNegocio ?? 'La Montada Sound'}</div>
             ) : (
               <select value={form.lineaNegocio ?? 'DJs'} onChange={(e) => setField('lineaNegocio', e.target.value as Ingreso['lineaNegocio'])} className="input-form">
                 {LINEAS_NEGOCIO.map((l) => <option key={l} value={l}>{l}</option>)}
               </select>
             )}
-          </Field>
+          </Field>}
           {area === 'dj' && !isRealMadrid && (
             <Field label="DJ relacionado">
               <input value={form.djRelacionado ?? ''} onChange={(e) => setField('djRelacionado', e.target.value)} className="input-form" />
@@ -654,6 +652,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           )}
         </FormGroup>
 
+        {permLinea === 'montada_sound' ? <CobrosEvento value={form} setForm={setForm} setField={setField} /> : <>
         <div id="campo-importe"><FormGroup title="Importe">
           <Field label="Base imponible">
             <input type="number" inputMode="decimal" step="0.01" value={form.baseImponible ?? 0} onChange={(e) => setField('baseImponible', parseFloat(e.target.value) || 0)} className="input-form num" />
@@ -681,11 +680,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
           <Field label="Pendiente de cobro">
             <div className="readout">{fmt(form.estadoPago === 'pagado' ? 0 : Math.max(0, (form.total ?? 0) - (form.pagosRecibidos ?? 0) - totalReservasDe(form)))}</div>
           </Field>
-          {permLinea === 'montada_sound' ? <ReservaFields sublinea={sublineaDeIngreso(form as Ingreso)} value={form} onChange={(patch) => setForm((previous) => {
-            const next = { ...previous, ...patch };
-            if (ivaPorCobros(next)) Object.assign(next, totalesEvento(next));
-            return { ...next, estadoPago: calcularEstado(next.total ?? 0, (next.pagosRecibidos ?? 0) + totalReservasDe(next)) };
-          })} /> : <ToggleCard
+          <ToggleCard
             label="Reserva"
             checked={!!form.tieneReserva}
             onChange={(tiene) => {
@@ -713,11 +708,9 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
             <Field label="Importe pendiente">
               <div className="readout">{fmt(form.estadoPago === 'pagado' ? 0 : Math.max(0, (form.total ?? 0) - (form.pagosRecibidos ?? 0) - totalReservasDe(form)))}</div>
             </Field>
-          </ToggleCard>}
-<Field label="IVA del pago restante"><select className="input-form" value={form.restanteIncluyeIva==null?'':String(form.restanteIncluyeIva)} onChange={e=>setField('restanteIncluyeIva',e.target.value===''?undefined:e.target.value==='true')}>{(permLinea !== 'montada_sound' || form.restanteIncluyeIva == null) && <option value="">Sin indicar</option>}<option value="true">Con IVA</option><option value="false">Sin IVA</option></select></Field>
-          <p className="field-hint field-wide">{permLinea === 'montada_sound'
-            ? `El importe de cada reserva y de cada pago es la base. «Con IVA» le suma el ${tasaCobro(form)} % y ese total es lo cobrado; «Sin IVA» es que se cobró tal cual. Pendiente = total del evento con IVA − total cobrado.`
-            : 'Indica cómo se acordó cada cobro. La cantidad pagada es el importe recibido; esta etiqueta no cambia el IVA de la factura.'}</p>
+          </ToggleCard>
+<Field label="IVA del pago restante"><select className="input-form" value={form.restanteIncluyeIva==null?'':String(form.restanteIncluyeIva)} onChange={e=>setField('restanteIncluyeIva',e.target.value===''?undefined:e.target.value==='true')}><option value="">Sin indicar</option><option value="true">Con IVA</option><option value="false">Sin IVA</option></select></Field>
+          <p className="field-hint field-wide">Indica cómo se acordó cada cobro. La cantidad pagada es el importe recibido; esta etiqueta no cambia el IVA de la factura.</p>
           <Field label="Fecha del pago">
             <input type="date" value={form.fechaPago ?? ''} onChange={(e) => setField('fechaPago', e.target.value)} className="input-form" />
           </Field>
@@ -726,9 +719,8 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
               {(METODOS_FORM.includes(form.metodoPago as PaymentMethod) ? METODOS_FORM : [form.metodoPago as PaymentMethod, ...METODOS_FORM]).map((m) => <option key={m} value={m}>{METODO_LABEL[m] ?? m}</option>)}
             </select>
           </Field>
-          {permLinea === 'montada_sound' && <CuentaSelect labelClassName="field" label="Cuenta del pago restante" sublinea={sublineaDeIngreso(form as Ingreso)} value={form.cuentaPago} onChange={(id) => setField('cuentaPago', id)} />}
           {(form.pagosRecibidos ?? 0) > 0 && (
-            <p className="field-hint field-wide">Incluye {fmt(form.pagosRecibidos ?? 0)} cobrados del pago restante{permLinea === 'montada_sound' ? ' (con su IVA)' : ''}.</p>
+            <p className="field-hint field-wide">Incluye {fmt(form.pagosRecibidos ?? 0)} cobrados del pago restante.</p>
           )}
             {area === 'dj' && !isRealMadrid && (
               <div className="field-wide space-y-3">
@@ -773,6 +765,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
         </FormGroup>
 
         </div>
+        </>}
         <div id="campo-factura"><FormGroup title="Factura">
           {permLinea === 'montada_sound' && emitidasMontada.length > 0 && !form.sinFactura && <EnlazarFactura facturas={emitidasMontada} evento={form} enlazadas={enlazadas} value={facturaEnlace?.id ?? ''} onChange={elegirFactura} />}
           <div className="field field-wide">
@@ -850,6 +843,7 @@ export const IngresosPage = ({ area, filterLinea, tituloOverride }: Props) => {
                   {PAGADORES.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </div>
+              {area === 'montada' && <TrabajadorField className="col-span-2" value={gastoForm.trabajadorId} onChange={(t) => setGastoForm((f) => { const { total, ...x } = { total: undefined, ...datosDeTrabajador(t, f.baseImponible ?? f.importe ?? 0) }; return { ...f, ...x, ...(t && { sinIva: false, categoria: 'Personal', importe: total ?? 0, totalConIva: total, concepto: f.concepto || t.nombre }) }; })} />}
               {area === 'montada' && <SocioTrabajoField className="col-span-2" value={gastoForm.socioId} onChange={(v) => setGastoForm((f) => ({ ...f, socioId: v }))} texto={gastoForm.concepto} />}
             </div>
             <p className="text-xs text-gray-400">

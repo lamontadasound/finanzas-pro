@@ -1,5 +1,6 @@
 import {AdminUsuarios} from '../pages/admin/Usuarios';
 import {MontadaPanel} from '../pages/lineas/MontadaPanel';
+import {MontadaTrabajadores} from '../pages/lineas/MontadaTrabajadores';
 import {DjResumen} from '../pages/lineas/DjResumen';
 import {PersonalPage} from '../pages/personal/PersonalPage';
 import {EmpresasPage} from '../pages/shared/EmpresasPage';
@@ -100,6 +101,7 @@ export function DevPreview() {
   return (
     <Routes>
       <Route index element={<Menu />} /><Route path="permisos" element={<Layout><AdminUsuarios/></Layout>}/><Route path="empresas" element={<Layout><EmpresasPage linea="montada_sound"/></Layout>}/><Route path="generar" element={<Layout><GenerateInvoices linea="montada_sound"/></Layout>}/>
+      <Route path="trabajadores" element={<Layout><MontadaTrabajadores /></Layout>} />
       <Route path="panel" element={<Layout><MontadaPanel /></Layout>} /><Route path="dj" element={<Layout><DjResumen /></Layout>} /><Route path="personal" element={<Layout><PersonalPage /></Layout>} />
       <Route path="dashboard" element={<Layout><Dashboard /></Layout>} />
       <Route path="ingresos" element={<Layout><IngresosPage area="montada" /></Layout>} />

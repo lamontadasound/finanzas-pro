@@ -64,6 +64,26 @@ export type PagoNuevo = 'reserva' | 'reserva2' | 'resto';
 /** En La Montada `importe` es la base: «con IVA» suma el IVA del evento y eso es lo cobrado. */
 export interface DatosCobro { pago: PagoNuevo; importe: number; fecha: string; metodo?: PaymentMethod; cuenta?: string; incluyeIva?: boolean }
 
+const CLAVES = {
+  reserva: ['metodoPagoReserva', 'reservaIncluyeIva', 'cuentaReserva'], reserva2: ['metodoPagoReserva2', 'reserva2IncluyeIva', 'cuentaReserva2'], resto: ['metodoPago', 'restanteIncluyeIva', 'cuentaPago'],
+} as const;
+/** Transferencia lleva IVA y papel no, salvo que haya factura emitida por todo el evento: entonces todo lleva IVA. */
+export const llevaIva = (i: Partial<Ingreso>, metodo: PaymentMethod) => metodo !== 'efectivo' || (!!i.facturaEmitida && i.porcentajeIVA !== 0);
+/** Deja un cobro sin IVA: el evento pasa a sumar solo el IVA de los cobros que lo llevan. */
+export function sinIvaEnCobro(i: Partial<Ingreso>, pago: PagoNuevo): Partial<Ingreso> {
+  const p: Partial<Ingreso> = { [CLAVES[pago][1]]: false };
+  // Una reserva antigua sin indicar si lleva IVA se queda como está: no se adivina.
+  const dudosa = i.tieneReserva && (((i.reserva ?? 0) > 0 && i.reservaIncluyeIva == null && pago !== 'reserva') || (i.numeroReservas === 2 && (i.reserva2 ?? 0) > 0 && i.reserva2IncluyeIva == null && pago !== 'reserva2'));
+  if ((i.porcentajeIVA ?? 21) !== 21 || dudosa || i.facturaEmitida) return p;
+  p.porcentajeIVA = 0;
+  if (pago !== 'resto') p.restanteIncluyeIva = i.restanteIncluyeIva ?? true;
+  return p;
+}
+/** Al elegir transferencia o papel: el IVA y la cuenta van solos. */
+export const conMetodo = (i: Partial<Ingreso>, pago: PagoNuevo, metodo: 'transferencia' | 'efectivo'): Partial<Ingreso> => ({
+  [CLAVES[pago][0]]: metodo, [CLAVES[pago][2]]: undefined, ...(llevaIva(i, metodo) ? { [CLAVES[pago][1]]: true } : sinIvaEnCobro(i, pago)),
+});
+
 /** Qué cobros se pueden apuntar todavía: cada reserva solo una vez; el resto, siempre. */
 export function pagosPosibles(i: Ingreso): PagoNuevo[] {
   const r1 = !!i.tieneReserva && (i.reserva ?? 0) > 0, segunda = i.numeroReservas === 2 && (i.reserva2 ?? 0) > 0;

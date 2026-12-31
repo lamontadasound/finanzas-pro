@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 export interface DocEmpresa { id: string; trabajador_id: string | null; categoria: string; nombre: string; storage_path: string; tamano: number; caduca: string | null; created_at: string }
 export const CATEGORIAS_EMPRESA = ['Escrituras y estatutos', 'Fiscal', 'Seguros', 'Bancos', 'Contratos y acuerdos', 'Dossieres', 'Licencias y permisos', 'Otros'];
-export const CATEGORIAS_TRABAJADOR = ['Contrato firmado', 'Nóminas', 'DNI', 'Seguridad Social', 'Prevención y formación', 'Otros'];
+export const CATEGORIAS_TRABAJADOR = ['Contrato firmado', 'Fichajes', 'Facturas', 'Nóminas', 'DNI', 'Seguridad Social', 'Prevención y formación', 'Otros'];
 const TIPOS: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', txt: 'text/plain', csv: 'text/csv', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', zip: 'application/zip' };
 export const ACEPTA = Object.keys(TIPOS).map((x) => `.${x}`).join(',');
 const almacen = () => supabase.storage.from('empresa');

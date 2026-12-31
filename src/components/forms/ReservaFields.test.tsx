@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReservaFields } from './ReservaFields';
 import { cobradoDe, pendienteDe, totalReservasDe, estadoPagoDesdeCobrado } from '../../lib/contabilidad';
 import type { Ingreso } from '../../types';
@@ -13,19 +13,17 @@ function Form() {
 }
 it('mantiene la reserva existente y permite dos cobros con fecha y método independientes', () => {
   render(<Form />);
-  expect((screen.getByLabelText('Número de reservas') as HTMLSelectElement).value).toBe('1');
-  fireEvent.change(screen.getByLabelText('Número de reservas'), { target: { value: '2' } });
+  fireEvent.click(screen.getByText('Otra reserva'));
   fireEvent.change(screen.getByLabelText('Reserva 2: importe base (€)'), { target: { value: '300' } });
   fireEvent.change(screen.getByLabelText('Reserva 2: fecha'), { target: { value: '2026-11-08' } });
-  fireEvent.change(screen.getByLabelText('Reserva 2: método'), { target: { value: 'bizum' } });
+  fireEvent.click(within(screen.getByLabelText('Reserva 2: se pagó en')).getByText('Papel'));
   const value = JSON.parse(screen.getByTestId('value').textContent!) as Ingreso;
-  expect(value).toMatchObject({ reserva: 200, fechaCobroReserva: '2026-10-01', reserva2: 300, fechaCobroReserva2: '2026-11-08', metodoPagoReserva2: 'bizum' });
+  expect(value).toMatchObject({ reserva: 200, fechaCobroReserva: '2026-10-01', reserva2: 300, fechaCobroReserva2: '2026-11-08', metodoPagoReserva2: 'efectivo', reserva2IncluyeIva: false });
   expect(totalReservasDe(value)).toBe(500);
   expect(cobradoDe(value)).toBe(600);
   expect(pendienteDe(value)).toBe(400);
   expect(estadoPagoDesdeCobrado(value.total, cobradoDe(value))).toBe('parcial');
-  expect(document.querySelectorAll('details[open]')).toHaveLength(0);
-  fireEvent.change(screen.getByLabelText('Número de reservas'), { target: { value: '1' } });
+  fireEvent.click(screen.getByLabelText('Quitar reserva 2'));
   expect(JSON.parse(screen.getByTestId('value').textContent!).reserva2).toBe(300);
   // Confirmación explícita antes de quitar un pago existente.
   expect(confirmation.apply).toBeTypeOf('function');
