@@ -31,14 +31,14 @@ export function MetricasCRM({ leads }: { leads: Lead[] }) {
   return <>
     <Widget className="span-full" title="Resultado de los leads">
       {t.total === 0 ? <Vacio /> : <div className="grid grid-cols-2 sm:grid-cols-6 gap-4">
-        {([['Convertidos', t.convertidos], ['Perdidos', t.perdidos], ['Cerrados', t.cerrados], ['Pendientes', t.pendientes]] as const).map(([k, n]) => <div key={k}><p className="metric-label">{k}</p><p className="metric-value num">{n}</p>{k === 'Cerrados' && <p className="metric-foot">sin saber el resultado</p>}</div>)}
+        {([['Aceptados', t.convertidos], ['Perdidos', t.perdidos], ['Cerrados', t.cerrados], ['Pendientes', t.pendientes]] as const).map(([k, n]) => <div key={k}><p className="metric-label">{k}</p><p className="metric-value num">{n}</p>{k === 'Cerrados' && <p className="metric-foot">sin saber el resultado</p>}</div>)}
         <div><p className="metric-label">Conversión sobre todos</p><p className="metric-value num">{pct(t.conversion)}</p><p className="metric-foot">{t.convertidos} de {t.total}</p></div>
-        <div><p className="metric-label">Con resultado conocido</p><p className="metric-value num">{t.conversionConocida == null ? '—' : pct(t.conversionConocida)}</p><p className="metric-foot">{t.convertidos} de {t.convertidos + t.perdidos} (convertidos + perdidos)</p></div>
+        <div><p className="metric-label">Con resultado conocido</p><p className="metric-value num">{t.conversionConocida == null ? '—' : pct(t.conversionConocida)}</p><p className="metric-foot">{t.convertidos} de {t.convertidos + t.perdidos} (aceptados + perdidos)</p></div>
       </div>}
     </Widget>
     <Widget className="span-full" title="Quién cierra más">
       {m.personas.length === 0 ? <Vacio /> : <div className="overflow-x-auto"><table className="w-full text-[14px] min-w-[760px]">
-        <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="font-medium py-1.5">Persona</th>{['Atendidos', 'Convertidos', 'Perdidos', 'Cerrados', '% conversión', '% con resultado', 'Importe ganado', '1.ª respuesta'].map((t) => <th key={t} className="font-medium text-right pl-3">{t}</th>)}</tr></thead>
+        <thead><tr className="text-left text-[12.5px] text-ink-3"><th className="font-medium py-1.5">Persona</th>{['Atendidos', 'Aceptados', 'Perdidos', 'Cerrados', '% conversión', '% con resultado', 'Importe ganado', '1.ª respuesta'].map((t) => <th key={t} className="font-medium text-right pl-3">{t}</th>)}</tr></thead>
         <tbody>{m.personas.map((p) => <tr key={p.clave} className="border-t border-black/[.06]">
           <td className={`py-2.5 ${p.clave === 'Sin asignar' ? 'text-ink-3' : 'font-medium'}`}>{p.clave}</td><td className="text-right num">{p.total}</td><td className="text-right num">{p.convertidos}</td><td className="text-right num">{p.perdidos}</td><td className="text-right num">{p.cerrados}</td><td className="text-right num">{pct(p.conversion)}</td><td className="text-right num">{p.conversionConocida == null ? '—' : pct(p.conversionConocida)}</td><td className="text-right num">{fmtShort(p.importe)}</td><td className="text-right text-ink-3">{textoRespuesta(p.respuestaHoras, p.respuestaExacta)}</td>
         </tr>)}</tbody></table></div>}

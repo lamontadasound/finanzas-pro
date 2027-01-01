@@ -4,7 +4,17 @@ import type { Lead } from './soundLeads';
 import { diasEntre } from './caja';
 
 export const PERSONAS_CRM = ['Edu', 'Lola', 'Julia', 'Rodrigo', 'Marco'] as const;
-export const SERVICIOS_PEDIDOS = ['Casino', 'DJ', 'Alquiler', 'Instalación', 'Sonorización', 'Escenario', 'Pack + sonorización', 'Pack normal'] as const;
+export const SERVICIOS_PEDIDOS = ['Casino', 'Instalación', 'Audiovisual'] as const;
+export type ServicioPedido = (typeof SERVICIOS_PEDIDOS)[number];
+/** Servicios del lead en la lista corta. Los antiguos (DJ, packs, sonorización…) cuentan como Audiovisual; lo guardado no se toca. */
+export function serviciosDe(l: Pick<Lead, 'servicio' | 'servicios_ofrecidos'>): ServicioPedido[] {
+  const xs = l.servicios_ofrecidos ?? [];
+  if (!xs.length) return ['boda', 'corporativo', 'privado', 'alquiler'].includes(l.servicio) ? ['Audiovisual'] : [];
+  return SERVICIOS_PEDIDOS.filter((s) => (s === 'Audiovisual' ? xs.some((x) => x !== 'Casino' && x !== 'Instalación') : xs.includes(s)));
+}
+const TIPO_AUDIOVISUAL: Record<string, string> = { boda: 'Boda', corporativo: 'Evento corporativo', privado: 'Evento privado', alquiler: 'Alquiler' };
+/** «Casino», «Instalación», «Audiovisual · Boda»… Vacío si no se sabe. */
+export const textosServicio = (l: Pick<Lead, 'servicio' | 'servicios_ofrecidos'>) => serviciosDe(l).map((s) => (s === 'Audiovisual' && TIPO_AUDIOVISUAL[l.servicio] ? `${s} · ${TIPO_AUDIOVISUAL[l.servicio]}` : s));
 export const CANALES = ['Bodas.net', 'WhatsApp', 'Instagram', 'Meta (anuncios)', 'Web', 'Email', 'Recomendación', 'ChatGPT / IA', 'Otro'] as const;
 export const MOTIVOS = {
   precio: 'Precio', ghosting: 'Ghosting (dejó de contestar)', competencia: 'Competencia', no_busca: 'No es lo que buscaba', fecha: 'Fecha no disponible',
@@ -38,11 +48,11 @@ export const cerrar = (hoy: string, nota?: string): Partial<Lead> => ({ estado: 
 export const paraCerrar = (ls: Lead[], hoy: string, dias = DIAS_CIERRE) =>
   ls.filter((l) => l.estado === 'pendiente' && !l.anonimizado_en && diasSinEscribir(l, hoy) >= dias).sort((a, b) => diasSinEscribir(b, hoy) - diasSinEscribir(a, hoy));
 const soloDigitos = (t?: string | null) => (t ?? '').replace(/\D/g, '').replace(/^(00)?34(?=\d{9}$)/, '');
-/** Lead cerrado del mismo contacto (email o teléfono): si vuelve a escribir, se reabre ese en vez de crear otro. */
+/** Lead perdido o cerrado del mismo contacto (email o teléfono): si vuelve a escribir, se reabre ese en vez de crear otro. */
 export function cerradoDelContacto(ls: Lead[], c: { email?: string | null; telefono?: string | null }): Lead | undefined {
   const e = (c.email ?? '').trim().toLowerCase(), t = soloDigitos(c.telefono);
   if (!e && t.length < 6) return undefined;
-  return ls.filter((l) => l.estado === 'cerrado' && !l.anonimizado_en && ((e && (l.email ?? '').trim().toLowerCase() === e) || (t.length >= 6 && soloDigitos(l.telefono) === t)))
+  return ls.filter((l) => sinSeguimiento(l) && !l.anonimizado_en && ((e && (l.email ?? '').trim().toLowerCase() === e) || (t.length >= 6 && soloDigitos(l.telefono) === t)))
     .sort((a, b) => (b.cierre ?? b.fecha).localeCompare(a.cierre ?? a.fecha))[0];
 }
 /** Reabrir un lead perdido o cerrado: 30 días de margen antes de que vuelva a cerrarse solo. */
@@ -80,13 +90,10 @@ export function planDiario(leads: Lead[], hoy: string, inicio: string | null): P
 export const seBorraPronto = (l: Lead, hoy: string, inicio: string | null) => { const f = fechaBorrado(l, inicio); return !!f && diasEntre(hoy, f) <= DIAS_PREAVISO; };
 
 // ── Validación ───────────────────────────────────────────────────────────────
+/** Solo lo imprescindible: lo demás se completa cuando se sepa (antes bloqueaba guardar cualquier cambio). */
 export function errorDeLead(l: Lead): string | null {
   if (!l.nombre.trim()) return 'Pon el nombre.';
   if (!l.fecha) return 'Pon la fecha de entrada.';
-  if (!(PERSONAS_CRM as readonly string[]).includes(l.contacto)) return 'Indica quién atiende.';
-  if (!(CANALES as readonly string[]).includes(l.canal)) return 'Elige el canal de entrada.';
-  if (l.canal === 'Otro' && !l.canal_otro?.trim()) return 'Escribe cuál es el canal.';
-  if (!(l.servicios_ofrecidos ?? []).some((s) => (SERVICIOS_PEDIDOS as readonly string[]).includes(s))) return 'Marca qué pide el cliente.';
   if (l.estado === 'no_convertido') return errorDePerdida(l.motivo_perdida, l.motivo);
   return null;
 }
@@ -133,7 +140,7 @@ export function metricasCRM(ls: Lead[]) {
   const canales = agrupar(ls, (l) => [l.canal || 'Sin indicar']);
   return {
     total: grupo('Total', ls), canales,
-    servicios: agrupar(ls, (l) => (l.servicios_ofrecidos?.length ? l.servicios_ofrecidos : ['Sin indicar'])),
+    servicios: agrupar(ls, (l) => { const xs = textosServicio(l); return xs.length ? xs : ['Sin indicar']; }),
     personas: agrupar(ls, (l) => [l.contacto.trim() || 'Sin asignar']).sort((a, b) => Number(a.clave === 'Sin asignar') - Number(b.clave === 'Sin asignar') || b.convertidos - a.convertidos || b.conversion - a.conversion || b.total - a.total),
     recomendadores: agrupar(ls.filter((l) => l.canal === 'Recomendación'), (l) => [l.recomendado_por?.trim() || 'Sin indicar']),
     canalPorMes: meses.map((mes) => ({ mes, total: ls.filter((l) => l.fecha.startsWith(mes)).length, canales: Object.fromEntries(canales.map((c) => [c.clave, ls.filter((l) => l.fecha.startsWith(mes) && (l.canal || 'Sin indicar') === c.clave).length])) })),

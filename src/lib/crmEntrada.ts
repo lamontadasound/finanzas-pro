@@ -33,7 +33,8 @@ export function htmlATexto(html: string): string {
     .replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e: string) => (e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTIDADES[e] ?? m))
     .replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-export const textoDe = (c: Pick<CorreoEntrante, 'texto' | 'html'>) => (c.texto?.trim() ? c.texto : htmlATexto(c.html ?? '')).replace(/\r\n?/g, '\n').trim();
+/** Texto del correo, sin los asteriscos de las negritas («*Nombre:* Ana»). */
+export const textoDe = (c: Pick<CorreoEntrante, 'texto' | 'html'>) => (c.texto?.trim() ? c.texto : htmlATexto(c.html ?? '')).replace(/\r\n?/g, '\n').replace(/&zwnj;/g, '').replace(/\*/g, '').trim();
 const sinAcentos = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export const cabecera = (c: Pick<CorreoEntrante, 'cabeceras'>, nombre: string) => {
   const k = nombre.toLowerCase().replace(/_/g, '-');
@@ -85,14 +86,12 @@ export function extraerInvitados(texto: string): number | null {
   const n = m ? Number(m[1]) : NaN; return Number.isFinite(n) && n > 0 && n < 100000 ? n : null;
 }
 const PALABRAS_SERVICIO: [Servicio, RegExp][] = [
-  ['Casino', /casino|ruleta|blackjack/], ['DJ', /\bdj\b|disc ?jockey|pinchadiscos|musica para (la )?fiesta/], ['Alquiler', /alquil|rent(al|ar)|\bhire\b/],
-  ['Instalación', /instalaci/], ['Sonorización', /sonoriz|sonido|megafon|microfon|equipo de audio|\bsound\b|\bpa system\b/], ['Escenario', /escenario|tarima|stage/],
-  ['Pack + sonorización', /pack (\+|y|con) sonoriz/], ['Pack normal', /\bpack\b/],
+  ['Casino', /casino|ruleta|blackjack/], ['Instalación', /instalaci/],
+  ['Audiovisual', /\bdj\b|disc ?jockey|pinchadiscos|musica para|alquil|rent(al|ar)|\bhire\b|sonoriz|sonido|megafon|microfon|equipo de audio|\bsound\b|\bpa system\b|escenario|tarima|stage|iluminacion|pantallas?\b|audiovisual|\bpack\b/],
 ];
 export function extraerServicios(texto: string): Servicio[] {
-  const t = sinAcentos(texto), out = PALABRAS_SERVICIO.filter(([, re]) => re.test(t)).map(([s]) => s);
-  // «Pack + sonorización» incluye las otras dos: no se repiten.
-  return out.includes('Pack + sonorización') ? out.filter((s) => s !== 'Pack normal' && s !== 'Sonorización') : out;
+  const t = sinAcentos(texto);
+  return PALABRAS_SERVICIO.filter(([, re]) => re.test(t)).map(([x]) => x);
 }
 export function extraerTipo(texto: string): TipoEvento | '' {
   const t = sinAcentos(texto);
@@ -107,7 +106,7 @@ export function extraerTipo(texto: string): TipoEvento | '' {
 const ETIQUETAS: [keyof DatosLead | 'apellidos', RegExp][] = [
   ['nombre', /^(nombre( completo)?|full name|name|cliente|novios?|pareja)$/], ['apellidos', /^apellidos?$/],
   ['telefono', /^(telefono|tel|movil|phone( number)?|numero de telefono|whatsapp)$/], ['email', /^(e-?mail|correo( electronico)?)$/],
-  ['fechaEvento', /^(fecha( del evento| de la boda| del enlace| prevista)?|event date|date|dia del evento)$/],
+  ['fechaEvento', /^(fecha( evento| del evento| de la boda| del enlace| prevista)?|event date|date|dia del evento)$/],
   ['zona', /^(lugar|zona|localidad|ubicacion|provincia|comunidad|ciudad|municipio|finca|espacio|lugar de celebracion|lugar del evento|location|venue)$/],
   ['invitados', /^(invitados|n(ume)?ro de invitados|n\.?o de invitados|personas|asistentes|guests)$/],
   ['tipoEvento', /^(tipo( de evento)?|evento|event type)$/], ['mensaje', /^(mensaje|comentarios?|consulta|detalles|message|mas informacion)$/],
@@ -187,13 +186,36 @@ export function motivoIgnorar(c: CorreoEntrante, canal: CanalEntrada, lista: str
   return null;
 }
 
-/** Sin IA: ¿este correo normal parece de alguien que pide algo? Lo que se cuele lo para quien da el OK. */
+/**
+ * ¿Es una solicitud nueva? Bodas.net, Instagram y Meta también mandan resúmenes, publicidad y recordatorios.
+ * Devuelve el motivo para no crear un lead, o null si puede serlo.
+ */
+export function noEsSolicitud(c: Pick<CorreoEntrante, 'asunto' | 'texto' | 'html'>, canal: CanalEntrada): string | null {
+  const a = sinAcentos(c.asunto), t = sinAcentos(textoDe(c));
+  const conDatos = /^\s*(nombre( completo)?|full name)\s*:/m.test(t) && /^\s*(e-?mail|correo( electronico)?|telefono|numero de telefono|phone( number)?)\s*:/m.test(t);
+  if (canal === 'Bodas.net') {
+    if (/^\W*recuerda\b|recordatorio/.test(a)) return 'Recordatorio de Bodas.net (la solicitud ya llegó antes)';
+    return /solicitud|nuevo (mensaje|contacto|lead)|presupuesto|te ha (escrito|contactado)/.test(a) || /se ha puesto en contacto/.test(t) || conDatos ? null : 'Aviso de Bodas.net, no es una solicitud';
+  }
+  if (canal === 'Meta (anuncios)') return /cliente potencial|nuevo lead|lead ads|formulario/.test(a) || conDatos ? null : 'Aviso de Meta, no es un lead';
+  return null;
+}
+/** Quien vende, busca trabajo, manda música o promociones. */
+const NO_PIDE = /factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|vuestros clientes|ofrecemos|ofrecer(os|te|lo)|colabora(r|mos|cion)|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de|ofertas|rebajas|webinar|seguimiento de (tu|su) (pedido|envio)|shipment|freelance|busco (trabajo|empleo)|tecnico .{0,40}(disponible|cv)|(disponible|disponibilidad) para trabajar|youtu\.?be|spotify|soundcloud|songwriter|listen to|new (song|track|single|release)|(nueva cancion|nuevo (single|tema))|(escribo|escribimos) por si os|partnership|unsubscribe|darse de baja/;
+/** Alguien que pide algo para sí, en primera persona o preguntando. */
+const PIDE = /cuanto (cuesta|costaria|cobra|vale|seria|sale|saldria)|(me|nos) (gustaria|interesa|podriais|podeis|puedes)|quisiera|queria(mos)?\b|quer(emos|iendo)|estamos (buscando|organizando|preparando|mirando)|estoy (buscando|organizando|preparando|mirando)|busco|buscamos|necesit(o|amos|aria|ariamos)|nos casamos|me caso|nuestra boda|mi boda|(teneis|tienes|tendriais|hay) (disponib|libre|hueco)|estais (libres|disponibles)|haceis|could you|would like|we are (looking|getting)|i am looking|looking for|getting married|how much/;
+const PREGUNTA_PRECIO = /presupuesto|precio|tarifa|disponib|informacion|\binfo\b|cotizacion|\bquote\b|\bprices?\b|contratar/;
+/** Sin IA: ¿este correo normal es de alguien nuevo que pide algo para su evento? Si no está claro, no entra: se queda en «Correos». */
 export function pareceCliente(asunto: string, texto: string): boolean {
   const t = sinAcentos(`${asunto}\n${texto}`);
-  if (/factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|os ofrecemos|te ofrecemos|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de/.test(t)) return false;
-  return !!extraerTipo(t) || extraerServicios(t).length > 0 || /presupuesto|precio|disponib|tarifa|contratar|cotizacion|\bevento\b/.test(t);
+  // Una respuesta («Re:») continúa una conversación: no es un lead nuevo.
+  if (/^\s*(re|aw|ant)\s*:/i.test(asunto) || NO_PIDE.test(t)) return false;
+  const evento = !!extraerTipo(t) || extraerServicios(t).length > 0 || /\bevento|fiesta|celebracion|\bparty\b|\bevent\b/.test(t);
+  return evento && (PIDE.test(t) || (PREGUNTA_PRECIO.test(t) && t.length < 600));
 }
 
+/** «DANIELA GONZALEZ» → «Daniela Gonzalez». */
+const nombrePropio = (n: string) => { const x = n.trim(); return x === x.toUpperCase() ? x.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (m) => m.toUpperCase()) : x; };
 /** Lo sacado sin IA: Bodas.net y la web tienen formato fijo; en el resto sirve de pista. */
 export function datosSinIA(c: CorreoEntrante, canal: CanalEntrada, hoy: string): DatosLead {
   const texto = textoDe(c), d = datosDeEtiquetas(texto, hoy);
@@ -202,11 +224,13 @@ export function datosSinIA(c: CorreoEntrante, canal: CanalEntrada, hoy: string):
   if (!d.nombre && canal === 'Email') d.nombre = c.deNombre.trim();
   if (!d.telefono) d.telefono = normalizarTelefono(texto.match(TEL_RE)?.[0] ?? '');
   if (!d.email) d.email = canal === 'Bodas.net' ? '' : normalizarEmail(texto.match(EMAIL_RE)?.[0] ?? '');
-  if (!d.fechaEvento) d.fechaEvento = extraerFecha(`${c.asunto}\n${texto}`, hoy);
+  if (!d.fechaEvento) { const f = extraerFecha(`${c.asunto}\n${texto}`, hoy); if (f > hoy) d.fechaEvento = f; } // una fecha pasada es la del correo, no la del evento
   if (d.invitados == null) d.invitados = extraerInvitados(texto);
   if (!d.tipoEvento) d.tipoEvento = canal === 'Bodas.net' ? 'boda' : extraerTipo(`${c.asunto} ${texto}`);
   if (!d.servicios.length) d.servicios = extraerServicios(`${c.asunto} ${texto}`);
+  if (!d.servicios.length && d.tipoEvento) d.servicios = ['Audiovisual'];
   if (!d.mensaje) d.mensaje = texto.slice(0, 1500);
+  if (!d.nombre && canal === 'Bodas.net') d.nombre = nombrePropio(texto.match(/(\p{L}[\p{L}' -]{1,60}?)\s+se ha puesto en contacto/u)?.[1] ?? '');
   // Bodas.net: el nombre suele ir en el asunto («Nueva solicitud de Ana Pérez»).
   if (!d.nombre && canal === 'Bodas.net') d.nombre = c.asunto.match(/(?:de|from)\s+([A-ZÁÉÍÓÚÑ][\p{L}'-]+(?:\s+[A-ZÁÉÍÓÚÑ][\p{L}'-]+){0,3})\s*$/u)?.[1] ?? '';
   return d;

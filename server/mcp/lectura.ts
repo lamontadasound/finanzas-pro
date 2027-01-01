@@ -11,7 +11,7 @@ import { diasEntre } from '../../src/lib/caja';
 import { calcularReparto, trimestre, trimestreDe, porcentajesVigentes } from '../../src/lib/repartoTrimestre';
 import { construirMovimientos, construirPendientes, conSaldo, filtrarMovimientos, totalesMov } from '../../src/lib/movimientos';
 import { faltasDetalladas, pendientesDeCompletar, estaCerrado } from '../../src/lib/cierreEvento';
-import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, diasSinEscribir, metricasCRM, respuesta, tocaEscribir, type GrupoCRM } from '../../src/lib/crm';
+import { CANALES, MOTIVOS, PERSONAS_CRM, SERVICIOS_PEDIDOS, serviciosDe, diasSinEscribir, metricasCRM, respuesta, tocaEscribir, type GrupoCRM } from '../../src/lib/crm';
 import type { Lead } from '../../src/lib/soundLeads';
 import { enRojo, momento, primerAviso, sinContactar } from '../../src/lib/crmAvisos';
 import { ETIQUETA_REVISAR, dominio, enMadrid } from '../../src/lib/crmEntrada';
@@ -86,7 +86,7 @@ export async function panel(ctx: Contexto, d: Datos) {
 /** Un lead para Claude: nunca lleva nombre, teléfono, correo, NIF ni comentarios. */
 export const leadOut = (l: Lead, hoy: string) => ({
   id: l.id, lead: `Lead #${l.numero}`, canal: l.canal === 'Otro' ? `Otro: ${l.canal_otro ?? ''}` : l.canal || null, recomendado_por: l.recomendado_por || null, entrada: l.fecha, hora_entrada: l.hora_entrada?.slice(0, 5) ?? null,
-  servicios: l.servicios_ofrecidos ?? [], tipo_evento: l.servicio, fecha_evento: l.fecha_evento ?? null, zona: l.zona || null, invitados: l.invitados ?? null, presupuesto: l.presupuesto_importe ?? null, precio_acordado: l.precio_acordado ?? null,
+  servicios: serviciosDe(l), ...(l.servicios_ofrecidos?.some((s) => !(SERVICIOS_PEDIDOS as readonly string[]).includes(s)) && { detalle_servicios: l.servicios_ofrecidos }), tipo_evento: l.servicio, fecha_evento: l.fecha_evento ?? null, zona: l.zona || null, invitados: l.invitados ?? null, presupuesto: l.presupuesto_importe ?? null, precio_acordado: l.precio_acordado ?? null,
   atiende: l.contacto || null, primera_respuesta: l.primer_contacto ?? null, primera_respuesta_horas: respuesta(l)?.horas ?? null, ultimo_contacto: l.ultimo_contacto ?? null, seguimientos: l.seguimientos ?? 0,
   dias_sin_escribir: l.estado === 'pendiente' ? diasSinEscribir(l, hoy) : null, estado: l.estado === 'no_convertido' ? 'perdido' : l.estado, motivo_perdida: l.motivo_perdida ? MOTIVOS[l.motivo_perdida] : null, anonimo: !!l.anonimizado_en,
 });
@@ -219,7 +219,7 @@ export function registrarLectura(server: McpServer, ctx: () => Contexto) {
   });
 
   reg('list_leads', 'Leads del CRM SIN datos personales (aparecen como «Lead #123»): canal, quién recomendó, fechas, servicios pedidos, evento, zona, invitados, importes, responsable, seguimientos, estado y motivo de pérdida.', { estado: z.enum(['pendiente', 'convertido', 'no_convertido', 'cerrado']).optional().describe('no_convertido = Perdido; cerrado = cerrado sin saber el resultado'), canal: z.enum(CANALES).optional(), servicio: z.enum(SERVICIOS_PEDIDOS).optional(), atiende: z.enum(PERSONAS_CRM).optional(), sin_asignar: z.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
-    async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor)));
+    async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || serviciosDe(l).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor)));
   reg('list_inbound_emails', 'Correos recibidos por la entrada automática del CRM y qué se hizo con cada uno (lead creado, añadido a un lead, ignorado con su motivo, error para reprocesar). Sin datos personales: solo el dominio del remitente y el número de lead.', {
     resultado: z.enum(['lead_creado', 'actividad', 'ignorado', 'error', 'pendiente']).optional(), desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), limit: z.number().int().min(1).max(200).optional(),
   }, async (a, c, d) => {

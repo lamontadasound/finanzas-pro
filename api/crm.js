@@ -145673,7 +145673,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 var diasEntre = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
 
 // src/lib/crm.ts
-var SERVICIOS_PEDIDOS = ["Casino", "DJ", "Alquiler", "Instalaci\xF3n", "Sonorizaci\xF3n", "Escenario", "Pack + sonorizaci\xF3n", "Pack normal"];
+var SERVICIOS_PEDIDOS = ["Casino", "Instalaci\xF3n", "Audiovisual"];
 var DIAS_AVISO = 7;
 var DIAS_GHOSTING = 30;
 var DIAS_BORRADO = 30;
@@ -145716,7 +145716,7 @@ var ENTIDADES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", a
 function htmlATexto(html) {
   return html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d|table)>/gi, "\n").replace(/<td[^>]*>/gi, " ").replace(/<[^>]+>/g, "").replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTIDADES[e] ?? m).replace(/[ \t\u00a0]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
-var textoDe = (c) => (c.texto?.trim() ? c.texto : htmlATexto(c.html ?? "")).replace(/\r\n?/g, "\n").trim();
+var textoDe = (c) => (c.texto?.trim() ? c.texto : htmlATexto(c.html ?? "")).replace(/\r\n?/g, "\n").replace(/&zwnj;/g, "").replace(/\*/g, "").trim();
 var sinAcentos = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 var cabecera = (c, nombre) => {
   const k = nombre.toLowerCase().replace(/_/g, "-");
@@ -145785,17 +145785,12 @@ function extraerInvitados(texto) {
 }
 var PALABRAS_SERVICIO = [
   ["Casino", /casino|ruleta|blackjack/],
-  ["DJ", /\bdj\b|disc ?jockey|pinchadiscos|musica para (la )?fiesta/],
-  ["Alquiler", /alquil|rent(al|ar)|\bhire\b/],
   ["Instalaci\xF3n", /instalaci/],
-  ["Sonorizaci\xF3n", /sonoriz|sonido|megafon|microfon|equipo de audio|\bsound\b|\bpa system\b/],
-  ["Escenario", /escenario|tarima|stage/],
-  ["Pack + sonorizaci\xF3n", /pack (\+|y|con) sonoriz/],
-  ["Pack normal", /\bpack\b/]
+  ["Audiovisual", /\bdj\b|disc ?jockey|pinchadiscos|musica para|alquil|rent(al|ar)|\bhire\b|sonoriz|sonido|megafon|microfon|equipo de audio|\bsound\b|\bpa system\b|escenario|tarima|stage|iluminacion|pantallas?\b|audiovisual|\bpack\b/]
 ];
 function extraerServicios(texto) {
-  const t = sinAcentos(texto), out = PALABRAS_SERVICIO.filter(([, re2]) => re2.test(t)).map(([s]) => s);
-  return out.includes("Pack + sonorizaci\xF3n") ? out.filter((s) => s !== "Pack normal" && s !== "Sonorizaci\xF3n") : out;
+  const t = sinAcentos(texto);
+  return PALABRAS_SERVICIO.filter(([, re2]) => re2.test(t)).map(([x]) => x);
 }
 function extraerTipo(texto) {
   const t = sinAcentos(texto);
@@ -145810,7 +145805,7 @@ var ETIQUETAS = [
   ["apellidos", /^apellidos?$/],
   ["telefono", /^(telefono|tel|movil|phone( number)?|numero de telefono|whatsapp)$/],
   ["email", /^(e-?mail|correo( electronico)?)$/],
-  ["fechaEvento", /^(fecha( del evento| de la boda| del enlace| prevista)?|event date|date|dia del evento)$/],
+  ["fechaEvento", /^(fecha( evento| del evento| de la boda| del enlace| prevista)?|event date|date|dia del evento)$/],
   ["zona", /^(lugar|zona|localidad|ubicacion|provincia|comunidad|ciudad|municipio|finca|espacio|lugar de celebracion|lugar del evento|location|venue)$/],
   ["invitados", /^(invitados|n(ume)?ro de invitados|n\.?o de invitados|personas|asistentes|guests)$/],
   ["tipoEvento", /^(tipo( de evento)?|evento|event type)$/],
@@ -145896,12 +145891,30 @@ function motivoIgnorar(c, canal, lista) {
   if (cabecera(c, "Auto-Submitted") && !/^no$/i.test(cabecera(c, "Auto-Submitted")) || canal === "Otro" || /^(respuesta automatica|automatic reply|auto(matic)?[- ]?reply|out of office|fuera de la oficina|delivery status|undeliverable|no se ha podido entregar)/.test(asunto)) return { motivo: "Notificaci\xF3n autom\xE1tica" };
   return null;
 }
+function noEsSolicitud(c, canal) {
+  const a = sinAcentos(c.asunto), t = sinAcentos(textoDe(c));
+  const conDatos = /^\s*(nombre( completo)?|full name)\s*:/m.test(t) && /^\s*(e-?mail|correo( electronico)?|telefono|numero de telefono|phone( number)?)\s*:/m.test(t);
+  if (canal === "Bodas.net") {
+    if (/^\W*recuerda\b|recordatorio/.test(a)) return "Recordatorio de Bodas.net (la solicitud ya lleg\xF3 antes)";
+    return /solicitud|nuevo (mensaje|contacto|lead)|presupuesto|te ha (escrito|contactado)/.test(a) || /se ha puesto en contacto/.test(t) || conDatos ? null : "Aviso de Bodas.net, no es una solicitud";
+  }
+  if (canal === "Meta (anuncios)") return /cliente potencial|nuevo lead|lead ads|formulario/.test(a) || conDatos ? null : "Aviso de Meta, no es un lead";
+  return null;
+}
+var NO_PIDE = /factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|vuestros clientes|ofrecemos|ofrecer(os|te|lo)|colabora(r|mos|cion)|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de|ofertas|rebajas|webinar|seguimiento de (tu|su) (pedido|envio)|shipment|freelance|busco (trabajo|empleo)|tecnico .{0,40}(disponible|cv)|(disponible|disponibilidad) para trabajar|youtu\.?be|spotify|soundcloud|songwriter|listen to|new (song|track|single|release)|(nueva cancion|nuevo (single|tema))|(escribo|escribimos) por si os|partnership|unsubscribe|darse de baja/;
+var PIDE = /cuanto (cuesta|costaria|cobra|vale|seria|sale|saldria)|(me|nos) (gustaria|interesa|podriais|podeis|puedes)|quisiera|queria(mos)?\b|quer(emos|iendo)|estamos (buscando|organizando|preparando|mirando)|estoy (buscando|organizando|preparando|mirando)|busco|buscamos|necesit(o|amos|aria|ariamos)|nos casamos|me caso|nuestra boda|mi boda|(teneis|tienes|tendriais|hay) (disponib|libre|hueco)|estais (libres|disponibles)|haceis|could you|would like|we are (looking|getting)|i am looking|looking for|getting married|how much/;
+var PREGUNTA_PRECIO = /presupuesto|precio|tarifa|disponib|informacion|\binfo\b|cotizacion|\bquote\b|\bprices?\b|contratar/;
 function pareceCliente(asunto, texto) {
   const t = sinAcentos(`${asunto}
 ${texto}`);
-  if (/factura|nomina|curriculum|\bcv\b|adjunt(o|amos|ado|a) (el |la |vuestr|nuestr|tu )?(presupuesto|catalogo|tarifa|albaran|contrato)|nuestr[oa]s? (catalogo|tarifas|servicios|productos|clientes)|os ofrecemos|te ofrecemos|posicionamiento|\bseo\b|hosting|dominio|verifica(r|cion)|codigo de/.test(t)) return false;
-  return !!extraerTipo(t) || extraerServicios(t).length > 0 || /presupuesto|precio|disponib|tarifa|contratar|cotizacion|\bevento\b/.test(t);
+  if (/^\s*(re|aw|ant)\s*:/i.test(asunto) || NO_PIDE.test(t)) return false;
+  const evento = !!extraerTipo(t) || extraerServicios(t).length > 0 || /\bevento|fiesta|celebracion|\bparty\b|\bevent\b/.test(t);
+  return evento && (PIDE.test(t) || PREGUNTA_PRECIO.test(t) && t.length < 600);
 }
+var nombrePropio = (n) => {
+  const x = n.trim();
+  return x === x.toUpperCase() ? x.toLowerCase().replace(new RegExp("(^|[\\s'-])\\p{L}", "gu"), (m) => m.toUpperCase()) : x;
+};
 function datosSinIA(c, canal, hoy) {
   const texto = textoDe(c), d = datosDeEtiquetas(texto, hoy);
   if (!d.email && canal !== "Bodas.net" && canal !== "Web" && !/(instagram|facebook|meta)/.test(dominio(c.de))) d.email = normalizarEmail(c.de);
@@ -145909,12 +145922,17 @@ function datosSinIA(c, canal, hoy) {
   if (!d.nombre && canal === "Email") d.nombre = c.deNombre.trim();
   if (!d.telefono) d.telefono = normalizarTelefono(texto.match(TEL_RE)?.[0] ?? "");
   if (!d.email) d.email = canal === "Bodas.net" ? "" : normalizarEmail(texto.match(EMAIL_RE)?.[0] ?? "");
-  if (!d.fechaEvento) d.fechaEvento = extraerFecha(`${c.asunto}
+  if (!d.fechaEvento) {
+    const f = extraerFecha(`${c.asunto}
 ${texto}`, hoy);
+    if (f > hoy) d.fechaEvento = f;
+  }
   if (d.invitados == null) d.invitados = extraerInvitados(texto);
   if (!d.tipoEvento) d.tipoEvento = canal === "Bodas.net" ? "boda" : extraerTipo(`${c.asunto} ${texto}`);
   if (!d.servicios.length) d.servicios = extraerServicios(`${c.asunto} ${texto}`);
+  if (!d.servicios.length && d.tipoEvento) d.servicios = ["Audiovisual"];
   if (!d.mensaje) d.mensaje = texto.slice(0, 1500);
+  if (!d.nombre && canal === "Bodas.net") d.nombre = nombrePropio(texto.match(new RegExp("(\\p{L}[\\p{L}' -]{1,60}?)\\s+se ha puesto en contacto", "u"))?.[1] ?? "");
   if (!d.nombre && canal === "Bodas.net") d.nombre = c.asunto.match(/(?:de|from)\s+([A-ZÁÉÍÓÚÑ][\p{L}'-]+(?:\s+[A-ZÁÉÍÓÚÑ][\p{L}'-]+){0,3})\s*$/u)?.[1] ?? "";
   return d;
 }
@@ -145950,7 +145968,7 @@ var ESQUEMA = {
   additionalProperties: false,
   required: ["es_cliente", "motivo_no_cliente", "nombre", "telefono", "email", "fecha_evento", "zona", "invitados", "tipo_evento", "servicios", "mensaje", "dudosos"],
   properties: {
-    es_cliente: { type: "boolean", description: "true si es una persona o empresa pidiendo informaci\xF3n, precio o disponibilidad de un servicio, o respondiendo sobre su evento" },
+    es_cliente: { type: "boolean", description: "true solo si es una persona o empresa que quiere contratar algo para su evento o local (pide informaci\xF3n, precio o disponibilidad), o responde sobre su evento" },
     motivo_no_cliente: { type: "string", description: "Si no es cliente: spam, newsletter, proveedor, factura, notificaci\xF3n autom\xE1tica\u2026 Vac\xEDo si es cliente" },
     nombre: { type: "string", description: "Nombre del cliente tal como lo escribe. Vac\xEDo si no aparece" },
     telefono: { type: "string", description: "Tel\xE9fono tal como aparece. Vac\xEDo si no hay" },
@@ -145959,7 +145977,7 @@ var ESQUEMA = {
     zona: { type: "string", description: "Lugar, finca, localidad o provincia del evento. Vac\xEDo si no la dice" },
     invitados: { type: "integer", description: "N\xFAmero de invitados; 0 si no lo dice" },
     tipo_evento: { type: "string", enum: ["boda", "corporativo", "privado", "alquiler", "otro", ""] },
-    servicios: { type: "array", items: { type: "string", enum: [...SERVICIOS_PEDIDOS] }, description: "Solo lo que pide expresamente. Una boda que pide m\xFAsica = DJ" },
+    servicios: { type: "array", items: { type: "string", enum: [...SERVICIOS_PEDIDOS] }, description: "Solo lo que pide expresamente. DJ, sonido, luces, escenario, pantallas, alquiler o packs = Audiovisual" },
     mensaje: { type: "string", description: "Lo que pide el cliente, resumido en espa\xF1ol en 1-3 frases" },
     dudosos: { type: "array", items: { type: "string", enum: ["nombre", "telefono", "email", "fecha_evento", "zona", "invitados", "tipo_evento", "servicios"] }, description: "Campos rellenados que no est\xE1n claros" }
   }
@@ -145969,6 +145987,7 @@ Reglas:
 - No inventes nada. Lo que no est\xE9 escrito se deja vac\xEDo (o 0 en invitados) y, si lo has deducido sin seguridad, va en \xABdudosos\xBB.
 - El correo puede estar en otro idioma o venir de un formulario: el mensaje resumido va en espa\xF1ol.
 - Ignora firmas, avisos legales y el texto citado de correos anteriores.
+- Quien busca trabajo (t\xE9cnicos, DJs, curr\xEDculums), propone colaborar, vende algo o manda su m\xFAsica no es cliente, aunque hable de bodas o eventos.
 - Proveedores, facturas, newsletters, publicidad, spam y avisos autom\xE1ticos no son clientes.`;
 function lectorClaude() {
   const client = new Anthropic({ timeout: 4e4, maxRetries: 1 });
@@ -146040,6 +146059,8 @@ async function procesar(repo, correo2, ia, opciones = {}) {
     const canal = detectarCanal(correo2);
     const ign = !opciones.carpeta ? motivoIgnorar(correo2, canal, cfg.ignorar) : esNuestro(correo2.de, canal) ? { motivo: "Correo nuestro (no es un cliente)" } : null;
     if (ign) return await terminar({ resultado: "ignorado", motivo: ign.motivo, canal });
+    const aviso = opciones.carpeta ? null : noEsSolicitud(correo2, canal);
+    if (aviso) return await terminar({ resultado: "ignorado", motivo: aviso, canal });
     const { fecha: hoy, hora: hora2 } = enMadrid(correo2.recibido);
     const texto = opciones.carpeta && !FORMATO_FIJO.includes(canal) ? soloDelCliente(textoDe(correo2), correo2.asunto) : textoDe(correo2);
     const reglas = datosSinIA({ ...correo2, texto, html: "" }, canal, hoy);
@@ -146056,6 +146077,7 @@ async function procesar(repo, correo2, ia, opciones = {}) {
       } catch (e) {
         if (!sinDuda && !parece) return await terminar({ resultado: "error", motivo: `Error \u2013 reprocesar: ${errorIA(e)}`, canal, datos: reglas });
       }
+      if (opciones.entrada && !conocido && /^\s*re\s*:/i.test(correo2.asunto)) return await terminar({ resultado: "ignorado", motivo: SIN_IA, canal, datos: reglas });
       if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: "ignorado", motivo: `No es un cliente: ${lectura.motivoNoCliente || "sin motivo"}`, canal });
       if (lectura) {
         datos = unirDatos(reglas, lectura.datos);
@@ -182093,6 +182115,7 @@ var fechaLarga = (f) => {
   const [y, m, d] = f.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
 };
+var limpio2 = (t) => (t ?? "").replace(/\*/g, "").replace(/\s+/g, " ").trim();
 var nombrePila = (n) => {
   const x = n.trim().split(/\s+/)[0];
   return x === x.toLowerCase() || x.length > 2 && x === x.toUpperCase() ? x.charAt(0).toUpperCase() + x.slice(1).toLowerCase() : x;
@@ -182102,7 +182125,7 @@ function fechaLibre(fecha, eventos, hoy) {
   return !eventos.some((e) => e.fecha.slice(0, 10) <= fecha.slice(0, 10) && (e.fin || e.fecha.slice(0, 10)) >= fecha.slice(0, 10) && e.estado !== "cancelado" && e.estado !== "presupuesto");
 }
 function respuestaPreparada(l, caso = casoDe(l), libre) {
-  const nombre = /^sin nombre/i.test(l.nombre.trim()) ? "" : nombrePila(l.nombre), quien = l.contacto?.trim() || "Rodrigo";
+  const nombre = /^sin nombre/i.test(limpio2(l.nombre)) ? "" : nombrePila(limpio2(l.nombre)), zona = limpio2(l.zona);
   const intro = {
     boda: "\xA1Enhorabuena por la boda! Gracias por pensar en nosotros.",
     casino: "Gracias por pensar en nosotros para el casino.",
@@ -182110,9 +182133,9 @@ function respuestaPreparada(l, caso = casoDe(l), libre) {
     alquiler: "Gracias por pensar en nosotros para el alquiler.",
     evento: "Gracias por pensar en nosotros para tu evento."
   };
-  const dia3 = l.fecha_evento ? `${fechaLarga(l.fecha_evento)}${l.zona?.trim() ? ` en ${l.zona.trim()}` : ""}` : "";
+  const dia3 = l.fecha_evento ? `${fechaLarga(l.fecha_evento)}${zona ? ` en ${zona}` : ""}` : "";
   const fecha = caso === "instalacion" ? "\xBFNos cuentas c\xF3mo es el espacio y qu\xE9 necesitas?" : !dia3 ? "\xBFQu\xE9 fecha ten\xE9is pensada? As\xED miramos la disponibilidad." : libre ? `Para el ${dia3} tenemos disponibilidad.` : `Estamos mirando la disponibilidad para el ${dia3}.`;
-  return `\xA1Hola${nombre ? `, ${nombre}` : ""}! Soy ${quien}, de La Montada Sound, la empresa de producci\xF3n audiovisual y animaci\xF3n. Te escribo porque hemos recibido tu solicitud.
+  return `\xA1Hola${nombre ? `, ${nombre}` : ""}! Soy Rodrigo, de La Montada Sound, la empresa de producci\xF3n audiovisual y animaci\xF3n. Te escribo porque hemos recibido tu solicitud.
 
 ${intro[caso]} ${fecha}
 
@@ -182231,7 +182254,7 @@ function mensajeAviso(a, secreto, ahoraMs, hoy) {
   const l = a.lead, n = nombreLead(l), r = l.contacto?.trim();
   if (a.tipo === "siete_dias") {
     const dias = diasSinEscribir(l, hoy), titulo3 = `${n} lleva ${dias} d\xEDas en ${estadoTexto(l)}. \xBFC\xF3mo est\xE1?`;
-    const opciones = [["conversacion", "Sigue en conversaci\xF3n"], ["presupuesto", "Presupuesto enviado"], ["reunion", "Reuni\xF3n / visita"], ["convertido", "Convertido"], ["perdido", "Perdido"], ["cerrado", "Cerrado"]];
+    const opciones = [["conversacion", "Sigue en conversaci\xF3n"], ["presupuesto", "Presupuesto enviado"], ["reunion", "Reuni\xF3n / visita"], ["convertido", "Aceptado"], ["perdido", "Perdido"]];
     return { personas: r ? [r] : ["Julia"], m: {
       titulo: titulo3,
       cuerpo: "Elige c\xF3mo est\xE1 para que el contador vuelva a empezar.",

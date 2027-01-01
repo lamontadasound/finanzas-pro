@@ -68023,7 +68023,14 @@ var estaCerrado = (i) => i.estadoCierre === "cerrado";
 
 // src/lib/crm.ts
 var PERSONAS_CRM = ["Edu", "Lola", "Julia", "Rodrigo", "Marco"];
-var SERVICIOS_PEDIDOS = ["Casino", "DJ", "Alquiler", "Instalaci\xF3n", "Sonorizaci\xF3n", "Escenario", "Pack + sonorizaci\xF3n", "Pack normal"];
+var SERVICIOS_PEDIDOS = ["Casino", "Instalaci\xF3n", "Audiovisual"];
+function serviciosDe(l) {
+  const xs = l.servicios_ofrecidos ?? [];
+  if (!xs.length) return ["boda", "corporativo", "privado", "alquiler"].includes(l.servicio) ? ["Audiovisual"] : [];
+  return SERVICIOS_PEDIDOS.filter((s) => s === "Audiovisual" ? xs.some((x) => x !== "Casino" && x !== "Instalaci\xF3n") : xs.includes(s));
+}
+var TIPO_AUDIOVISUAL = { boda: "Boda", corporativo: "Evento corporativo", privado: "Evento privado", alquiler: "Alquiler" };
+var textosServicio = (l) => serviciosDe(l).map((s) => s === "Audiovisual" && TIPO_AUDIOVISUAL[l.servicio] ? `${s} \xB7 ${TIPO_AUDIOVISUAL[l.servicio]}` : s);
 var CANALES = ["Bodas.net", "WhatsApp", "Instagram", "Meta (anuncios)", "Web", "Email", "Recomendaci\xF3n", "ChatGPT / IA", "Otro"];
 var MOTIVOS = {
   precio: "Precio",
@@ -68038,6 +68045,7 @@ var MOTIVOS = {
 var DIAS_AVISO2 = 7;
 var DIAS_GHOSTING = 30;
 var DIAS_CIERRE = 60;
+var sinSeguimiento = (l) => l.estado === "no_convertido" || l.estado === "cerrado";
 var DESDE_PRIMER_CONTACTO = "2026-12-15";
 var MS = 864e5;
 var sumarDias = (f, n) => new Date(Date.parse(`${f.slice(0, 10)}T00:00:00Z`) + n * MS).toISOString().slice(0, 10);
@@ -68059,16 +68067,12 @@ var soloDigitos = (t) => (t ?? "").replace(/\D/g, "").replace(/^(00)?34(?=\d{9}$
 function cerradoDelContacto(ls, c) {
   const e = (c.email ?? "").trim().toLowerCase(), t = soloDigitos(c.telefono);
   if (!e && t.length < 6) return void 0;
-  return ls.filter((l) => l.estado === "cerrado" && !l.anonimizado_en && (e && (l.email ?? "").trim().toLowerCase() === e || t.length >= 6 && soloDigitos(l.telefono) === t)).sort((a, b) => (b.cierre ?? b.fecha).localeCompare(a.cierre ?? a.fecha))[0];
+  return ls.filter((l) => sinSeguimiento(l) && !l.anonimizado_en && (e && (l.email ?? "").trim().toLowerCase() === e || t.length >= 6 && soloDigitos(l.telefono) === t)).sort((a, b) => (b.cierre ?? b.fecha).localeCompare(a.cierre ?? a.fecha))[0];
 }
 var reabrir = (hoy) => ({ estado: "pendiente", cierre: null, motivo: "", motivo_perdida: null, conservar_hasta: sumarDias(hoy, DIAS_GHOSTING) });
 function errorDeLead(l) {
   if (!l.nombre.trim()) return "Pon el nombre.";
   if (!l.fecha) return "Pon la fecha de entrada.";
-  if (!PERSONAS_CRM.includes(l.contacto)) return "Indica qui\xE9n atiende.";
-  if (!CANALES.includes(l.canal)) return "Elige el canal de entrada.";
-  if (l.canal === "Otro" && !l.canal_otro?.trim()) return "Escribe cu\xE1l es el canal.";
-  if (!(l.servicios_ofrecidos ?? []).some((s) => SERVICIOS_PEDIDOS.includes(s))) return "Marca qu\xE9 pide el cliente.";
   if (l.estado === "no_convertido") return errorDePerdida(l.motivo_perdida, l.motivo);
   return null;
 }
@@ -68122,7 +68126,10 @@ function metricasCRM(ls) {
   return {
     total: grupo("Total", ls),
     canales,
-    servicios: agrupar(ls, (l) => l.servicios_ofrecidos?.length ? l.servicios_ofrecidos : ["Sin indicar"]),
+    servicios: agrupar(ls, (l) => {
+      const xs = textosServicio(l);
+      return xs.length ? xs : ["Sin indicar"];
+    }),
     personas: agrupar(ls, (l) => [l.contacto.trim() || "Sin asignar"]).sort((a, b) => Number(a.clave === "Sin asignar") - Number(b.clave === "Sin asignar") || b.convertidos - a.convertidos || b.conversion - a.conversion || b.total - a.total),
     recomendadores: agrupar(ls.filter((l) => l.canal === "Recomendaci\xF3n"), (l) => [l.recomendado_por?.trim() || "Sin indicar"]),
     canalPorMes: meses.map((mes) => ({ mes, total: ls.filter((l) => l.fecha.startsWith(mes)).length, canales: Object.fromEntries(canales.map((c) => [c.clave, ls.filter((l) => l.fecha.startsWith(mes) && (l.canal || "Sin indicar") === c.clave).length])) })),
@@ -68419,7 +68426,8 @@ var leadOut = (l, hoy) => ({
   recomendado_por: l.recomendado_por || null,
   entrada: l.fecha,
   hora_entrada: l.hora_entrada?.slice(0, 5) ?? null,
-  servicios: l.servicios_ofrecidos ?? [],
+  servicios: serviciosDe(l),
+  ...l.servicios_ofrecidos?.some((s) => !SERVICIOS_PEDIDOS.includes(s)) && { detalle_servicios: l.servicios_ofrecidos },
   tipo_evento: l.servicio,
   fecha_evento: l.fecha_evento ?? null,
   zona: l.zona || null,
@@ -68618,7 +68626,7 @@ function registrarLectura(server, ctx) {
     "list_leads",
     "Leads del CRM SIN datos personales (aparecen como \xABLead #123\xBB): canal, qui\xE9n recomend\xF3, fechas, servicios pedidos, evento, zona, invitados, importes, responsable, seguimientos, estado y motivo de p\xE9rdida.",
     { estado: external_exports.enum(["pendiente", "convertido", "no_convertido", "cerrado"]).optional().describe("no_convertido = Perdido; cerrado = cerrado sin saber el resultado"), canal: external_exports.enum(CANALES).optional(), servicio: external_exports.enum(SERVICIOS_PEDIDOS).optional(), atiende: external_exports.enum(PERSONAS_CRM).optional(), sin_asignar: external_exports.boolean().optional(), desde: Fecha.optional(), hasta: Fecha.optional(), ...Pag },
-    async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || (l.servicios_ofrecidos ?? []).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor))
+    async (a, c, d) => ok(paginar((await d.leads()).filter((l) => (!a.estado || l.estado === a.estado) && (!a.canal || l.canal === a.canal) && (!a.servicio || serviciosDe(l).includes(a.servicio)) && (!a.atiende || l.contacto === a.atiende) && (!a.sin_asignar || !l.contacto.trim()) && enRango(l.fecha, a.desde, a.hasta)).sort((x, y) => y.fecha.localeCompare(x.fecha)).map((l) => leadOut(l, c.hoy)), a.limit, a.cursor))
   );
   reg("list_inbound_emails", "Correos recibidos por la entrada autom\xE1tica del CRM y qu\xE9 se hizo con cada uno (lead creado, a\xF1adido a un lead, ignorado con su motivo, error para reprocesar). Sin datos personales: solo el dominio del remitente y el n\xFAmero de lead.", {
     resultado: external_exports.enum(["lead_creado", "actividad", "ignorado", "error", "pendiente"]).optional(),

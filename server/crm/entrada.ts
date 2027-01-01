@@ -3,7 +3,7 @@
 // La base de datos va detrás de `Repo` para poder probarlo todo con datos inventados.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
-  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, esNuestro, motivoIgnorar, normalizarEmail, pareceCliente, soloDelCliente, textoDe, unirDatos,
+  cabecera, camposRevisar, claveTelefono, datosSinIA, detectarCanal, enMadrid, esNuestro, motivoIgnorar, noEsSolicitud, normalizarEmail, pareceCliente, soloDelCliente, textoDe, unirDatos,
   type Adjunto, type CanalEntrada, type CorreoEntrante, type DatosLead,
 } from '../../src/lib/crmEntrada';
 import { reabrir } from '../../src/lib/crm';
@@ -67,6 +67,8 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
     const canal = detectarCanal(correo);
     const ign = !opciones.carpeta ? motivoIgnorar(correo, canal, cfg.ignorar) : esNuestro(correo.de, canal) ? { motivo: 'Correo nuestro (no es un cliente)' } : null;
     if (ign) return await terminar({ resultado: 'ignorado', motivo: ign.motivo, canal });
+    const aviso = opciones.carpeta ? null : noEsSolicitud(correo, canal);
+    if (aviso) return await terminar({ resultado: 'ignorado', motivo: aviso, canal });
     const { fecha: hoy, hora } = enMadrid(correo.recibido);
     const texto = opciones.carpeta && !FORMATO_FIJO.includes(canal) ? soloDelCliente(textoDe(correo), correo.asunto) : textoDe(correo);
     const reglas = datosSinIA({ ...correo, texto, html: '' }, canal, hoy);
@@ -80,6 +82,8 @@ export async function procesar(repo: Repo, correo: CorreoEntrante, ia: LeerConIA
       let lectura: LecturaIA | null = null;
       try { lectura = ia && await ia({ de: correo.de, asunto: correo.asunto, texto }, hoy); }
       catch (e) { if (!sinDuda && !parece) return await terminar({ resultado: 'error', motivo: `Error – reprocesar: ${errorIA(e)}`, canal, datos: reglas }); }
+      // En la bandeja de entrada, una respuesta de quien no es un lead tampoco es un lead nuevo.
+      if (opciones.entrada && !conocido && /^\s*re\s*:/i.test(correo.asunto)) return await terminar({ resultado: 'ignorado', motivo: SIN_IA, canal, datos: reglas });
       if (lectura && !lectura.esCliente && !sinDuda) return await terminar({ resultado: 'ignorado', motivo: `No es un cliente: ${lectura.motivoNoCliente || 'sin motivo'}`, canal });
       if (lectura) { datos = unirDatos(reglas, lectura.datos); dudosos = lectura.dudosos; }
       // Sin IA: lo sacado por reglas de un correo libre hay que mirarlo.

@@ -62,7 +62,7 @@ export function mensajeAviso(a: AvisoDebido, secreto: string, ahoraMs: number, h
   const l = a.lead, n = nombreLead(l), r = l.contacto?.trim();
   if (a.tipo === 'siete_dias') {
     const dias = diasSinEscribir(l, hoy), titulo = `${n} lleva ${dias} días en ${estadoTexto(l)}. ¿Cómo está?`;
-    const opciones: [string, string][] = [['conversacion', 'Sigue en conversación'], ['presupuesto', 'Presupuesto enviado'], ['reunion', 'Reunión / visita'], ['convertido', 'Convertido'], ['perdido', 'Perdido'], ['cerrado', 'Cerrado']];
+    const opciones: [string, string][] = [['conversacion', 'Sigue en conversación'], ['presupuesto', 'Presupuesto enviado'], ['reunion', 'Reunión / visita'], ['convertido', 'Aceptado'], ['perdido', 'Perdido']];
     return { personas: r ? [r] : ['Julia'], m: {
       titulo, cuerpo: 'Elige cómo está para que el contador vuelva a empezar.', url: abrirLead(l, '&accion=estado'),
       acciones: [{ accion: 'conversacion', titulo: 'Sigue en conversación', url: boton(secreto, l, 'conversacion', ahoraMs) }, { accion: 'abrir', titulo: 'Más opciones', url: abrirLead(l, '&accion=estado') }],

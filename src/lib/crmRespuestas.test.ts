@@ -23,5 +23,9 @@ describe('Respuesta preparada', () => {
     const t = respuestaPreparada({ nombre: 'Sin nombre (Email)', servicio: 'privado', fecha_evento: null, zona: '' });
     expect(t).toMatch(/^¡Hola! Soy Rodrigo, de La Montada Sound/); expect(t).toContain('¿Qué fecha'); expect(t).not.toContain('Enhorabuena');
   });
+  it('firma siempre Rodrigo y nunca lleva asteriscos', () => {
+    const t = respuestaPreparada({ ...l, nombre: '* Ana Prueba', zona: '* Bodega', contacto: 'Lola' } as never, 'boda', true);
+    expect(t).toMatch(/^¡Hola, Ana! Soy Rodrigo,/); expect(t).toContain('12 de junio de 2027 en Bodega'); expect(t).not.toContain('*');
+  });
   it('teléfonos', () => { expect([telWhatsApp('612 34 56 78'), telWhatsApp('+34 612345678'), telWhatsApp('0034612345678'), telWhatsApp('123')]).toEqual(['34612345678', '34612345678', '34612345678', '']); });
 });

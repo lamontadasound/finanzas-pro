@@ -12,7 +12,7 @@ const ESQUEMA = {
   type: 'object', additionalProperties: false,
   required: ['es_cliente', 'motivo_no_cliente', 'nombre', 'telefono', 'email', 'fecha_evento', 'zona', 'invitados', 'tipo_evento', 'servicios', 'mensaje', 'dudosos'],
   properties: {
-    es_cliente: { type: 'boolean', description: 'true si es una persona o empresa pidiendo información, precio o disponibilidad de un servicio, o respondiendo sobre su evento' },
+    es_cliente: { type: 'boolean', description: 'true solo si es una persona o empresa que quiere contratar algo para su evento o local (pide información, precio o disponibilidad), o responde sobre su evento' },
     motivo_no_cliente: { type: 'string', description: 'Si no es cliente: spam, newsletter, proveedor, factura, notificación automática… Vacío si es cliente' },
     nombre: { type: 'string', description: 'Nombre del cliente tal como lo escribe. Vacío si no aparece' },
     telefono: { type: 'string', description: 'Teléfono tal como aparece. Vacío si no hay' },
@@ -21,7 +21,7 @@ const ESQUEMA = {
     zona: { type: 'string', description: 'Lugar, finca, localidad o provincia del evento. Vacío si no la dice' },
     invitados: { type: 'integer', description: 'Número de invitados; 0 si no lo dice' },
     tipo_evento: { type: 'string', enum: ['boda', 'corporativo', 'privado', 'alquiler', 'otro', ''] },
-    servicios: { type: 'array', items: { type: 'string', enum: [...SERVICIOS_PEDIDOS] }, description: 'Solo lo que pide expresamente. Una boda que pide música = DJ' },
+    servicios: { type: 'array', items: { type: 'string', enum: [...SERVICIOS_PEDIDOS] }, description: 'Solo lo que pide expresamente. DJ, sonido, luces, escenario, pantallas, alquiler o packs = Audiovisual' },
     mensaje: { type: 'string', description: 'Lo que pide el cliente, resumido en español en 1-3 frases' },
     dudosos: { type: 'array', items: { type: 'string', enum: ['nombre', 'telefono', 'email', 'fecha_evento', 'zona', 'invitados', 'tipo_evento', 'servicios'] }, description: 'Campos rellenados que no están claros' },
   },
@@ -32,6 +32,7 @@ Reglas:
 - No inventes nada. Lo que no esté escrito se deja vacío (o 0 en invitados) y, si lo has deducido sin seguridad, va en «dudosos».
 - El correo puede estar en otro idioma o venir de un formulario: el mensaje resumido va en español.
 - Ignora firmas, avisos legales y el texto citado de correos anteriores.
+- Quien busca trabajo (técnicos, DJs, currículums), propone colaborar, vende algo o manda su música no es cliente, aunque hable de bodas o eventos.
 - Proveedores, facturas, newsletters, publicidad, spam y avisos automáticos no son clientes.`;
 
 /** Lector real (Claude Opus 5.5, esfuerzo bajo, con respaldo automático si el modelo declina). */

@@ -57,7 +57,7 @@ describe('Entrada de leads por correo · pruebas obligatorias', () => {
     expect(s.resultado).toBe('lead_creado');
     const l = m.leads[0];
     expect(l).toMatchObject({ canal: 'Bodas.net', nombre: 'Lucía Martín Pardo', email: 'lucia.prueba@example.com', telefono: '+34612345678', fecha_evento: '2027-06-14', invitados: 180, zona: 'Finca El Olivar, Toledo', servicio: 'boda', contacto: 'Edu', origen: 'correo', fecha: '2026-12-21', hora_entrada: '11:30' });
-    expect(l.servicios_ofrecidos).toEqual(['DJ', 'Sonorización']);
+    expect(l.servicios_ofrecidos).toEqual(['Audiovisual']);
     expect(l.revisar).toEqual([]);
     expect(m.correos[0]).toMatchObject({ resultado: 'lead_creado', canal: 'Bodas.net', lead_id: l.id });
   });
@@ -77,7 +77,7 @@ describe('Entrada de leads por correo · pruebas obligatorias', () => {
       texto: 'Nombre:       Carlos Ruiz Gómez\nEmail:        carlos.prueba@example.com\nTeléfono:     +34 699 000 111\nComunidad:    Madrid\nTipo:         Boda\nFecha:        2027-09-18\n\nMensaje:\nQueremos DJ y escenario para 220 invitados.\n\nOrigen:       Google · /bodas' }), iaCaida);
     expect(s.resultado).toBe('lead_creado');
     expect(m.leads[0]).toMatchObject({ canal: 'Web', nombre: 'Carlos Ruiz Gómez', telefono: '+34699000111', email: 'carlos.prueba@example.com', fecha_evento: '2027-09-18', invitados: 220, servicio: 'boda', zona: 'Madrid' });
-    expect(m.leads[0].servicios_ofrecidos).toEqual(['DJ', 'Escenario']);
+    expect(m.leads[0].servicios_ofrecidos).toEqual(['Audiovisual']);
   });
   it('4. Notificación de Instagram con datos → canal Instagram', async () => {
     const m = memoria();
@@ -99,7 +99,7 @@ describe('Entrada de leads por correo · pruebas obligatorias', () => {
     const s = await procesar(m.repo, correo({ de: 'paula.prueba@example.com', deNombre: 'Paula Serrano', asunto: 'Presupuesto boda', texto: 'Hola, quería precio para una boda el 12 de junio en Toledo, 150 invitados. Gracias!\n\n--\nEnviado desde mi iPhone' }), iaFija({ datos: { zona: 'Toledo' } }));
     expect(s.resultado).toBe('lead_creado');
     expect(m.leads[0]).toMatchObject({ canal: 'Email', nombre: 'Paula Serrano', email: 'paula.prueba@example.com', fecha_evento: '2027-06-12', zona: 'Toledo', invitados: 150, servicio: 'boda' });
-    expect(m.leads[0].revisar).toEqual(expect.arrayContaining(['telefono', 'servicios']));
+    expect(m.leads[0].revisar).toEqual(expect.arrayContaining(['telefono']));
   });
   it('6. El mismo cliente escribe otra vez → se añade al lead existente, sin duplicar, y avisa al responsable', async () => {
     const m = memoria();
@@ -169,7 +169,7 @@ describe('Entrada de leads por correo · pruebas obligatorias', () => {
     expect(m.correos[0].adjuntos).toEqual([{ nombre: 'plano.pdf', tipo: 'application/pdf', tam: 240_000 }]);
     expect(m.correos[0].texto).not.toMatch(/alert|color:red|</);
     expect(m.leads[1]).toMatchObject({ fecha_evento: '2027-06-21', invitados: 120, servicio: 'boda', nombre: 'John Smith', notas: 'Boda en junio de 2027 cerca de Madrid; pide precio de DJ y sonido.' });
-    expect(m.leads[1].servicios_ofrecidos).toEqual(['DJ', 'Sonorización']);
+    expect(m.leads[1].servicios_ofrecidos).toEqual(['Audiovisual']);
   });
   it('11. Caída del servicio de IA → el correo queda como «Error – reprocesar» y no se pierde; al reprocesar se crea el lead', async () => {
     const m = memoria();
@@ -311,6 +311,35 @@ describe('Carpeta «Ventas»', () => {
     expect(await r('Factura diciembre', 'Te adjunto la factura del evento', 'prov@example.com')).toBe('ignorado');
     expect(await r('Colaboración', 'Os ofrecemos nuestros servicios de sonido', 'prov2@example.com')).toBe('ignorado');
     expect(m.leads).toHaveLength(1);
+  });
+  it('Bandeja de entrada: lo que se coló de verdad ya no entra, y lo que es un lead sí', async () => {
+    const m = memoria(), e = { entrada: true };
+    const r = async (de: string, asunto: string, texto: string) => (await procesar(m.repo, correo({ de, asunto, texto }), null, e)).resultado;
+    const no: [string, string, string][] = [
+      ['news@email.bodas.net', '¿Preparándote para 2027? Esto te interesa', 'Hola, La Montada Sound: Aquí está tu resumen mensual\n4 Solicitudes\nHas recibido 4 peticiones de potenciales clientes.'],
+      ['noreply@bodas.net', '¡Recuerda! Solicitud de información {Bodas.net}', 'ANA PRUEBA se ha puesto en contacto con (LA MONTADA SOUND)\nEMAIL: ana@example.com'],
+      ['tecnico@example.com', 'Re: TÉCNICO DE SONIDO DISPONIBLE', 'Hola, sí soy Freelance y estoy interesado en eventos eventuales.'],
+      ['tecnico2@example.com', 'Técnico de sonido', 'Hola, busco trabajo como técnico de sonido para eventos. Me gustaría enviaros mi CV.'],
+      ['david@canciones.example', 'Canciones personalizadas para vuestras bodas: ¿colaboramos?', 'Hacemos canciones personalizadas para bodas. Os escribo por si os encaja ofrecerlo a vuestros clientes.'],
+      ['song@example.com', 'A quick listen to a new dancefloor song?', 'I would love you to listen to BABY: https://youtu.be/x . A song with rhythm for the dance floor.'],
+      ['tienda@example.com', 'Chispas y humo para bodas · Polvo 11 € | Sonido Madrid', 'Máquinas de chispas para bodas y eventos al mejor precio. Polvo 11 €.'.repeat(12)],
+      ['ads@facebookmail.com', 'Tu anuncio se ha aprobado', 'Tu anuncio «Story bodas» ya está en circulación.'],
+    ];
+    for (const x of no) expect([x[1], await r(...x)]).toEqual([x[1], 'ignorado']);
+    expect(m.leads).toHaveLength(0);
+    const si: [string, string, string][] = [
+      ['a@example.com', 'Boda 2027', 'Hola, nos casamos en septiembre y nos gustaría saber qué packs tenéis'],
+      ['b@empresa.example', 'Cena de empresa', 'Buenos días, estamos organizando la cena de Navidad y necesitamos sonido y pantallas para 200 personas.'],
+      ['c@example.com', 'Casino', '¿Cuánto cuesta una mesa de ruleta para una fiesta?'],
+    ];
+    for (const x of si) expect([x[1], await r(...x)]).toEqual([x[1], 'lead_creado']);
+  });
+  it('Meta: «*Nombre:* Ana» se lee sin asteriscos. Bodas.net: nombre y fecha de la boda, no la del correo', async () => {
+    const m = memoria(), e = { entrada: true };
+    await procesar(m.repo, correo({ de: 'leads@example.com', asunto: 'Nuevo lead La Montada: boda - Ana Prueba', texto: 'Nuevo contacto del formulario de Meta.\n\n*Nombre:* Ana Prueba\n*Teléfono:* +34600111222\n*Email:* ana@example.com\n\n*Tipo de evento:* boda\n*Fecha:* 04/09/2027\n*Lugar:* Toledo' }), null, e);
+    expect(m.leads[0]).toMatchObject({ nombre: 'Ana Prueba', zona: 'Toledo', fecha_evento: '2027-09-04', canal: 'Meta (anuncios)' });
+    await procesar(m.repo, correo({ de: 'noreply@bodas.net', asunto: 'Solicitud de información {Bodas.net}', texto: 'Solicitud de información \n\n D \n\nDANIELA PRUEBA se ha puesto en contacto con (LA MONTADA SOUND) a\ntravés de Bodas.net.\n\n20/12/26 23:53 \n\n¡Hola! Nos casamos el 19/06/2027. \n\nSECTOR: Música / Madrid \n\nFECHA EVENTO: 19/06/2027 \n\nEMAIL: daniela@example.com \n\nTELÉFONO: 628 11 22 33' }), null, e);
+    expect(m.leads[1]).toMatchObject({ nombre: 'Daniela Prueba', fecha_evento: '2027-06-19', email: 'daniela@example.com', servicios_ofrecidos: ['Audiovisual'] });
   });
   it('Horario para preguntar: lunes a sábado 8–21, domingo 10–17', () => {
     expect([enHorario('2026-12-28', '08:00'), enHorario('2026-12-28', '21:00'), enHorario('2027-01-02', '20:59'), enHorario('2026-12-27', '09:00'), enHorario('2026-12-27', '16:59')]).toEqual([true, false, true, false, true]);
