@@ -39,7 +39,8 @@ const empty=():Lead=>({id:crypto.randomUUID(),nombre:'',email:'',telefono:'',con
 export function SoundProspects(){
  const uid=useAuthStore(s=>(s as {user?:{id:string}|null}).user?.id),create=useAuthStore(s=>s.canCreateLinea('montada_sound')),edit=useAuthStore(s=>s.canEditLinea('montada_sound')),remove=useAuthStore(s=>s.canDeleteLinea('montada_sound'));
  const [params]=useSearchParams(),refrescar=useLeadsAviso(s=>s.cargar);
- const [rows,setRows]=useState<Lead[]>([]),[inicio,setInicio]=useState<string|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[aviso,setAviso]=useState(''),[busy,setBusy]=useState(false);
+ /** `ocultos`: eliminados de la lista; solo cuentan en las métricas. */
+ const [rows,setRows]=useState<Lead[]>([]),[ocultos,setOcultos]=useState<Lead[]>([]),[inicio,setInicio]=useState<string|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[aviso,setAviso]=useState(''),[busy,setBusy]=useState(false);
  const [form,setForm]=useState<Lead|null>(null),[original,setOriginal]=useState<Lead|null>(null),[deleting,setDeleting]=useState<Lead|null>(null);
  const [perder,setPerder]=useState<{lead:Lead;motivo:MotivoPerdida|null;texto:string}|null>(null);
  const [vista,setVista]=useState<Vista>(VISTAS_URL.includes(params.get('vista') as Vista)?params.get('vista') as Vista:'todos'),[year,setYear]=useState(new Date().getFullYear()),[expanded,setExpanded]=useState(false);
@@ -55,7 +56,7 @@ export function SoundProspects(){
  useEffect(()=>setExpanded(false),[vista,year]);
  useEffect(()=>{void pushActivo().then(setPush,()=>setPush(false));},[]);
  useEffect(()=>{let active=true;
-  void supabase.from('sound_leads').select('*').eq('eliminado',false).order('fecha',{ascending:false}).then(({data,error:e})=>{if(active){if(e)setError(e.message);else{setRows(data??[]);setYear(defaultYear([...new Set((data??[]).map((r:Lead)=>Number(r.fecha.slice(0,4))).filter(Boolean))]));}setLoading(false);}});
+  void supabase.from('sound_leads').select('*').order('fecha',{ascending:false}).then(({data,error:e})=>{if(active){if(e)setError(e.message);else{setRows((data??[]).filter((r:Lead&{eliminado?:boolean})=>!r.eliminado));setOcultos((data??[]).filter((r:Lead&{eliminado?:boolean})=>r.eliminado));setYear(defaultYear([...new Set((data??[]).map((r:Lead)=>Number(r.fecha.slice(0,4))).filter(Boolean))]));}setLoading(false);}});
   void supabase.from('crm_config').select('activo_desde').limit(1).then(({data})=>{if(active)setInicio((data as {activo_desde:string|null}[]|null)?.[0]?.activo_desde??null);});
   void supabase.from('crm_config').select('automatico,automatico_desde').limit(1).then(({data})=>{const c=(data as {automatico?:boolean;automatico_desde?:string|null}[]|null)?.[0];if(active)setAuto(c?.automatico&&c.automatico_desde?c.automatico_desde:null);});
   if(uid)void supabase.from('crm_personas').select('nombre').eq('usuario_id',uid).maybeSingle().then(({data:p})=>{if(active&&p)setYo((p as {nombre:string}).nombre);});
@@ -110,10 +111,11 @@ export function SoundProspects(){
   setAviso(hechos.length===1?`${nombreLead(hechos[0])}: perdido.`:`${hechos.length} leads marcados como perdidos.`);setCierre(null);setSel(null);};
  const conectarPush=async()=>{setBusy(true);setError('');setAviso('');try{setAviso(await activarPush());setPush(true);}catch(e){setError(e instanceof Error?e.message:'No se pudieron activar los avisos.');}finally{setBusy(false);}};
 
- const years=[...new Set(rows.map(r=>Number(r.fecha.slice(0,4))).filter(Boolean))];
- const delAnio=rows.filter(r=>!year||r.fecha.startsWith(String(year)));
+ const conOcultos=[...rows,...ocultos];
+ const years=[...new Set(conOcultos.map(r=>Number(r.fecha.slice(0,4))).filter(Boolean))];
+ const delAnio=conOcultos.filter(r=>!year||r.fecha.startsWith(String(year)));
  /** Los ya eliminados (30 días perdidos) solo cuentan en las métricas. */
- const aLaVista=delAnio.filter(r=>!r.anonimizado_en);
+ const aLaVista=rows.filter(r=>!r.anonimizado_en&&(!year||r.fecha.startsWith(String(year))));
  const por:Record<Exclude<Vista,'metricas'>,Lead[]>={
   // Perdido = cerrado. Los cerrados antiguos (sin saber el resultado) se ven ahí.
   todos:aLaVista.filter(r=>!sinSeguimiento(r)),pendiente:aLaVista.filter(r=>r.estado==='pendiente'),convertido:aLaVista.filter(r=>r.estado==='convertido'),no_convertido:aLaVista.filter(sinSeguimiento),

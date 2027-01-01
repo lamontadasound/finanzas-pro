@@ -67952,6 +67952,8 @@ var Datos = class {
   }
   enlaces = () => this.una("enlaces", async () => this.acceso.leer("factura_eventos", "factura_id,ingreso_id"));
   equipo = () => this.una("equipo", async () => (await this.acceso.leer("equipo")).map((r) => mapEquipo(r)).filter((e) => e.area === "montada"));
+  /** También los eliminados de la lista: siguen contando en las métricas. */
+  leadsMetricas = () => this.una("leadsMetricas", async () => (await this.acceso.leer("sound_leads", "*")).map((l) => ({ ...l, contacto: l.contacto ?? "", canal: l.canal ?? "" })));
   leads = () => this.una("leads", async () => (await this.acceso.leer("sound_leads", "*", { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? "", canal: l.canal ?? "" })));
   presupuestos = () => this.una("presupuestos", async () => this.acceso.leer("presupuestos", "id,numero,linea_negocio,contenido,revision"));
   contratos = () => this.una("contratos", async () => this.acceso.leer("sound_contracts"));
@@ -68669,7 +68671,7 @@ function registrarLectura(server, ctx) {
     }, {}), leads: ls });
   });
   reg("get_crm_stats", "M\xE9tricas del CRM en un periodo, contando los leads ya an\xF3nimos. Los cerrados (sin saber el resultado) van aparte: conversion_pct es sobre todos los leads y conversion_resultado_conocido_pct solo sobre convertidos + perdidos: leads por canal y mes; conversi\xF3n por canal, servicio, persona y tiempo de primera respuesta (en horas); qui\xE9n recomienda; motivos de p\xE9rdida; presupuesto medio ganado y perdido.", { desde: Fecha.optional(), hasta: Fecha.optional() }, async (a, _c, d) => {
-    const m = metricasCRM((await d.leads()).filter((l) => enRango(l.fecha, a.desde, a.hasta)));
+    const m = metricasCRM((await d.leadsMetricas()).filter((l) => enRango(l.fecha, a.desde, a.hasta)));
     const g = (x) => ({ clave: x.clave, leads: x.total, convertidos: x.convertidos, perdidos: x.perdidos, cerrados_sin_resultado: x.cerrados, conversion_resultado_conocido_pct: x.conversionConocida, pendientes: x.pendientes, conversion_pct: x.conversion, importe_ganado: x.importe, importe_medio: x.importeMedio, primera_respuesta_horas: x.respuestaHoras });
     return ok({ total: g(m.total), por_canal: m.canales.map(g), por_servicio: m.servicios.map(g), quien_cierra: m.personas.map(g), por_tiempo_de_respuesta: m.porRespuesta.map(g), quien_recomienda: m.recomendadores.map(g), leads_por_canal_y_mes: m.canalPorMes, motivos_de_perdida: m.motivos, presupuesto_medio: m.presupuestoMedio });
   });

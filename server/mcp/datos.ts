@@ -41,6 +41,8 @@ export class Datos {
   }
   enlaces = () => this.una('enlaces', async () => this.acceso.leer<{ factura_id: string; ingreso_id: string }>('factura_eventos', 'factura_id,ingreso_id'));
   equipo = () => this.una('equipo', async () => (await this.acceso.leer('equipo')).map((r) => mapEquipo(r as never)).filter((e: Equipo) => e.area === 'montada'));
+  /** También los eliminados de la lista: siguen contando en las métricas. */
+  leadsMetricas = () => this.una('leadsMetricas', async () => (await this.acceso.leer<Lead>('sound_leads', '*')).map((l) => ({ ...l, contacto: l.contacto ?? '', canal: l.canal ?? '' })));
   leads = () => this.una('leads', async () => (await this.acceso.leer<Lead>('sound_leads', '*', { eliminado: false })).map((l) => ({ ...l, contacto: l.contacto ?? '', canal: l.canal ?? '' })));
   presupuestos = () => this.una('presupuestos', async () => this.acceso.leer<Record<string, unknown>>('presupuestos', 'id,numero,linea_negocio,contenido,revision'));
   contratos = () => this.una('contratos', async () => this.acceso.leer<Record<string, unknown>>('sound_contracts'));
